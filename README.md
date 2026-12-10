@@ -107,7 +107,7 @@ Both files / directories live in the **host project's** working directory, not i
 
 One, narrowly scoped. The wrapper is otherwise opinionated:
 
-- Model is pinned to `claude-opus-4-7`.
+- Model is pinned to `claude-opus-5-5`.
 - Label set is fixed (`sandcastle`, `in-progress`, `needs-review`, `blocked`, `retry`, `priority`, `oversized`, `skipped-this-run`, `needs-info`, `ui`). `ui` is user-applied and opt-in per issue: add it to route an issue's UI work through the Visual-Iteration Engine. The engine only runs when the issue carries `ui` **and** the project ships a visual rubric + preview-adapter config — see [ADR 0004](docs/adr/0004-visual-engine-drain-integration.md).
 - Paths are fixed (`<host-cwd>/.sandcastle-drain/staged/`, `<host-cwd>/.sandcastle-drain/worktrees/`, `<host-cwd>/.sandcastle-drain/logs/`).
 - Implementer idle timeout: 10 minutes per run, **overridable via `--idle-timeout <seconds>`**. Wall-clock cap: 90 minutes per run. One auto-retry on idle / wall-clock timeout.
@@ -116,7 +116,7 @@ One, narrowly scoped. The wrapper is otherwise opinionated:
 
 The `--idle-timeout` flag exists for one reason: a fresh-worktree cold start (especially a full `pnpm install` on a now-large monorepo) can legitimately exceed 10 minutes. If your runs are dying with `AgentIdleTimeoutError` during setup before the agent produces any output, raising the flag is the right fix. Don't raise it to mask a hanging hook — see the next section.
 
-The dependency install runs *before* the agent boots (off the idle/wall-clock budget) as a sandbox hook. If it times out you'll see `HookTimeoutError: Hook 'pnpm install --frozen-lockfile' timed out`. The install's full stdout+stderr is captured to `<worktree>/.sandcastle/logs/pre-agent-install-<issue>.log` (under `.sandcastle/worktrees/agent-issue-<N>/`, which survives a Windows teardown failure) — read that to see *where* it stalled before raising `--pre-install-timeout`.
+The dependency install runs *before* the agent boots (off the idle/wall-clock budget) as a sandbox hook. If it times out you'll see `Hook 'pnpm install --frozen-lockfile' timed out after <N>ms`. The install's full stdout+stderr is captured to `<worktree>/.sandcastle/logs/pre-agent-install-<issue>.log` (under `.sandcastle/worktrees/agent-issue-<N>/`, which survives a Windows teardown failure) — read that to see *where* it stalled before raising `--pre-install-timeout`.
 
 ## Sandbox environment
 
@@ -137,7 +137,7 @@ If you need to fork off these defaults for other reasons, fork the wrapper or op
 
 On a Windows host the agent worktree is bind-mounted into the Linux container through Docker Desktop's virtiofs/9p layer, and **writing a large monorepo's `node_modules` tree across that layer is slow** — measured at ~30 minutes for a ~1500-package pnpm workspace. That cost is the filesystem, not the network: warming the package store makes no meaningful difference, because the time goes into creating the symlink farm and per-workspace `node_modules` over the mount, not fetching from the registry. The 45-minute default install timeout exists to absorb this; raise it with `--pre-install-timeout` for an even larger repo.
 
-The install runs *before* the agent boots (off the idle/wall-clock budget) as a sandbox hook. If it times out you'll see `HookTimeoutError: Hook 'pnpm install --frozen-lockfile' timed out`. Its full stdout+stderr is captured to `<worktree>/.sandcastle/logs/pre-agent-install-<issue>.log` — read that to see where it stalled.
+The install runs *before* the agent boots (off the idle/wall-clock budget) as a sandbox hook. If it times out you'll see `Hook 'pnpm install --frozen-lockfile' timed out after <N>ms`. Its full stdout+stderr is captured to `<worktree>/.sandcastle/logs/pre-agent-install-<issue>.log` — read that to see where it stalled.
 
 **If you want fast installs on Windows, run the repo from the WSL2 filesystem** (a native ext4 mount, no virtiofs) rather than from `C:\…`. This is not required — the wrapper works from a native-Windows checkout — but it's the only thing that makes the install fast.
 
@@ -155,6 +155,7 @@ Other public-API changes (CLI subcommand names, the staged-content layout under 
 ## Limitations
 
 - **Windows worktree teardown.** pnpm's `node_modules/.pnpm/` symlink farm defeats standard recursive deletion on Windows; `git worktree remove` surfaces `Function not implemented`. The wrapper ships `removeWorktreeDir` in `dist/orchestrator/worktree-cleanup.ts` (uses `robocopy /MIR` against an empty source) and runs it before every drain to clean up orphans. Sandcastle's own internal teardown still throws on Windows after a successful agent run — the wrapper recovers commits via `tryRecoverCommits` and labels the run `ok (windows-teardown)`. This is the documented success path on Windows, not a failure mode.
+- **Read-only `.git/config` inside the sandbox.** Since sandcastle 0.13.0 the worktree's `.git/config` is mounted read-only inside the container, so any pre-agent install step that runs `git config` (e.g. a lefthook or `simple-git-hooks` `prepare` script) will fail the install hook. `HUSKY=0` only silences husky — it does nothing for the other git-hook managers. If your host project uses one of those, strip its `git config` call from `prepare` or guard it behind a `test -w .git/config` check before running `drain`.
 - **No CI / GitHub Actions variant in v1.** The wrapper runs locally only. Authentication uses your volume-mounted Pro/Max OAuth credentials, which Sandcastle upstream does not first-class — don't deploy this to a cloud VM. See [issue #191 on mattpocock/sandcastle](https://github.com/mattpocock/sandcastle/issues/191) for upstream context.
 - **Sandcastle is pinned to an exact version** in this package's dependencies. Treat upstream upgrades as breaking until you've re-tested the auth path and the worktree lifecycle.
 

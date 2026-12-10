@@ -33,7 +33,7 @@ import { copyFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { STAGED_SANDBOX_PATH } from '../stage.js';
 import { renderPrompt } from '../render-prompt.js';
-import { sandboxPnpmEnv } from '../orchestrator/prereqs.js';
+import { AGENT_MODEL, sandboxPnpmEnv } from '../orchestrator/prereqs.js';
 import type { EditorSeam, Finding } from './types.js';
 
 // ---------------------------------------------------------------------------
@@ -146,7 +146,7 @@ export async function runVisualEditor(
   let runError: unknown;
   try {
     result = await run({
-      agent: claudeCode('claude-opus-4-7'),
+      agent: claudeCode(AGENT_MODEL),
       sandbox: docker({
         imageName: args.imageName,
         mounts: [

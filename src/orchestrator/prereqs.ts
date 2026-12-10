@@ -30,6 +30,14 @@ export const IMAGE_NAME = `sandcastle:${basename(REPO_ROOT)}`;
 export const HOST_CREDS_PATH = join(homedir(), '.config', 'sandcastle-claude-creds');
 export const SANDBOX_CREDS_PATH = '/home/agent/.claude';
 
+// Single source of truth for the Claude model every agent (implementer, fixer,
+// reviewer, slop-check, visual-editor) runs under. Keep in sync with the
+// `model:` frontmatter in src/prompts/*.md.tpl — the templates declare the
+// model to Claude Code, this constant pins what the host process passes to
+// sandcastle. Bumping the model is a one-line change here plus one line per
+// template.
+export const AGENT_MODEL = 'claude-opus-5-5';
+
 // pnpm builds each package by extracting it to a temp dir inside its virtual
 // store ('<project>/node_modules/.pnpm') and `rename`-ing it into place. On
 // Windows hosts the agent worktree is bind-mounted into the Linux container

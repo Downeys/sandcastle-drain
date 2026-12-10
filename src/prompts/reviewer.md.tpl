@@ -1,6 +1,6 @@
 ---
 name: reviewer
-model: claude-opus-4-7
+model: claude-opus-5-5
 tools: [Read, Grep, Glob, Bash]
 description: Advisory reviewer sub-agent. Reads the implementer's diff for issue #{{ISSUE_NUMBER}}, applies the project's principle / ADR / glossary rubric, and posts a structured JSON verdict. Read-only — does not modify the worktree, does not commit, does not push.
 ---
