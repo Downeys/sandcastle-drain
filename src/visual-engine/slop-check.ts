@@ -26,7 +26,7 @@ import { copyFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { STAGED_SANDBOX_PATH } from '../stage.js';
 import { renderPrompt } from '../render-prompt.js';
-import { sandboxPnpmEnv } from '../orchestrator/prereqs.js';
+import { AGENT_MODEL, sandboxPnpmEnv } from '../orchestrator/prereqs.js';
 import type { CriticSeam, Finding, Rubric, Screenshot, Severity } from './types.js';
 
 /**
@@ -258,7 +258,7 @@ export async function runSlopCheck(
   let runError: unknown;
   try {
     result = await run({
-      agent: claudeCode('claude-opus-4-7'),
+      agent: claudeCode(AGENT_MODEL),
       sandbox: docker({
         imageName: args.imageName,
         mounts: [

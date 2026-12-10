@@ -18,7 +18,7 @@ import { docker } from '@ai-hero/sandcastle/sandboxes/docker';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { detectRubricFlags, STAGED_SANDBOX_PATH } from '../stage.js';
-import { REPO_ROOT, sandboxPnpmEnv } from './prereqs.js';
+import { AGENT_MODEL, REPO_ROOT, sandboxPnpmEnv } from './prereqs.js';
 import { renderPrompt } from '../render-prompt.js';
 
 export type ReviewerVerdict = 'PASS' | 'FAIL';
@@ -257,7 +257,7 @@ export async function runReviewer(args: RunReviewerArgs): Promise<ReviewerRunRes
       },
     );
     result = await run({
-      agent: claudeCode('claude-opus-4-7'),
+      agent: claudeCode(AGENT_MODEL),
       sandbox: docker({
         imageName: args.imageName,
         mounts: [

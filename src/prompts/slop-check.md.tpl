@@ -1,6 +1,6 @@
 ---
 name: slop-check
-model: claude-opus-4-7
+model: claude-opus-5-5
 tools: [Read, Grep, Glob]
 description: Slop-Check visual critic. Reads captured screenshots, applies the injected rubric, and emits a structured Finding[] verdict as fenced JSON. Read-only — does not edit, render, screenshot, or commit.
 ---

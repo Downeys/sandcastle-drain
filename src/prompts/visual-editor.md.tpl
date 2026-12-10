@@ -1,6 +1,6 @@
 ---
 name: visual-editor
-model: claude-opus-4-7
+model: claude-opus-5-5
 tools: [Read, Grep, Glob, Bash, Edit, Write]
 description: Visual editor sub-agent for the Visual-Iteration Engine. Reads the critic's batched findings for an iteration, makes the source edits needed to address all of them in one pass, and commits the polish on the current branch.
 ---

@@ -12,6 +12,7 @@ import { execa } from 'execa';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  AGENT_MODEL,
   HOST_CREDS_PATH,
   IMAGE_NAME,
   REPO_ROOT,
@@ -1177,7 +1178,7 @@ async function processIssue(
         SIBLING_CONTEXT: siblingContextBlock,
       });
       result = await run({
-        agent: claudeCode('claude-opus-4-7'),
+        agent: claudeCode(AGENT_MODEL),
         sandbox: docker({
           imageName: IMAGE_NAME,
           mounts: [

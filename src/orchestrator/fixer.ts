@@ -22,7 +22,7 @@ import { docker } from '@ai-hero/sandcastle/sandboxes/docker';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { STAGED_SANDBOX_PATH } from '../stage.js';
-import { sandboxPnpmEnv } from './prereqs.js';
+import { AGENT_MODEL, sandboxPnpmEnv } from './prereqs.js';
 import { renderPrompt } from '../render-prompt.js';
 import type { CiGateResult } from './ci-gate.js';
 
@@ -174,7 +174,7 @@ export async function runFixer(args: RunFixerArgs): Promise<FixerRunResult> {
       LAST_COMMIT_SHA: args.lastCommitSha,
     });
     result = await run({
-      agent: claudeCode('claude-opus-4-7'),
+      agent: claudeCode(AGENT_MODEL),
       sandbox: docker({
         imageName: args.imageName,
         mounts: [
