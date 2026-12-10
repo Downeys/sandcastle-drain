@@ -28,7 +28,7 @@ The full body and every comment, including any reviewer feedback from a prior at
 Read the issue carefully and decide what kind of work it requires:
 
 - A code change with behavior the user can observe → use the `tdd` skill (red → green → refactor; commit after each green).
-- An open-ended bug or performance regression → use the `diagnose` skill.
+- An open-ended bug or performance regression → use the `diagnosing-bugs` skill (installed as `diagnose` in older setups).
 - Documentation, configuration, or trivial fixes (one-line, type-only, formatting) → just make the change and commit. Don't invent tests for work that doesn't have testable behavior.
 - Anything ambiguous: emit `<promise>COMPLETE</promise>` with a brief explanation of what you'd want clarified, and stop.
 

@@ -37,6 +37,7 @@ import type {
   Severity,
   Target,
 } from '../visual-engine/index.js';
+import { loadChromium } from '../visual-engine/load-chromium.js';
 import { isVisualEngineConfigured, loadVisualConfig } from '../stage.js';
 import { parseVisualTargets } from './visual-targets.js';
 
@@ -260,18 +261,6 @@ export function formatVisualEngineErrorComment(reason: string): string {
  */
 export type BrowserTypeLoader = () => Promise<BrowserTypeLike>;
 
-/**
- * Default loader: dynamic-import `playwright` and return its `chromium`. Kept
- * lazy so projects without UI work don't pay the install cost; the failure
- * mode (Playwright not installed) is surfaced as an engine-skip comment, not
- * a crashed run.
- */
-async function defaultLoadChromium(): Promise<BrowserTypeLike> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pw = (await import('playwright' as any)) as { chromium: BrowserTypeLike };
-  return pw.chromium;
-}
-
 export interface RunVisualEngineStepArgs {
   readonly issueNumber: number;
   readonly issueBody: string;
@@ -371,12 +360,14 @@ export async function runVisualEngineStep(
 
   let browserType: BrowserTypeLike;
   try {
-    browserType = await (args.loadBrowserType ?? defaultLoadChromium)();
+    // A missing Playwright install is surfaced as an engine-skip comment
+    // (whose message says how to install it), not a crashed run.
+    browserType = await (args.loadBrowserType ?? loadChromium)();
   } catch (err) {
     return {
       report: undefined,
       skipped: true,
-      skipReason: `failed to load Playwright (install \`playwright\` to enable the visual engine): ${(err as Error).message}`,
+      skipReason: `failed to load Playwright: ${(err as Error).message}`,
       degradedRoutes,
     };
   }

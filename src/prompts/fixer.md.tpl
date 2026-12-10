@@ -42,7 +42,7 @@ Two principle files apply regardless of the failure type:
 - [.sandcastle-drain/staged/principles/claude-code-modes.md](.sandcastle-drain/staged/principles/claude-code-modes.md) — universal rules + the autonomous-only deltas (token budget, summarize-don't-paste, no-push, no clarification questions).
 - [.sandcastle-drain/staged/principles/context-budget.md](.sandcastle-drain/staged/principles/context-budget.md) — 100k target / 150k ceiling, summarize-don't-paste detail.
 
-If the failure is a test failure or a hard-to-trace runtime error, the [diagnose](.claude/skills/diagnose/SKILL.md) skill is the right tool. Otherwise (typecheck error, lint error, obvious test breakage), just make the targeted edit.
+If the failure is a test failure or a hard-to-trace runtime error, the `diagnosing-bugs` skill is the right tool ([.claude/skills/diagnosing-bugs/SKILL.md](.claude/skills/diagnosing-bugs/SKILL.md), or [.claude/skills/diagnose/SKILL.md](.claude/skills/diagnose/SKILL.md) in older setups). Otherwise (typecheck error, lint error, obvious test breakage), just make the targeted edit.
 
 ## Do not push or open PRs
 
