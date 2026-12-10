@@ -44,6 +44,8 @@ Two principle files apply regardless of the failure type:
 
 If the failure is a test failure or a hard-to-trace runtime error, the `diagnosing-bugs` skill is the right tool ([.claude/skills/diagnosing-bugs/SKILL.md](.claude/skills/diagnosing-bugs/SKILL.md), or [.claude/skills/diagnose/SKILL.md](.claude/skills/diagnose/SKILL.md) in older setups). Otherwise (typecheck error, lint error, obvious test breakage), just make the targeted edit.
 
+This run is unattended. Where a skill says to confirm, ask, or check with the user, make the call yourself and record it in the commit body. Keep working through every step without waiting for input. When a skill points you at another skill that isn't installed under `.claude/skills/`, carry on with the skill you're in.
+
 ## Do not push or open PRs
 
 Do not run `git push`, `gh pr create`, or any command that publishes work outside this worktree. The wrapper will re-run CI itself after your commit.
