@@ -1,10 +1,10 @@
 # Canonical domain vocabulary
 
-The sandcastle-drain reviewer reads this file as the source of truth for nomenclature binding (see [src/content/principles/domain-modeling.md](src/content/principles/domain-modeling.md)) — every type / table / file path / UI label in new code must use these exact names. Synonyms are flagged as findings.
+The sandcastle-drain reviewer reads this file (preferring `GLOSSARY.md`, falling back to `CONTEXT.md` — see [ADR 0006](docs/adr/0006-glossary-file-name.md)) as the source of truth for nomenclature binding (see [src/content/principles/domain-modeling.md](src/content/principles/domain-modeling.md)) — every type / table / file path / UI label in new code must use these exact names. Synonyms are flagged as findings.
 
 ## Code Reviewer
 
-The existing read-only review sub-agent (`src/prompts/reviewer.md.tpl`, `src/orchestrator/reviewer.ts`). After the implementer commits, it reads the diff against `main` and audits it against the **textual rubric** — the bundled principles plus the host's `CONTEXT.md` glossary and `docs/adr/`. It emits a JSON verdict (`PASS`/`FAIL`) with findings and never edits, renders, or screenshots. Distinct from the [[Visual-Iteration Engine]] and [[Slop-Check]], which grade *appearance*, not *code*.
+The existing read-only review sub-agent (`src/prompts/reviewer.md.tpl`, `src/orchestrator/reviewer.ts`). After the implementer commits, it reads the diff against `main` and audits it against the **textual rubric** — the bundled principles plus the host's glossary (`GLOSSARY.md` or `CONTEXT.md`) and `docs/adr/`. It emits a JSON verdict (`PASS`/`FAIL`) with findings and never edits, renders, or screenshots. Distinct from the [[Visual-Iteration Engine]] and [[Slop-Check]], which grade *appearance*, not *code*.
 
 ## Visual-Iteration Engine
 

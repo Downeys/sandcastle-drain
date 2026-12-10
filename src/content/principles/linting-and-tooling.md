@@ -82,7 +82,7 @@ Fails any class exported from `packages/domain/aggregates/**` whose body has onl
 
 ### `local/domain-names-match-context-md`
 
-Parses `CONTEXT.md` headings and fails any export from `packages/domain/aggregates/` or `packages/domain/value-objects/` whose name does not appear there. Silent until `CONTEXT.md` is populated — the template ships with a stub.
+Parses the host glossary's headings (`GLOSSARY.md`, falling back to `CONTEXT.md` — see [ADR 0006](../../../docs/adr/0006-glossary-file-name.md)) and fails any export from `packages/domain/aggregates/` or `packages/domain/value-objects/` whose name does not appear there. Silent until the glossary is populated — the template ships with a stub. The rule name keeps the historical `context-md` suffix.
 
 ## Prettier
 

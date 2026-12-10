@@ -242,16 +242,18 @@ export async function runReviewer(args: RunReviewerArgs): Promise<ReviewerRunRes
   let runError: unknown;
   try {
     const flags = detectRubricFlags(REPO_ROOT);
+    const hasGlossary = flags.glossaryFile !== null;
     const prompt = await renderPrompt(
       'reviewer',
       {
         ISSUE_NUMBER: String(args.issueNumber),
         BRANCH: args.branch,
+        GLOSSARY_FILE: flags.glossaryFile ?? '',
       },
       {
-        HAS_CONTEXT_MD: flags.hasContextMd,
+        HAS_GLOSSARY: hasGlossary,
         HAS_ADRS: flags.hasAdrs,
-        HAS_PROJECT_RULES: flags.hasContextMd || flags.hasAdrs,
+        HAS_PROJECT_RULES: hasGlossary || flags.hasAdrs,
       },
     );
     result = await run({

@@ -56,23 +56,41 @@ describe('stage()', () => {
 });
 
 describe('detectRubricFlags()', () => {
-  it('returns all flags false when no rubric/config files exist', () => {
+  it('returns all flags false/null when no rubric/config files exist', () => {
     expect(detectRubricFlags(host)).toEqual({
-      hasContextMd: false,
+      glossaryFile: null,
       hasAdrs: false,
       hasVisualRubric: false,
       hasPreviewAdapterConfig: false,
     });
   });
 
-  it('reports hasContextMd=true when CONTEXT.md exists and is non-empty', () => {
-    writeFileSync(join(host, 'CONTEXT.md'), '# Glossary\n\nFoo means bar.\n');
-    expect(detectRubricFlags(host).hasContextMd).toBe(true);
-  });
+  describe('glossary file detection (prefer GLOSSARY.md, fall back to CONTEXT.md)', () => {
+    it("picks 'GLOSSARY.md' when only GLOSSARY.md is present and non-empty", () => {
+      writeFileSync(join(host, 'GLOSSARY.md'), '# Glossary\n\nFoo means bar.\n');
+      expect(detectRubricFlags(host).glossaryFile).toBe('GLOSSARY.md');
+    });
 
-  it('reports hasContextMd=false when CONTEXT.md exists but is empty', () => {
-    writeFileSync(join(host, 'CONTEXT.md'), '');
-    expect(detectRubricFlags(host).hasContextMd).toBe(false);
+    it("picks 'CONTEXT.md' when only CONTEXT.md is present and non-empty", () => {
+      writeFileSync(join(host, 'CONTEXT.md'), '# Glossary\n\nFoo means bar.\n');
+      expect(detectRubricFlags(host).glossaryFile).toBe('CONTEXT.md');
+    });
+
+    it("prefers 'GLOSSARY.md' when both files are present and non-empty", () => {
+      writeFileSync(join(host, 'GLOSSARY.md'), '# New glossary\n');
+      writeFileSync(join(host, 'CONTEXT.md'), '# Old glossary\n');
+      expect(detectRubricFlags(host).glossaryFile).toBe('GLOSSARY.md');
+    });
+
+    it("falls back to 'CONTEXT.md' when GLOSSARY.md is empty and CONTEXT.md is non-empty", () => {
+      writeFileSync(join(host, 'GLOSSARY.md'), '');
+      writeFileSync(join(host, 'CONTEXT.md'), '# Glossary\n');
+      expect(detectRubricFlags(host).glossaryFile).toBe('CONTEXT.md');
+    });
+
+    it('returns null when neither GLOSSARY.md nor CONTEXT.md is present', () => {
+      expect(detectRubricFlags(host).glossaryFile).toBeNull();
+    });
   });
 
   it('reports hasAdrs=true when docs/adr/ contains at least one non-README .md', () => {
@@ -94,16 +112,16 @@ describe('detectRubricFlags()', () => {
 
   it('memoizes results per cwd so repeat calls do not re-probe disk', () => {
     const first = detectRubricFlags(host);
-    writeFileSync(join(host, 'CONTEXT.md'), '# Glossary\n');
-    // Without the cache this would now report hasContextMd=true. The cache
-    // is intentional — flags are sampled once per drain.
+    writeFileSync(join(host, 'GLOSSARY.md'), '# Glossary\n');
+    // Without the cache this would now report glossaryFile='GLOSSARY.md'.
+    // The cache is intentional — flags are sampled once per drain.
     const second = detectRubricFlags(host);
     expect(second).toBe(first);
-    expect(second.hasContextMd).toBe(false);
+    expect(second.glossaryFile).toBeNull();
 
     resetRubricFlagsCache();
     const third = detectRubricFlags(host);
-    expect(third.hasContextMd).toBe(true);
+    expect(third.glossaryFile).toBe('GLOSSARY.md');
   });
 
   describe('Visual-Iteration Engine config detection', () => {

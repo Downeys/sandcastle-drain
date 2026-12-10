@@ -16,9 +16,9 @@
  * (`dist/`).
  *
  * This module also owns host-rubric-flag detection (`detectRubricFlags`) so the
- * reviewer prompt can degrade gracefully when `CONTEXT.md` or `docs/adr/` are
- * absent or empty. The result is memoized per cwd so a 200-issue drain pays
- * for the disk probes once.
+ * reviewer prompt can degrade gracefully when the glossary (`GLOSSARY.md` or
+ * `CONTEXT.md` — ADR 0006) or `docs/adr/` are absent or empty. The result is
+ * memoized per cwd so a 200-issue drain pays for the disk probes once.
  */
 import { cp, mkdir, rm } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -60,29 +60,40 @@ export async function stage(cwd: string): Promise<void> {
 }
 
 /**
- * Rubric-availability flags the reviewer template branches on. `hasContextMd`
- * is true when `CONTEXT.md` exists at the host root and is non-empty (an empty
- * stub shouldn't enable the glossary rubric category). `hasAdrs` is true when
- * `docs/adr/` exists at the host root and contains at least one `.md` file
- * other than `README.md`.
+ * Rubric-availability flags the reviewer template branches on. `glossaryFile`
+ * names the host's glossary file when one exists at the host root and is
+ * non-empty — an empty stub shouldn't enable the glossary rubric category.
+ * `GLOSSARY.md` is preferred (matches upstream mattpocock/skills v1.3+); the
+ * older `CONTEXT.md` name is accepted as a fallback. See ADR 0006. `hasAdrs`
+ * is true when `docs/adr/` exists at the host root and contains at least one
+ * `.md` file other than `README.md`.
  *
  * `hasVisualRubric` / `hasPreviewAdapterConfig` are the project-wide gate for
  * the Visual-Iteration Engine (per ADR 0004 + the canonical paths below):
  * if either is absent, the engine is skipped *regardless of issue labels*.
  */
+export type GlossaryFile = 'GLOSSARY.md' | 'CONTEXT.md';
+
 export interface HostRubricFlags {
-  readonly hasContextMd: boolean;
+  readonly glossaryFile: GlossaryFile | null;
   readonly hasAdrs: boolean;
   readonly hasVisualRubric: boolean;
   readonly hasPreviewAdapterConfig: boolean;
 }
 
 /**
+ * The glossary filenames the reviewer accepts, in preference order. The first
+ * entry that exists at the host root and is non-empty wins.
+ */
+const GLOSSARY_FILES: readonly GlossaryFile[] = ['GLOSSARY.md', 'CONTEXT.md'];
+
+/**
  * Canonical paths the engine gate looks at, relative to the host project root.
  *
  * The rubric file is opaque to the engine (per ADR 0003 / the `Rubric = unknown`
  * type) — markdown is the convention because rubrics are mostly prose (art
- * directions + slop signals, see CONTEXT.md's [[Visual rubric]]).
+ * directions + slop signals, see the glossary's [[Visual rubric]] entry in
+ * GLOSSARY.md or CONTEXT.md).
  *
  * The preview-adapter config is JSON because it feeds `createPreviewAdapter`,
  * whose options are a structured argv + URLs object.
@@ -93,20 +104,21 @@ export const PREVIEW_ADAPTER_CONFIG_PATH_RELATIVE = '.sandcastle-drain/preview-a
 const rubricFlagsCache = new Map<string, HostRubricFlags>();
 
 /**
- * Detects whether the host project has a populated `CONTEXT.md` and/or
- * non-empty `docs/adr/` directory. Memoized per `cwd` so the reviewer can call
- * this once per issue and only the first call hits disk.
+ * Detects whether the host project has a populated glossary file (preferring
+ * `GLOSSARY.md`, falling back to `CONTEXT.md` — ADR 0006) and/or a non-empty
+ * `docs/adr/` directory. Memoized per `cwd` so the reviewer can call this once
+ * per issue and only the first call hits disk.
  *
  * Exposed for the orchestrator to pass into the reviewer's prompt rendering.
  * The wrapper does not call this for the implementer prompt — the implementer
- * is supposed to populate CONTEXT.md / ADRs as part of its work and shouldn't
+ * is supposed to populate the glossary / ADRs as part of its work and shouldn't
  * be told they're absent.
  */
 export function detectRubricFlags(cwd: string): HostRubricFlags {
   const cached = rubricFlagsCache.get(cwd);
   if (cached !== undefined) return cached;
   const result: HostRubricFlags = {
-    hasContextMd: hasNonEmptyContextMd(cwd),
+    glossaryFile: pickGlossaryFile(cwd),
     hasAdrs: hasAnyAdr(cwd),
     hasVisualRubric: hasNonEmptyFile(cwd, VISUAL_RUBRIC_PATH_RELATIVE),
     hasPreviewAdapterConfig: hasNonEmptyFile(cwd, PREVIEW_ADAPTER_CONFIG_PATH_RELATIVE),
@@ -176,14 +188,11 @@ export function resetRubricFlagsCache(): void {
   rubricFlagsCache.clear();
 }
 
-function hasNonEmptyContextMd(cwd: string): boolean {
-  const path = join(cwd, 'CONTEXT.md');
-  if (!existsSync(path)) return false;
-  try {
-    return statSync(path).size > 0;
-  } catch {
-    return false;
+function pickGlossaryFile(cwd: string): GlossaryFile | null {
+  for (const name of GLOSSARY_FILES) {
+    if (hasNonEmptyFile(cwd, name)) return name;
   }
+  return null;
 }
 
 function hasAnyAdr(cwd: string): boolean {

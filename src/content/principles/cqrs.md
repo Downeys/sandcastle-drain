@@ -26,7 +26,7 @@ The structural payoff is concrete:
 
 ## How it composes with Onion
 
-- **Domain knows nothing of CQRS.** No `<Aggregate>Command` types. No `<Aggregate>Query` types. Aggregates have their behavior methods (`Thing.archive()`, `Order.ship()`); that's it. CQRS lives at the port boundary, not in the domain language. [CONTEXT.md](../../CONTEXT.md) does not need a "command" or "query" entry.
+- **Domain knows nothing of CQRS.** No `<Aggregate>Command` types. No `<Aggregate>Query` types. Aggregates have their behavior methods (`Thing.archive()`, `Order.ship()`); that's it. CQRS lives at the port boundary, not in the domain language. The host glossary ([`GLOSSARY.md`](../../GLOSSARY.md), or `CONTEXT.md` on older hosts — see [ADR 0006](../../docs/adr/0006-glossary-file-name.md)) does not need a "command" or "query" entry.
 - **Application defines the two ports.** Ports live in `packages/application/ports/<aggregate>-command-repository.ts` and `packages/application/ports/<aggregate>-query-repository.ts`. Use-cases import only what they need.
 - **External implements them.** An adapter in `packages/external/<adapter-name>/` may expose both interfaces from one file. The implementation can share a connection pool, transaction handling, and helpers freely — splitting is at the _interface_, not the _runtime_.
 - **The composition root in `apps/<app>/composition-root.ts` wires both.** Same place as today; just two bindings per aggregate instead of one.
@@ -57,7 +57,7 @@ export interface OrderQueryRepository {
 
 ## Anti-patterns
 
-- **`<Aggregate>Command` / `<Aggregate>Query` types in `packages/domain/`.** CQRS is a port-boundary pattern, not a domain-modeling pattern. Domain stays in the vocabulary of [CONTEXT.md](../../CONTEXT.md) — not Commands and Queries.
+- **`<Aggregate>Command` / `<Aggregate>Query` types in `packages/domain/`.** CQRS is a port-boundary pattern, not a domain-modeling pattern. Domain stays in the vocabulary of the host glossary ([`GLOSSARY.md`](../../GLOSSARY.md), or `CONTEXT.md` on older hosts) — not Commands and Queries.
 - **Splitting ports without splitting use-cases.** If a use-case takes both `<Aggregate>CommandRepository` and `<Aggregate>QueryRepository` and uses them interleaved, the separation buys nothing. Either split the use-case (the read piece is a query use-case, the write piece is a command use-case) or accept that this specific use-case is intrinsically mixed and document why.
 - **Duplicating a shared snapshot DTO into command-side and query-side variants when the shape is identical.** Reuse the snapshot from `packages/domain/dtos/`. Split only when read needs genuinely diverge (e.g., the query side wants a denormalized view with joined data).
 - **Putting query ports in `packages/external/<adapter>/` and command ports in `packages/application/ports/`.** Both ports live in Application — they describe what Application needs. External implements both.

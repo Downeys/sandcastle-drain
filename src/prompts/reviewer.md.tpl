@@ -33,7 +33,7 @@ Before reading the diff, load the principles, glossary, and ADR index into conte
    - `.sandcastle-drain/staged/principles/context-budget.md`
    - `.sandcastle-drain/staged/principles/claude-code-modes.md`
    - `.sandcastle-drain/staged/principles/frontend-organization.md`
-{{#if HAS_CONTEXT_MD}}2. **Glossary** — `CONTEXT.md` (canonical domain vocabulary; names in code must match)
+{{#if HAS_GLOSSARY}}2. **Glossary** — `{{GLOSSARY_FILE}}` (canonical domain vocabulary; names in code must match)
 {{/if}}{{#if HAS_ADRS}}3. **ADR index** — list `docs/adr/` and skim the filenames. Read the body of any ADR you need to cite in a finding.
 {{/if}}
 If `Glob` returns a principle file not listed above, read it too — the README is the source of truth.
@@ -74,7 +74,7 @@ The first three categories are project-agnostic principle checks.{{#if HAS_PROJE
 
 {{#if HAS_PROJECT_RULES}}### Glossary & ADR alignment
 
-{{/if}}{{#if HAS_CONTEXT_MD}}- **CONTEXT.md verbatim names** — every new type / table / file-path / UI-label uses the exact names defined in `CONTEXT.md`. Synonyms are violations. See `.sandcastle-drain/staged/principles/domain-modeling.md` (nomenclature binding).
+{{/if}}{{#if HAS_GLOSSARY}}- **Verbatim names from `{{GLOSSARY_FILE}}`** — every new type / table / file-path / UI-label uses the exact names defined in `{{GLOSSARY_FILE}}`. Synonyms are violations. See `.sandcastle-drain/staged/principles/domain-modeling.md` (nomenclature binding).
 {{/if}}{{#if HAS_ADRS}}- **ADR mapping** — if the change touches a topic covered by an ADR in `docs/adr/`, the change must align with it. If it contradicts an ADR, cite the ADR number in the `principle` field.
 {{/if}}
 ## Step 4 — Emit the verdict
