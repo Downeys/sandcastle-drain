@@ -1,0 +1,4 @@
+# Store text files with LF in the repo and check them out with LF, regardless
+# of the committer's core.autocrlf. Agent commits made inside the Linux
+# sandbox otherwise capture a Windows host's CRLF working tree verbatim.
+* text=auto eol=lf
