@@ -81,6 +81,34 @@ describe('renderPrompt()', () => {
     expect(out).not.toMatch(/\{\{[A-Z_]+\}\}/);
   });
 
+  it('tells the implementer the run is unattended and how to handle skill prompts', async () => {
+    const out = await renderPrompt('implementer', {
+      ISSUE_NUMBER: '7',
+      ISSUE_TITLE: 'Demonstrate rendering',
+      SIBLING_CONTEXT: '<no siblings yet>',
+    });
+    const matches = out.match(/This run is unattended\./g) ?? [];
+    expect(matches).toHaveLength(1);
+    expect(out).toMatch(/record it in the commit body/);
+    expect(out).toMatch(/seams you chose to test/);
+    expect(out).toMatch(/without waiting for input/);
+    expect(out).toMatch(/carry on with the skill you're in/);
+  });
+
+  it('tells the fixer the run is unattended and how to handle skill prompts', async () => {
+    const out = await renderPrompt('fixer', {
+      ISSUE_NUMBER: '7',
+      BRANCH: 'agent/issue-7',
+      CI_FAILURE_EXCERPT: '<ci failure>',
+      LAST_COMMIT_SHA: 'abc1234',
+    });
+    const matches = out.match(/This run is unattended\./g) ?? [];
+    expect(matches).toHaveLength(1);
+    expect(out).toMatch(/record it in the commit body/);
+    expect(out).toMatch(/without waiting for input/);
+    expect(out).toMatch(/carry on with the skill you're in/);
+  });
+
   it('renders the reviewer template with all required vars substituted', async () => {
     const out = await renderPrompt(
       'reviewer',
