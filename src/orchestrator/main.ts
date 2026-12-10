@@ -1235,6 +1235,9 @@ async function processIssue(
     // because its WorktreeManager hits the pnpm-symlinks "Function not
     // implemented" landmine. `result` is undefined but the commits are on the
     // branch — read them back so this run is labeled ok (windows-teardown).
+    // Narrowed to the exact (platform, message) pair so a sandcastle 0.13.0+
+    // is_error throw that happens to leave partial commits isn't laundered
+    // into an ok run.
     const recovered = await tryRecoverCommits({ result, runError, branch, cwd: REPO_ROOT });
     if (recovered.length > 0) commits = recovered;
     windowsTeardownThrew = recovered.length > 0;
