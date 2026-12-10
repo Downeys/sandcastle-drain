@@ -21,6 +21,7 @@ import { ShipError, shipBranch } from './orchestrator/ship.js';
 import { SweepError, sweepBranch } from './orchestrator/sweep.js';
 import { stage } from './stage.js';
 import { parseVisualFlags, runVisualCommand, VisualFlagsError } from './visual-cli.js';
+import { PlaywrightNotInstalledError } from './visual-engine/load-chromium.js';
 
 const HELP_TEXT = `Usage: sandcastle-drain <command> [args]
 
@@ -239,7 +240,9 @@ async function main(): Promise<void> {
       try {
         await runVisualCommand({ flags: visualFlags as ReturnType<typeof parseVisualFlags> });
       } catch (err) {
-        if (err instanceof VisualFlagsError) fail(`[visual] ${err.message}`);
+        if (err instanceof VisualFlagsError || err instanceof PlaywrightNotInstalledError) {
+          fail(`[visual] ${err.message}`);
+        }
         throw err;
       }
       return;

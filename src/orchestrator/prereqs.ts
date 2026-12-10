@@ -70,9 +70,15 @@ export const BUNDLED_DOCKERFILE_PATH = fileURLToPath(
 );
 const DOCKERFILE_SHA_LABEL = 'sandcastle-drain.dockerfile-sha';
 
-// Skills the implementer prompt depends on. probeSkills enforces these exist
-// under `.claude/skills/` before any subcommand runs.
-export const REQUIRED_SKILLS = ['tdd', 'diagnose'] as const;
+// Skills the implementer and fixer prompts point the agent at. probeSkills
+// enforces these exist under `.claude/skills/` before any subcommand runs.
+// `name` is the current upstream (mattpocock/skills) name; `dirNames` are the
+// directory names that satisfy it. Upstream renamed `diagnose` to
+// `diagnosing-bugs` in its v1.0.0, so hosts installed before then still pass.
+export const REQUIRED_SKILLS = [
+  { name: 'tdd', dirNames: ['tdd'] },
+  { name: 'diagnosing-bugs', dirNames: ['diagnosing-bugs', 'diagnose'] },
+] as const;
 
 export interface LabelDefinition {
   name: string;
@@ -130,13 +136,20 @@ export const LABEL_DEFINITIONS: readonly LabelDefinition[] = [
   },
 ];
 
-export function probeSkills(): string[] {
-  const missing: string[] = [];
-  for (const skill of REQUIRED_SKILLS) {
-    const path = join(REPO_ROOT, '.claude', 'skills', skill, 'SKILL.md');
-    if (!existsSync(path)) missing.push(skill);
-  }
-  return missing;
+export function probeSkills(root: string = REPO_ROOT): string[] {
+  return REQUIRED_SKILLS.filter(
+    (skill) =>
+      !skill.dirNames.some((dir) => existsSync(join(root, '.claude', 'skills', dir, 'SKILL.md'))),
+  ).map((skill) => skill.name);
+}
+
+// `--copy` installs real files rather than symlinks into `.agents/skills/`:
+// the sandbox reads the skills from a git worktree, and a symlink committed
+// from (or checked out on) a Windows host without symlink support ends up as
+// a plain text file there.
+export function missingSkillsMessage(missing: readonly string[]): string {
+  const skillArgs = missing.map((s) => `--skill ${s}`).join(' ');
+  return `missing required skills under .claude/skills/: ${missing.join(', ')}. Install with:\n  npx skills@latest add mattpocock/skills ${skillArgs} -a claude-code --copy -y`;
 }
 
 export async function probeAuth(): Promise<string | null> {
@@ -295,10 +308,7 @@ export async function probeImage(): Promise<string | null> {
 export async function runAllPrereqs(): Promise<{ token: string }> {
   const missingSkills = probeSkills();
   if (missingSkills.length > 0) {
-    const installArgs = missingSkills.map((s) => `mattpocock/skills/${s}`).join(' ');
-    console.error(
-      `sandcastle-drain: missing required skills under .claude/skills/: ${missingSkills.join(', ')}. Install with:\n  npx skills@latest add ${installArgs}`,
-    );
+    console.error(`sandcastle-drain: ${missingSkillsMessage(missingSkills)}`);
     process.exit(1);
   }
 

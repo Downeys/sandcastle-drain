@@ -27,6 +27,7 @@ import {
   type IterationReport,
 } from './visual-engine/index.js';
 import { createPreviewAdapter } from './visual-engine/index.js';
+import { loadChromium } from './visual-engine/load-chromium.js';
 import { coercePreviewAdapterConfig } from './orchestrator/visual-engine-step.js';
 import {
   HOST_CREDS_PATH,
@@ -288,12 +289,6 @@ export function defaultOutDir(cwd: string, now: Date = new Date()): string {
 
 export type BrowserTypeLoader = () => Promise<BrowserTypeLike>;
 
-async function defaultLoadChromium(): Promise<BrowserTypeLike> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pw = (await import('playwright' as any)) as { chromium: BrowserTypeLike };
-  return pw.chromium;
-}
-
 export interface RunVisualCommandDeps {
   readonly loadBrowserType?: BrowserTypeLoader;
   readonly runVisualEngineStandalone?: typeof runVisualEngineStandalone;
@@ -329,7 +324,7 @@ export async function runVisualCommand(
   await (deps.stage ?? stage)(cwd);
   const stagedHostPath = join(cwd, STAGED_DIR_RELATIVE);
 
-  const browserType = await (deps.loadBrowserType ?? defaultLoadChromium)();
+  const browserType = await (deps.loadBrowserType ?? loadChromium)();
 
   const outDir = args.flags.outDir
     ? resolveUnder(cwd, args.flags.outDir)

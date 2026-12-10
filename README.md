@@ -19,11 +19,17 @@ The wrapper relies on the host machine to supply these. None of them are install
     login
   ```
   `--entrypoint claude` overrides the base image's `sleep infinity` so the device-code flow runs. Re-run if a drain reports auth errors mid-flight.
-- **Matt Pocock's `tdd` and `diagnose` skills** installed at `<host>/.claude/skills/{tdd,diagnose}/` via:
+- **Matt Pocock's `tdd` and `diagnosing-bugs` skills** installed at `<host>/.claude/skills/{tdd,diagnosing-bugs}/` via:
   ```sh
-  npx skills@latest add mattpocock/skills/tdd mattpocock/skills/diagnose
+  npx skills@latest add mattpocock/skills --skill tdd --skill diagnosing-bugs -a claude-code --copy -y
   ```
-  The wrapper probes for these at startup and refuses to drain without them.
+  The wrapper probes for these at startup and refuses to drain without them. `--copy` installs real files rather than symlinks, which a Windows checkout may not preserve. The `skills` CLI itself needs Node.js 22.20+. `diagnosing-bugs` was called `diagnose` before mattpocock/skills v1.0.0; an existing `.claude/skills/diagnose/` install still passes the probe.
+- **Playwright on the host, only if you use the Visual-Iteration Engine** (the `ui` label or `npx sandcastle-drain visual`). The engine takes its screenshots on the host, not in the sandbox, so the copy of Playwright in the sandbox image doesn't cover it. `playwright` is an optional peer dependency (`^1.49.0`), so projects that don't use the engine never install it. To use the engine, install it in your project and download Chromium:
+  ```sh
+  npm install --save-dev playwright
+  npx playwright install chromium
+  ```
+  Without it, the drain comments on a `ui` issue with these instructions and parks it at `needs-review` instead of auto-merging, and `npx sandcastle-drain visual` exits with the same message.
 - **A GitHub repo with the canonical labels.** The wrapper auto-creates any missing labels (`sandcastle`, `in-progress`, `needs-review`, `blocked`, `retry`, `priority`, `oversized`, `skipped-this-run`, `needs-info`, `ui`) on first run. `ui` is the per-issue opt-in for the Visual-Iteration Engine — see [Public API](#public-api).
 
 ## Install
@@ -62,6 +68,8 @@ Beyond the `sandcastle-drain` binary, the package exposes the **Visual-Iteration
 - **CLI subcommand — `sandcastle-drain visual`.** The thin command-line surface over the same loop (see [Usage](#usage)).
 
 The engine is rubric-agnostic and stack-agnostic: the visual rubric (taste) and the preview adapter (how to boot a given project) are injected by the consumer, not baked in.
+
+Both surfaces need Playwright installed in the consuming project; see [Prerequisites](#prerequisites). Programmatic callers pass Playwright's `chromium` in themselves; the `visual` subcommand loads it on first use.
 
 **Why the engine lives here.** It ships *inside* sandcastle-drain — as this subpath export plus the CLI subcommand — rather than as its own package, because it legitimately needs dependencies this package already owns (the sandboxed editor, the bundled Docker image, Playwright). website-midwife depends on sandcastle-drain for exactly this engine. Extraction into a standalone shared package is **deferred to the third-consumer trigger**: two consumers is the count this design anticipated, and the cost of premature extraction exceeds the benefit until a third appears. See [ADR 0003](docs/adr/0003-owns-visual-iteration-engine.md) for the ownership decision and [ADR 0005](docs/adr/0005-visual-engine-execution-architecture.md) for the execution architecture.
 
