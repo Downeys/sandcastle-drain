@@ -76,6 +76,7 @@ import {
   PRIORITY_LABEL,
   rejectionTagName,
   sortQueue,
+  spliceRefetchedQueue,
 } from './rejection.js';
 import { parseBlockedBy } from './blocked-by.js';
 import {
@@ -1707,10 +1708,11 @@ async function drainQueue(
 
       // After a rejection, CI-failure follow-up, or split, refetch so the
       // priority follow-ups just filed land at the front of the remaining
-      // queue. `fetchQueue` naturally excludes already-processed issues (the
-      // wrapper removed their `sandcastle` label) and `sortQueue` floats
-      // `priority` first. Splice instead of replace so already-iterated
-      // indices stay valid.
+      // queue (`sortQueue` floats `priority` first). The refetch can still
+      // return an issue this run already processed — GitHub may list a
+      // just-closed issue as open for a moment — so `spliceRefetchedQueue`
+      // drops those. Splice instead of replace so already-iterated indices
+      // stay valid.
       const filedFollowUps =
         summary.rejected || summary.ciFailed || (summary.split && summary.split.count > 0);
       if (filedFollowUps) {
@@ -1725,7 +1727,7 @@ async function drainQueue(
           console.log(
             `[wrapper] refetched queue after ${reason} of #${issue.number}: ${refreshed.length} issue(s) — ${refreshedList}`,
           );
-          queue = [...queue.slice(0, i + 1), ...refreshed];
+          queue = spliceRefetchedQueue(queue, i, refreshed);
         } catch (err) {
           // Refetch is best-effort. On failure we keep the existing tail —
           // the new follow-ups surface on the next `npm run drain`.

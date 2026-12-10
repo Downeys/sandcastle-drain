@@ -9,8 +9,40 @@ import {
   nextCiAttemptNumber,
   REJECTION_TAG_PREFIX,
   rejectionTagName,
+  spliceRefetchedQueue,
 } from './rejection.js';
 import type { CiGateResult } from './ci-gate.js';
+
+describe('spliceRefetchedQueue', () => {
+  const issue = (number: number) => ({ number });
+  const numbers = (q: ReadonlyArray<{ number: number }>) => q.map((x) => x.number);
+
+  it('replaces the unprocessed tail with the refetched issues, in refetched order', () => {
+    const queue = [issue(1), issue(2), issue(3)];
+    const refreshed = [issue(9), issue(3)];
+    expect(numbers(spliceRefetchedQueue(queue, 0, refreshed))).toEqual([1, 9, 3]);
+  });
+
+  it('drops the just-processed issue when GitHub still lists it as open', () => {
+    // Live-test regression: #2 was rejected and closed, but the immediate
+    // refetch still returned it, so the drain re-ran a full agent on a
+    // closed issue after its follow-up #4 merged.
+    const queue = [issue(1), issue(2)];
+    const refreshed = [issue(4), issue(2)];
+    expect(numbers(spliceRefetchedQueue(queue, 1, refreshed))).toEqual([1, 2, 4]);
+  });
+
+  it('drops any issue already processed earlier in this run', () => {
+    const queue = [issue(1), issue(2), issue(3)];
+    const refreshed = [issue(5), issue(1), issue(3)];
+    expect(numbers(spliceRefetchedQueue(queue, 1, refreshed))).toEqual([1, 2, 5, 3]);
+  });
+
+  it('keeps the processed prefix untouched when nothing new is refetched', () => {
+    const queue = [issue(1), issue(2)];
+    expect(numbers(spliceRefetchedQueue(queue, 1, []))).toEqual([1, 2]);
+  });
+});
 
 describe('tag-name helpers', () => {
   it('rejectionTagName uses the rejected/issue- prefix', () => {
