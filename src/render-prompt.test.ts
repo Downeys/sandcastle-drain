@@ -167,6 +167,44 @@ describe('renderPrompt()', () => {
     expect(out).not.toMatch(/\{\{\/if\}\}/);
   });
 
+  it('keeps the glossary sections but strips ADR sections when only HAS_GLOSSARY is true', async () => {
+    const out = await renderPrompt(
+      'reviewer',
+      {
+        ISSUE_NUMBER: '11',
+        BRANCH: 'agent/issue-11',
+        GLOSSARY_FILE: 'GLOSSARY.md',
+      },
+      { HAS_GLOSSARY: true, HAS_ADRS: false, HAS_PROJECT_RULES: true },
+    );
+    expect(out).toContain('**Glossary** — `GLOSSARY.md`');
+    expect(out).toContain('Verbatim names from `GLOSSARY.md`');
+    expect(out).not.toMatch(/docs\/adr/);
+    expect(out).not.toMatch(/ADR mapping/);
+    expect(out).toContain('Glossary & ADR alignment');
+    expect(out).not.toMatch(/\{\{#if/);
+    expect(out).not.toMatch(/\{\{\/if\}\}/);
+  });
+
+  it('keeps ADR sections but strips the glossary sections when only HAS_ADRS is true', async () => {
+    const out = await renderPrompt(
+      'reviewer',
+      {
+        ISSUE_NUMBER: '11',
+        BRANCH: 'agent/issue-11',
+      },
+      { HAS_GLOSSARY: false, HAS_ADRS: true, HAS_PROJECT_RULES: true },
+    );
+    expect(out).not.toMatch(/GLOSSARY\.md/);
+    expect(out).not.toMatch(/CONTEXT\.md/);
+    expect(out).not.toMatch(/Verbatim names from/);
+    expect(out).toContain('docs/adr');
+    expect(out).toContain('ADR mapping');
+    expect(out).toContain('Glossary & ADR alignment');
+    expect(out).not.toMatch(/\{\{#if/);
+    expect(out).not.toMatch(/\{\{\/if\}\}/);
+  });
+
   it('renders the slop-check template with screenshots + rubric substituted', async () => {
     const out = await renderPrompt('slop-check', {
       SCREENSHOTS_BLOCK: '- route `/` × breakpoint `375` → `/home/agent/captures/root-375.png`',
