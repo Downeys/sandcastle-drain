@@ -41,6 +41,23 @@ export function sortQueue<T extends { number: number; labels: readonly string[] 
   });
 }
 
+/**
+ * Mid-drain queue refresh: keeps the already-processed prefix (indices up to
+ * and including `currentIndex`) and replaces the rest with the refetched
+ * issues, dropping any issue this run has already processed. GitHub can
+ * still list an issue as open right after the wrapper closes it, so the
+ * refetch alone is not enough to keep a rejected issue from running twice.
+ */
+export function spliceRefetchedQueue<T extends { number: number }>(
+  queue: readonly T[],
+  currentIndex: number,
+  refreshed: readonly T[],
+): T[] {
+  const processed = queue.slice(0, currentIndex + 1);
+  const processedNumbers = new Set(processed.map((issue) => issue.number));
+  return [...processed, ...refreshed.filter((issue) => !processedNumbers.has(issue.number))];
+}
+
 export function rejectionTagName(issue: number, attempt: number): string {
   return `${REJECTION_TAG_PREFIX}${issue}-attempt-${attempt}`;
 }
