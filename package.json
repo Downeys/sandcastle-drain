@@ -28,7 +28,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "scripts": {
     "build": "tsc",
@@ -43,7 +43,7 @@
   },
   "dependencies": {
     "@ai-hero/sandcastle": "0.5.7",
-    "execa": "^9.0.0"
+    "execa": "^10.2.1"
   },
   "peerDependencies": {
     "playwright": "^1.49.0"
@@ -54,7 +54,7 @@
     }
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^24.19.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
