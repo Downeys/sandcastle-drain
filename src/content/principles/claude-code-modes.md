@@ -12,7 +12,7 @@ Most rules apply to both. A handful of rules tighten in autonomous mode because 
 These are the non-negotiables Claude Code follows in either mode. Most are restated from elsewhere; this is the consolidated checklist.
 
 - **Architecture, typing, lint, testing.** Everything in [architecture.md](architecture.md), [language-and-types.md](language-and-types.md), [linting-and-tooling.md](linting-and-tooling.md), [testing.md](testing.md). All of it. No exemptions.
-- **Nomenclature binding.** Every type / table / file path / UI label uses the names defined in [CONTEXT.md](../../../CONTEXT.md). New domain concepts go in CONTEXT.md (via `grill-with-docs`) before code uses them. See [domain-modeling.md](domain-modeling.md).
+- **Nomenclature binding.** Every type / table / file path / UI label uses the names defined in the host glossary — [`GLOSSARY.md`](../../../GLOSSARY.md), or `CONTEXT.md` on older hosts (see [ADR 0006](../../../docs/adr/0006-glossary-file-name.md)). New domain concepts go in the glossary (via `grill-with-docs`) before code uses them. See [domain-modeling.md](domain-modeling.md).
 - **No `--no-verify`.** Pre-commit hooks run on every commit. If a hook fails, fix the root cause; do not bypass.
 - **No `git push` / `gh pr create` from inside a Sandcastle container.** (Already enforced in [src/prompts/implementer.md.tpl](../../prompts/implementer.md.tpl) + the wrapper's defensive check; restated here because it's load-bearing.)
 - **Personal-use trade-offs apply to both modes.** Don't over-engineer UI/auth/observability; do not skimp on domain correctness, types, or backups. See [personal-use-tradeoffs.md](personal-use-tradeoffs.md).

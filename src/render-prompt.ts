@@ -11,8 +11,9 @@
  * (dev) and node (`dist/`).
  *
  * The renderer also handles `{{#if FLAG}}…{{/if}}` blocks so the reviewer
- * rubric can degrade gracefully when host content (CONTEXT.md, docs/adr/) is
- * absent. Conditionals are stripped or retained in a single regex pass before
+ * rubric can degrade gracefully when host content (the host glossary file —
+ * `GLOSSARY.md` or `CONTEXT.md` per ADR 0006 — or `docs/adr/`) is absent.
+ * Conditionals are stripped or retained in a single regex pass before
  * `{{KEY}}` substitution runs; no nesting, no `{{else}}`.
  */
 import { readFile } from 'node:fs/promises';
@@ -67,7 +68,7 @@ export function substitute(
  * orchestrator owns the variable + flag contract per template:
  *
  *   - implementer: ISSUE_NUMBER + ISSUE_TITLE + SIBLING_CONTEXT, no flags
- *   - reviewer: ISSUE_NUMBER + BRANCH, plus HAS_CONTEXT_MD + HAS_ADRS
+ *   - reviewer: ISSUE_NUMBER + BRANCH + GLOSSARY_FILE, plus HAS_GLOSSARY + HAS_ADRS + HAS_PROJECT_RULES
  *   - fixer: ISSUE_NUMBER + BRANCH + CI_FAILURE_EXCERPT + LAST_COMMIT_SHA, no flags
  *   - slop-check: SCREENSHOTS_BLOCK + RUBRIC_BLOCK, no flags
  *   - visual-editor: FINDINGS_BLOCK, no flags

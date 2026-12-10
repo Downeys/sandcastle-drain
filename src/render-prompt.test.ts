@@ -109,18 +109,20 @@ describe('renderPrompt()', () => {
     expect(out).toMatch(/carry on with the skill you're in/);
   });
 
-  it('renders the reviewer template with all required vars substituted', async () => {
+  it('renders the reviewer template naming GLOSSARY.md when HAS_GLOSSARY is true and GLOSSARY_FILE is GLOSSARY.md', async () => {
     const out = await renderPrompt(
       'reviewer',
       {
         ISSUE_NUMBER: '11',
         BRANCH: 'agent/issue-11',
+        GLOSSARY_FILE: 'GLOSSARY.md',
       },
-      { HAS_CONTEXT_MD: true, HAS_ADRS: true, HAS_PROJECT_RULES: true },
+      { HAS_GLOSSARY: true, HAS_ADRS: true, HAS_PROJECT_RULES: true },
     );
     expect(out).toContain('# Reviewer for issue #11');
     expect(out).toContain('`agent/issue-11`');
-    expect(out).toContain('CONTEXT.md');
+    expect(out).toContain('GLOSSARY.md');
+    expect(out).not.toMatch(/CONTEXT\.md/);
     expect(out).toContain('docs/adr');
     expect(out).toContain('Glossary & ADR alignment');
     expect(out).toContain('Project-specific aggregate rules');
@@ -129,49 +131,40 @@ describe('renderPrompt()', () => {
     expect(out).not.toMatch(/\{\{\/if\}\}/);
   });
 
-  it('strips CONTEXT.md and ADR rubric sections when both flags are false', async () => {
+  it('renders the reviewer template naming CONTEXT.md when GLOSSARY_FILE is CONTEXT.md', async () => {
+    const out = await renderPrompt(
+      'reviewer',
+      {
+        ISSUE_NUMBER: '11',
+        BRANCH: 'agent/issue-11',
+        GLOSSARY_FILE: 'CONTEXT.md',
+      },
+      { HAS_GLOSSARY: true, HAS_ADRS: true, HAS_PROJECT_RULES: true },
+    );
+    expect(out).toContain('CONTEXT.md');
+    expect(out).not.toMatch(/GLOSSARY\.md/);
+    expect(out).toContain('Glossary & ADR alignment');
+    expect(out).not.toMatch(/\{\{[A-Z_]+\}\}/);
+    expect(out).not.toMatch(/\{\{#if/);
+    expect(out).not.toMatch(/\{\{\/if\}\}/);
+  });
+
+  it('strips both glossary sections and ADR sections when all flags are false', async () => {
     const out = await renderPrompt(
       'reviewer',
       {
         ISSUE_NUMBER: '11',
         BRANCH: 'agent/issue-11',
       },
-      { HAS_CONTEXT_MD: false, HAS_ADRS: false, HAS_PROJECT_RULES: false },
+      { HAS_GLOSSARY: false, HAS_ADRS: false, HAS_PROJECT_RULES: false },
     );
+    expect(out).not.toMatch(/GLOSSARY\.md/);
     expect(out).not.toMatch(/CONTEXT\.md/);
     expect(out).not.toMatch(/docs\/adr/);
     expect(out).not.toMatch(/Glossary & ADR alignment/);
     expect(out).not.toMatch(/Project-specific aggregate rules/);
     expect(out).not.toMatch(/\{\{#if/);
     expect(out).not.toMatch(/\{\{\/if\}\}/);
-  });
-
-  it('keeps CONTEXT.md references but strips ADR references when only HAS_CONTEXT_MD is true', async () => {
-    const out = await renderPrompt(
-      'reviewer',
-      {
-        ISSUE_NUMBER: '11',
-        BRANCH: 'agent/issue-11',
-      },
-      { HAS_CONTEXT_MD: true, HAS_ADRS: false, HAS_PROJECT_RULES: true },
-    );
-    expect(out).toContain('CONTEXT.md');
-    expect(out).not.toMatch(/docs\/adr/);
-    expect(out).toContain('Glossary & ADR alignment');
-  });
-
-  it('keeps ADR references but strips CONTEXT.md references when only HAS_ADRS is true', async () => {
-    const out = await renderPrompt(
-      'reviewer',
-      {
-        ISSUE_NUMBER: '11',
-        BRANCH: 'agent/issue-11',
-      },
-      { HAS_CONTEXT_MD: false, HAS_ADRS: true, HAS_PROJECT_RULES: true },
-    );
-    expect(out).not.toMatch(/CONTEXT\.md/);
-    expect(out).toContain('docs/adr');
-    expect(out).toContain('Glossary & ADR alignment');
   });
 
   it('renders the slop-check template with screenshots + rubric substituted', async () => {

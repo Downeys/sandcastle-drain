@@ -31,7 +31,7 @@ Symptoms that point to this pattern:
 
 Concretely, given two aggregates `A` and `B` whose link has its own data and lifecycle:
 
-- Create an aggregate `AbLink` (or whatever the canonical name in `CONTEXT.md` is).
+- Create an aggregate `AbLink` (or whatever the canonical name in `GLOSSARY.md` (or `CONTEXT.md`) is).
 - It is an Entity, **its own aggregate root**.
 - It has methods that mutate its own attributes (`revise(...)`, `expire(reason)`, etc.) — not setters.
 - Cross-aggregate references via IDs (`aId: AId`, `bId: BId`), never direct object references.
@@ -47,15 +47,15 @@ The default: render the components side-by-side at read time, and compute any co
 
 This avoids the silent-staleness failure mode where the stored scalar diverges from the source values after a related field is revised. ADR the formula when one is first needed — including which constituent fields feed it and what the function is. See [architecture.md](architecture.md) for where pure functions live.
 
-## Nomenclature: CONTEXT.md is the canonical vocabulary
+## Nomenclature: the host glossary is the canonical vocabulary
 
-> **CONTEXT.md is the single source of truth for domain vocabulary.** Every type, table, file path, and UI label uses the names defined there without aliasing. New domain concepts are added to CONTEXT.md **before** code uses them.
+> **The host glossary — `GLOSSARY.md`, or `CONTEXT.md` on older hosts (see [ADR 0006](../../../docs/adr/0006-glossary-file-name.md)) — is the single source of truth for domain vocabulary.** Every type, table, file path, and UI label uses the names defined there without aliasing. New domain concepts are added to the glossary **before** code uses them.
 
-If CONTEXT.md defines a concept as e.g. "Customer Order," the class is `CustomerOrder`, the database table is `customer_order`, the file folder is `customer-order/`, the UI label is "Customer Order". One vocabulary, four representations, no aliases.
+If the glossary defines a concept as e.g. "Customer Order," the class is `CustomerOrder`, the database table is `customer_order`, the file folder is `customer-order/`, the UI label is "Customer Order". One vocabulary, four representations, no aliases.
 
-A custom ESLint rule (`local/domain-names-match-context-md`) parses CONTEXT.md headings and fails any export from `packages/domain/aggregates/` or `packages/domain/value-objects/` whose name doesn't match an entry. This rule is silent until CONTEXT.md has been populated.
+A custom ESLint rule (`local/domain-names-match-context-md`) parses the glossary's headings and fails any export from `packages/domain/aggregates/` or `packages/domain/value-objects/` whose name doesn't match an entry. This rule is silent until the glossary has been populated.
 
-ADRs in `docs/adr/` record *why* a name was chosen. If a rename is justified, it lives in an ADR and the rename happens atomically across CONTEXT.md, code, tables, files, and UI.
+ADRs in `docs/adr/` record *why* a name was chosen. If a rename is justified, it lives in an ADR and the rename happens atomically across the glossary, code, tables, files, and UI.
 
 ## Where domain logic actually runs
 
