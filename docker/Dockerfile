@@ -1,4 +1,4 @@
-FROM node:22-bookworm
+FROM node:24-bookworm
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
@@ -27,8 +27,8 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 # Run as root before USER agent so apt-get can install libs. Browsers go to
 # a world-readable shared path so the non-root agent user can launch them.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN npm install -g playwright@1.49.0 \
-  && npx --yes playwright@1.49.0 install --with-deps chromium \
+RUN npm install -g playwright@1.65.2 \
+  && npx --yes playwright@1.65.2 install --with-deps chromium \
   && chmod -R a+rx /ms-playwright
 
 # Rename the base image's "node" user (UID 1000) to "agent".
