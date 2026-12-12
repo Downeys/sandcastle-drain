@@ -8,7 +8,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
 
 - [x] ADRs 0001 to 0008, `GLOSSARY.md`, `CLAUDE.md` and `.claude/rules/`
 - [ ] **Spikes.** Each spike is a throwaway script on its own `spike/<name>` branch and is never merged. Its findings go into the ADR named after the arrow. A proposed ADR then becomes accepted, or changes.
-  1. [ ] **Layer-boundary lint**: find a tool that enforces the layers on TypeScript 7. If none works, fall back to a small script that checks imports. → [ADR 0002](adr/0002-onion-layers-and-composition-root.md)
+  1. [x] **Layer-boundary lint**: find a tool that enforces the layers on TypeScript 7. If none works, fall back to a small script that checks imports. → [ADR 0002](adr/0002-onion-layers-and-composition-root.md)
   2. [ ] **Docker provider on Windows**: → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
      - Create a sandbox, make several agent calls in it, and run commands.
      - Get the commits back through `git am`, with correct line endings.
@@ -32,7 +32,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
   - Clean up `package.json` (bin, files, scripts and dependencies).
   - Add `.sandcastle-drain/config.local.yaml` and `.sandcastle-drain/runs/` to `.gitignore`.
   - Clear 0.5.0's untracked leftovers (`dist/`, `.sandcastle/`, and the logs and worktrees in `.sandcastle-drain/`) once nothing in them is needed.
-  - Set up TypeScript 7, oxlint in type-aware mode, prettier, vitest, and the boundary check from spike 1.
+  - Set up TypeScript 7.1 or later, oxlint in type-aware mode, prettier, vitest, and dependency-cruiser for the boundary check ([ADR 0002](adr/0002-onion-layers-and-composition-root.md)).
   - Set up CI on Windows, macOS and Linux, with the Docker tests on Linux only.
   - Write a README for the new CLI, and drop the rewrite note from `CLAUDE.md`.
 - [ ] **The walking skeleton's stories**, written as local stories in `docs/features/` after the spikes.
