@@ -1,25 +1,167 @@
-# Canonical domain vocabulary
+# sandcastle-drain
 
-The sandcastle-drain reviewer reads this file (preferring `GLOSSARY.md`, falling back to `CONTEXT.md` — see [ADR 0006](docs/adr/0006-glossary-file-name.md)) as the source of truth for nomenclature binding (see [src/content/principles/domain-modeling.md](src/content/principles/domain-modeling.md)) — every type / table / file path / UI label in new code must use these exact names. Synonyms are flagged as findings.
+drain turns a feature's stories into reviewed, tested code on one branch, using Claude Code agents in a sandbox. Its code, tests, prompts and docs all use these words.
 
-## Code Reviewer
+## Language
 
-The existing read-only review sub-agent (`src/prompts/reviewer.md.tpl`, `src/orchestrator/reviewer.ts`). After the implementer commits, it reads the diff against `main` and audits it against the **textual rubric** — the bundled principles plus the host's glossary (`GLOSSARY.md` or `CONTEXT.md`) and `docs/adr/`. It emits a JSON verdict (`PASS`/`FAIL`) with findings and never edits, renders, or screenshots. Distinct from the [[Visual-Iteration Engine]] and [[Slop-Check]], which grade *appearance*, not *code*.
+### Work
 
-## Visual-Iteration Engine
+**Feature**:
+A goal delivered as one branch and one pull request, made of stories.
+_Avoid_: epic, spec, project, milestone
 
-A generic, **rubric-agnostic and stack-agnostic** loop that boots/serves a target, screenshots it at configured breakpoints, critiques the screenshots against an injected [[Visual rubric]] (via [[Slop-Check]]), edits the site, and re-captures — iterating to a ceiling — then returns a structured iteration report. It knows nothing about any project's taste or tech stack; both the [[Visual rubric]] and the [[Preview adapter]] are injected by the consumer. In sandcastle-drain's drain loop it runs as a pipeline step *before* the [[Code Reviewer]] (and after a ci/fixer pass, since it must serve a working build to render it), gated per-issue by the `ui` label.
+**Story**:
+One slice of a feature that can be implemented and reviewed on its own, judged by its acceptance criteria.
+_Avoid_: issue, ticket, task, card
 
-The engine is an **editor, not a rejecter**: when it exhausts its iteration ceiling still failing the [[Visual rubric]], it commits its best-effort polish and the issue is parked at `needs-review` rather than discarded — it never routes through the code-rejection (`handleRejection`) path, which would throw the polish away. It does **not** short-circuit the [[Code Reviewer]], which still runs and may reject on code grounds. A visual ceiling-fail simply makes the issue "not land" (un-merged), which both blocks auto-merge and — via the existing `failedThisRun` machinery — skips any dependent issue that names it under `## Blocked by`.
+**Acceptance criteria**:
+The checkable statements that say when a story does what it should.
+_Avoid_: requirements, AC
 
-## Slop-Check
+**Dependency**:
+A story that must be drained before another story can start.
+_Avoid_: blocker, prerequisite
 
-The single-responsibility adversarial reviewer that runs *inside* the [[Visual-Iteration Engine]]: given screenshots and a [[Visual rubric]], it returns structured findings (`{ signal, severity, breakpoint, suggested-fix }`). Generation is split from critique on purpose — Slop-Check does not see edit history, so it cannot rationalize the engine's own changes. Also invokable standalone for a one-off visual audit. It grades; it does not edit.
+**Tracker**:
+Where a team keeps its features and stories, such as local files or GitHub.
+_Avoid_: issue source, backlog, queue
 
-## Visual rubric
+**Target repo**:
+The repository drain works on.
+_Avoid_: host repo, consumer, project
 
-A consumer-owned definition of what good UI looks like: Art Directions (do/don't rules, exemplars) plus the slop-signal list. Opaque to the [[Visual-Iteration Engine]], which applies it but never interprets or ships a default — each project owns its own (the engine is generic; taste is the consumer's). Distinct from the **textual rubric** the [[Code Reviewer]] uses (principles / ADRs / glossary).
+**Host**:
+The machine drain itself runs on, outside any sandbox. It is the only place credentials are used.
+_Avoid_: local machine
 
-## Preview adapter
+### Drains
 
-The injected mechanism the [[Visual-Iteration Engine]] uses to boot and serve a project so it can be screenshotted — supplied by the host, never hardcoded in the engine. It abstracts "how to serve *this* project": a static-first Astro site serves differently from an app that needs a backend API plus a frontend. The engine only needs a base URL to point the headless browser at; the host owns whatever process orchestration sits behind that.
+**Drain**:
+One `run` of drain over one feature: its ready stories, then the feature review.
+_Avoid_: job, batch, sweep
+
+**Story run**:
+One attempt at one story, from implementation until the story is drained or needs a human.
+_Avoid_: attempt, iteration, pass
+
+**Step**:
+One stage of a story run, done by one agent or by the checks.
+_Avoid_: phase, task
+
+**Drained**:
+The state of a story whose work passed review and landed on its feature branch.
+_Avoid_: done, merged, completed
+
+**Needs human**:
+The state of a story that drain stopped on because it needs a person's decision.
+_Avoid_: failed, rejected, parked, blocked
+
+**Split proposal**:
+An implementer's claim that a story is really several stories, along with the stories it suggests.
+_Avoid_: auto-split
+
+### Agents
+
+**Implementer**:
+The agent that builds a story test-first against its acceptance criteria.
+_Avoid_: coder, developer, worker
+
+**Fixer**:
+The agent that makes failing checks pass without changing what the story does.
+_Avoid_: CI fixer, repairer
+
+**Lens**:
+One review perspective, such as completeness, conventions, security or UI/UX, applied by its own agent.
+_Avoid_: reviewer, critic, auditor
+
+**Polisher**:
+The agent that resolves the findings routed to it, within the story's changes.
+_Avoid_: refactorer, cleanup agent
+
+**Agent call**:
+One invocation of an agent for one step.
+_Avoid_: agent run, turn
+
+### Checks
+
+**Check**:
+A command the target repo configures to verify its code, such as its tests, type check or linter.
+_Avoid_: gate, validation
+
+**Check tier**:
+A named set of checks. The implementer runs the _fast_ tier while it works; the _full_ tier decides whether a story is green.
+_Avoid_: level, profile
+
+**Setup**:
+The target repo's command that prepares a fresh copy of a story's code, such as installing dependencies.
+_Avoid_: bootstrap, install step
+
+**Fix loop**:
+Check runs and fixer calls alternating until the checks pass, the same failure repeats, or the limit is reached.
+_Avoid_: retry loop, CI loop
+
+**Failure fingerprint**:
+A normalized description of which checks failed and why. It tells a repeated failure from a new one.
+_Avoid_: error signature, hash
+
+### Review
+
+**Review round**:
+Every applicable lens reviewing a story's changes once.
+_Avoid_: pass, iteration
+
+**Re-review**:
+A review round after the first, limited to what changed since the previous round.
+_Avoid_: second pass, follow-up review
+
+**Feature review**:
+The single review round over a whole feature after its last story, together with its polish and checks.
+_Avoid_: final review, feature-level pass
+
+**Finding**:
+One problem a lens reports, with its evidence.
+_Avoid_: issue, comment, nit, blocker
+
+**Evidence**:
+What a finding cites to prove it: quoted code, check output, or an acceptance criterion.
+_Avoid_: proof, justification
+
+**Category**:
+The kind of problem a finding describes, such as a defect, a convention or accessibility. It decides what happens to the finding.
+_Avoid_: severity, priority
+
+**Triage**:
+Routing each finding by its category: to the polisher, to a person, or dropped.
+_Avoid_: filtering, grading
+
+**Deferred finding**:
+A finding left for a person to decide on.
+_Avoid_: follow-up, tech debt, backlog item
+
+**Disposition**:
+The polisher's answer to a finding routed to it: fixed, or declined with a reason.
+_Avoid_: resolution, status
+
+### Delivery
+
+**Feature branch**:
+The branch that collects a feature's drained stories, one commit per story.
+_Avoid_: epic branch, integration branch
+
+**Story branch**:
+The branch a story run works on, cut from the feature branch.
+_Avoid_: work branch, topic branch
+
+**Delivery mode**:
+How a drain hands its feature over: as a local branch, as a pull request for a person to merge, or merged by drain.
+_Avoid_: ship mode, merge strategy
+
+### Accounting
+
+**Ledger**:
+The record of every agent call and check run, with its time and tokens.
+_Avoid_: log, telemetry, usage report
+
+**Experiment label**:
+A name given to a drain so its ledger can be compared with drains run under other settings.
+_Avoid_: tag, plain "label" (GitHub labels are something else)

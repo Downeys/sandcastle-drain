@@ -1,0 +1,68 @@
+# Rewrite plan
+
+This file tracks where the rewrite of drain stands and the order of the remaining work. The decisions themselves are in [the ADRs](adr/). Tick items as they land, and delete this file when 0.6.0 ships.
+
+Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 on, drain builds itself.
+
+## Stage 1: documents, spikes and repo setup
+
+- [x] ADRs 0001 to 0008, `GLOSSARY.md`, `CLAUDE.md` and `.claude/rules/`
+- [ ] **Spikes.** Each spike is a throwaway script on its own `spike/<name>` branch and is never merged. Its findings go into the ADR named after the arrow, which then moves from proposed to accepted, or changes.
+  1. [ ] **Layer-boundary lint**: find a tool that enforces the layers on TypeScript 7. If none works, fall back to a small script that checks imports. → [ADR 0002](adr/0002-onion-layers-and-composition-root.md)
+  2. [ ] **Docker provider on Windows**: → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
+     - Create a sandbox, make several agent calls in it, and run commands.
+     - Get the commits back through `git am`, with correct line endings.
+     - Reuse the container for a second story.
+     - Time a warm story from its start to its implementer running. The target is under about 30 seconds.
+     - Lead: in sandcastle 0.19, `createSandbox()` copies the repo in once, by cloning a git bundle over the story folder. After every `run()`, it applies the new commits to the host worktree with `git am --3way`. It also carries uncommitted and untracked files back.
+  3. [ ] **Credential self-test** in that container, including checking that the token stays off command lines. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
+  4. [ ] **Agent call settings**: → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md), [ADR 0007](adr/0007-compact-early-instead-of-splitting.md), [ADR 0008](adr/0008-token-ledger-and-experiment-labels.md)
+     - Check that `--effort xhigh` and `--effort max` work in print mode.
+     - Get token totals from the `result` event.
+     - Get structured output from `Output.object` with zod 4 and retries.
+     - Apply `compactAt` together with the `PreCompact` hook.
+     - See how a compaction shows up in the stream.
+     - See what a subscription-limit error looks like. One can't be triggered on demand, so this check may wait until one happens.
+  5. [ ] **Four lenses in parallel** on one sandbox. If that isn't safe, run them one after another, or give each lens its own copy of the story folder. → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)
+     - Lead: sandcastle 0.19 has no lock around `run()`, and every run ends by syncing back to the host. So check that parallel sync-backs don't collide, and that lenses leave the working tree clean.
+  6. [ ] **Kotlin**: the `jvm` image runs Gradle on a Kotlin repo, cold and then warm. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
+  7. [ ] **GitHub sub-issues and blocked-by** through `gh api graphql`. This spike runs in stage 4, just before the GitHub tracker is built. → [ADR 0001](adr/0001-rewrite-as-a-cli-on-sandcastle.md)
+- [ ] **Repo setup**
+  - Delete the 0.5.0 code: `src/`, `docker/`, `scripts/` and `.sandcastle-drain/.env.example`.
+  - Clean up `package.json` (bin, files, scripts and dependencies).
+  - Add `.sandcastle-drain/config.local.yaml` and `.sandcastle-drain/runs/` to `.gitignore`.
+  - Clear 0.5.0's untracked leftovers (`dist/`, `.sandcastle/`, and the logs and worktrees in `.sandcastle-drain/`) once nothing in them is needed.
+  - Set up TypeScript 7, oxlint in type-aware mode, prettier, vitest, and the boundary check from spike 1.
+  - Set up CI on Windows, macOS and Linux, with the Docker tests on Linux only.
+  - Write a README for the new CLI, and drop the rewrite note from `CLAUDE.md`.
+- [ ] **The walking skeleton's stories**, written as local stories in `docs/features/` after the spikes.
+
+## Stage 2: walking skeleton
+
+This is the thinnest drain that runs end to end. `run <feature>` does the following:
+- reads local stories
+- runs the whole story pipeline and the feature review
+- delivers in `branch` mode
+- saves the ledger and the story-run state as it goes
+
+A stub `claude` that replays a script stands in for the model, so sandcastle and the structured-output parsing run for real. This stage also produces the end-to-end test.
+
+## Stage 3: first real drain
+
+Swap in real Claude, the Docker provider and the credential self-test. Then drain a tiny feature in a throwaway TypeScript repo.
+
+## Stage 4: dogfood
+
+drain builds drain from local stories in `docs/features/`.
+
+At first, drain delivers in `branch` mode and the pull request is opened by hand. The first dogfooded feature adds `pr` mode. After that, these come in any order:
+- the GitHub tracker
+- resume
+- `status`
+- `report`
+- `init`
+- `merge` mode
+
+## 0.6.0
+
+0.6.0 ships when drain has drained one of its own features and one feature in a Kotlin/Gradle repo. drain doesn't support that repo's remote. So that feature uses local stories and `branch` mode, and nothing is pushed.
