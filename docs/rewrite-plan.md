@@ -9,13 +9,14 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
 - [x] ADRs 0001 to 0008, `GLOSSARY.md`, `CLAUDE.md` and `.claude/rules/`
 - [ ] **Spikes.** Each spike is a throwaway script on its own `spike/<name>` branch and is never merged. Its findings go into the ADR named after the arrow. A proposed ADR then becomes accepted, or changes.
   1. [x] **Layer-boundary lint**: find a tool that enforces the layers on TypeScript 7. If none works, fall back to a small script that checks imports. → [ADR 0002](adr/0002-onion-layers-and-composition-root.md)
-  2. [ ] **Docker provider on Windows**: → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
+  2. [x] **Docker provider on Windows**: → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
      - Create a sandbox, make several agent calls in it, and run commands.
      - Get the commits back through `git am`, with correct line endings.
      - Reuse the container for a second story.
      - Time a warm story from its start to its implementer running. The target is under about 30 seconds.
      - Lead: in sandcastle 0.19, `createSandbox()` copies the repo in once, by cloning a git bundle over the story folder. After every `run()`, it applies the new commits to the host worktree with `git am --3way`. It also carries uncommitted and untracked files back.
   3. [ ] **Credential self-test** in that container, including checking that the token stays off command lines. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
+     - Lead: spike 2's container got the token at `docker run`, so every process in it can read the token, including the install scripts that setup runs. To limit the token to agent calls, drain would pass it with each agent call's `docker exec`. sandcastle's `exec()` doesn't say which command is the agent call, so drain's provider would have to recognize its own wrapped agent command.
   4. [ ] **Agent call settings**: → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md), [ADR 0007](adr/0007-compact-early-instead-of-splitting.md), [ADR 0008](adr/0008-token-ledger-and-experiment-labels.md)
      - Check that `--effort xhigh` and `--effort max` work in print mode.
      - Get token totals from the `result` event.
@@ -23,6 +24,10 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
      - Apply `compactAt` together with the `PreCompact` hook.
      - See how a compaction shows up in the stream.
      - See what a subscription-limit error looks like. One can't be triggered on demand, so this check may wait until one happens.
+     - Lead, from spike 2 (sandcastle 0.19, with one folder per story):
+       - Only the top-level `run()` takes `output`, and it makes and closes a sandbox for each call. `Sandbox.run()` has no `output`.
+       - `resume()` failed until the session file was copied from the story's Claude folder to the host's session store. That store defaults to `~/.claude/projects`, so drain should give `claudeCode()` a `sessionStorage.hostProjectsDir` of its own.
+       - sandcastle's per-call `usage` stays empty on an isolated provider. Claude's `result` event carries the token totals.
   5. [ ] **Four lenses in parallel** on one sandbox. If that isn't safe, run them one after another, or give each lens its own copy of the story folder. → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)
      - Lead: sandcastle 0.19 has no lock around `run()`, and every run ends by syncing back to the host. So check that parallel sync-backs don't collide, and that lenses leave the working tree clean.
   6. [ ] **Kotlin**: the `jvm` image runs Gradle on a Kotlin repo, cold and then warm. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
