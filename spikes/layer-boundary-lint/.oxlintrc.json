@@ -1,0 +1,82 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "off" },
+  "plugins": [],
+  "overrides": [
+    {
+      "files": ["src/domain/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          { "regex": "^[^.]", "message": "Domain imports nothing outside src/domain/: no packages, built-ins or aliases." },
+          { "regex": "(^|/|#)(application|infrastructure|presentation|test)(/|$)|(^|/)main[.][jt]s$", "message": "Domain imports only src/domain/." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/domain/**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          { "regex": "^(node:|zod$)", "message": "Domain tests import src/domain/ and vitest." },
+          { "regex": "(^|/|#)(application|infrastructure|presentation|test)(/|$)|(^|/)main[.][jt]s$", "message": "Domain tests import only src/domain/." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/application/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          { "regex": "^[^.]", "message": "Application imports only Domain: no packages, built-ins or aliases." },
+          { "regex": "(^|/|#)(infrastructure|presentation|test)(/|$)|(^|/)main[.][jt]s$", "message": "Application imports only Domain." },
+          { "regex": "(^|/)fakes/", "message": "Only test files import the fakes." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/application/**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          { "regex": "^(node:|zod$)", "message": "Application tests import Domain, Application and vitest." },
+          { "regex": "(^|/|#)(infrastructure|presentation|test)(/|$)|(^|/)main[.][jt]s$", "message": "Application tests import only inward." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/infrastructure/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          { "regex": "(^|/|#)(presentation|test)(/|$)|(^|/)main[.][jt]s$", "message": "Infrastructure imports Application, Domain and libraries." },
+          { "regex": "(^|/)fakes/|^vitest$", "message": "Only test files import vitest and the fakes." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/infrastructure/**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          { "regex": "(^|/|#)(presentation|test)(/|$)|(^|/)main[.][jt]s$", "message": "Infrastructure tests import only inward." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/presentation/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          { "regex": "(^|/|#)(domain|infrastructure|test)(/|$)|(^|/)main[.][jt]s$", "message": "Presentation imports Application and terminal libraries." },
+          { "regex": "(^|/)fakes/|^vitest$", "message": "Only test files import vitest and the fakes." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/presentation/**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          { "regex": "(^|/|#)(domain|infrastructure|test)(/|$)|(^|/)main[.][jt]s$", "message": "Presentation tests import only inward." }
+        ] }]
+      }
+    }
+  ]
+}
