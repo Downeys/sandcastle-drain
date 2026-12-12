@@ -1,24 +1,10 @@
-# Architectural Decision Records
+# Architecture decision records
 
-Each ADR lives in its own file named `NNNN-short-title.md`. See https://adr.github.io for format guidance.
+An ADR records a decision that meets three tests: it is hard to reverse, it would surprise a newcomer, and it came out of a real trade-off. Decisions that fail any of these don't get one.
 
-The sandcastle-drain reviewer reads this directory and flags any diff that contradicts a written ADR.
+- **Files** are numbered in order, `NNNN-short-slug.md`, and never renumbered.
+- **Content**: a title, then the context, the decision and the reason. Add "Considered options" only when a rejected option is worth remembering.
+- **Status** goes in frontmatter. An ADR whose decision a spike in [the rewrite plan](../rewrite-plan.md) could overturn stays `proposed` until that spike passes. Then it becomes `accepted` and records what the spike found. An accepted ADR can still name spikes that confirm its details.
+- **Changing an accepted decision** means writing a new ADR and marking the old one `superseded by ADR-NNNN`.
 
-## When to write one
-
-- A material architectural choice (database, language feature, framework, persistence strategy).
-- An exception to a default rule from `src/content/principles/` (e.g. a paid managed service over an OSS alternative — see `personal-use-tradeoffs.md`).
-- A rename of a domain concept in the host glossary (`GLOSSARY.md`, or `CONTEXT.md` on older hosts — see [ADR 0006](0006-glossary-file-name.md)).
-
-## Format
-
-Short. One page. The minimum: **Context** (the problem), **Decision** (what we chose), **Consequences** (what this commits us to). Optional: alternatives considered, references.
-
-## Index
-
-- [0001 — Compiled library + staged content](0001-compiled-library-and-staged-content.md)
-- [0002 — Shift fast checks left into the implementer](0002-shift-fast-checks-left.md)
-- [0003 — sandcastle-drain owns the generic Visual-Iteration Engine](0003-owns-visual-iteration-engine.md)
-- [0004 — Visual-Iteration Engine as a drain pipeline step](0004-visual-engine-drain-integration.md)
-- [0005 — Visual-Iteration Engine execution architecture](0005-visual-engine-execution-architecture.md)
-- [0006 — Glossary file name: prefer GLOSSARY.md, fall back to CONTEXT.md](0006-glossary-file-name.md)
+[archive/](archive/) holds the six ADRs of drain 0.5.0 (tag `v0.5.0`). They describe code the rewrite replaced.

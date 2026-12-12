@@ -1,0 +1,20 @@
+---
+paths:
+  - "src/**"
+  - "test/**"
+---
+
+# Tests
+
+Tests prove behaviour through each layer's public interface.
+
+- **Domain**: plain unit tests of the entities and policies.
+- **Application**: use-case tests that substitute a fake for every port.
+  - A fake is a small in-memory implementation in `src/application/ports/fakes/`.
+  - Hand in fakes for our own code; mock libraries only at the edge.
+- **Contract tests**: each port has one shared suite in `test/contracts/`. The suite runs there against the port's fake and against every real adapter, so the fakes stay true to the adapters. The suites live outside `src/` because they import vitest.
+- **End-to-end**: one test drains a small feature in a scratch repo through real sandcastle.
+  - A stub `claude` replays a script of stream events and commits.
+  - The stub is the only `claude` a test reaches. Model calls happen in real drains and spikes.
+- A passing run prints the test reporter's output and nothing else.
+- **CI** runs every test on Windows, macOS and Linux, except tests that need Docker, which run on Linux only. GitHub's Windows runners can't run Linux containers, and its macOS runners have no Docker. Run the Docker tests locally with `npm run test:docker`.
