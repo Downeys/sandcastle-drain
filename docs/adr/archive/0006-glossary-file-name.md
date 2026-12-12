@@ -2,11 +2,11 @@
 
 ## Context
 
-Upstream `mattpocock/skills` v1.3.0 renamed the project glossary from `CONTEXT.md` to `GLOSSARY.md`. The sandcastle-drain reviewer rubric was bound to `CONTEXT.md` (via `HostRubricFlags.hasContextMd` + the `HAS_CONTEXT_MD` template branches in [`src/prompts/reviewer.md.tpl`](../../src/prompts/reviewer.md.tpl)), while hosts refreshing `.claude/skills/` at the recommended `v1.3` pin now have their implementer agent reading `GLOSSARY.md`.
+Upstream `mattpocock/skills` v1.3.0 renamed the project glossary from `CONTEXT.md` to `GLOSSARY.md`. The sandcastle-drain reviewer rubric was bound to `CONTEXT.md` (via `HostRubricFlags.hasContextMd` + the `HAS_CONTEXT_MD` template branches in [`src/prompts/reviewer.md.tpl`](https://github.com/Downeys/sandcastle-drain/blob/v0.5.0/src/prompts/reviewer.md.tpl)), while hosts refreshing `.claude/skills/` at the recommended `v1.3` pin now have their implementer agent reading `GLOSSARY.md`.
 
 Left unresolved, a fresh-skills host would have the implementer populating one file while the reviewer enforced another — the nomenclature-binding rubric check silently targets the wrong file, and the `CONTEXT.md` stub the template ships with suppresses the check entirely on fresh checkouts.
 
-The rubric is a public contract (see [README.md](../../README.md) → "Versioning discipline"). Any change that affects what the reviewer enforces ships in a minor bump pre-1.0.
+The rubric is a public contract (see [README.md](https://github.com/Downeys/sandcastle-drain/blob/v0.5.0/README.md) → "Versioning discipline"). Any change that affects what the reviewer enforces ships in a minor bump pre-1.0.
 
 ## Decision
 

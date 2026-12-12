@@ -28,7 +28,14 @@ Agents run arbitrary commands, so they must never hold the credentials that push
   - Git pushes, signing, pull requests and tracker calls all happen on the host.
   - Inside the sandbox, git runs with `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0` and an empty `credential.helper`.
   - The network stays open, so agents can reach package registries and documentation.
-- **Self-test.** `doctor` runs it, and so does every `run` before its first story. Inside the sandbox it checks that `git ls-remote origin`, `gh auth status` and Docker access all fail, and that nothing from the host's home folder is visible. If any of those succeeds, `run` refuses to start.
+- **Self-test.** `doctor` runs it, and so does every `run` before its first story. Inside the sandbox it checks that:
+  - a `git push --dry-run` to the repo's real remote fails for lack of credentials
+  - `git credential fill` returns nothing for that remote's host
+  - `gh auth status` and Docker access both fail
+  - no token variable other than `CLAUDE_CODE_OAUTH_TOKEN` is set
+  - nothing from the host's home folder is visible
+
+  If any check finds access, `run` refuses to start. `git ls-remote origin` would prove nothing here, for two reasons: sandcastle points `origin` at a bundle it deletes after cloning, and a public repo answers `ls-remote` without credentials.
 
 ## Considered options
 

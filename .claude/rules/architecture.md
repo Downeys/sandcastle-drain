@@ -25,5 +25,6 @@ drain's code is an onion ([ADR 0002](../../docs/adr/0002-onion-layers-and-compos
   - External data enters here and is parsed into Domain types before it goes any further.
 - **Presentation** parses arguments, calls one use case, and renders the events it emits.
 - **`src/main.ts`** builds every adapter and passes each one to the use cases. All wiring lives here.
+- **Test files** (`*.test.ts`) import inward like the code they test, and may also import vitest and the fakes.
 
 Use cases call ports with plain `await`. Domain events report what happened. The ledger, the progress display and the logs subscribe to them, and the core continues without waiting on any subscriber.

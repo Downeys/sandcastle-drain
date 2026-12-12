@@ -7,7 +7,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
 ## Stage 1: documents, spikes and repo setup
 
 - [x] ADRs 0001 to 0008, `GLOSSARY.md`, `CLAUDE.md` and `.claude/rules/`
-- [ ] **Spikes.** Each spike is a throwaway script on its own `spike/<name>` branch and is never merged. Its findings go into the ADR named after the arrow, which then moves from proposed to accepted, or changes.
+- [ ] **Spikes.** Each spike is a throwaway script on its own `spike/<name>` branch and is never merged. Its findings go into the ADR named after the arrow. A proposed ADR then becomes accepted, or changes.
   1. [ ] **Layer-boundary lint**: find a tool that enforces the layers on TypeScript 7. If none works, fall back to a small script that checks imports. → [ADR 0002](adr/0002-onion-layers-and-composition-root.md)
   2. [ ] **Docker provider on Windows**: → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
      - Create a sandbox, make several agent calls in it, and run commands.

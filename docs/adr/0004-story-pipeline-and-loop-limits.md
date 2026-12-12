@@ -12,10 +12,10 @@ A short loop of implement-then-review produces work that is ready for polish, no
    - The implementer starts a fresh session. It gets the story, its feature's description, summaries of the stories already drained in the feature, and the fast checks.
    - It works test-first and commits after every green slice.
    - It returns a structured result:
-     - an outcome: `done`, `blocked` or `split-proposed`
+     - an outcome: `done`, `needs-human` or `split-proposed`
      - each acceptance criterion, with whether it is met and the evidence
      - a summary
-   - `done` with no commits counts as `blocked`.
+   - `done` with no commits counts as `needs-human`.
 2. **Fix loop.**
    - The full checks run. While they fail, the fixer fixes, resuming its own session within the loop, and the checks run again.
    - The loop stops at the first of: the checks pass; the failure fingerprint repeats the previous round's; or the fixer has run 5 times.
@@ -52,7 +52,8 @@ After the last story, the **feature review** runs once over the whole feature (`
 
 - Stories run one at a time, in dependency order.
 - When a story needs a human, the stories that depend on it are skipped and the rest continue.
-- A story run's state is saved after every step. An interrupted drain skips drained stories and resumes a story at its last completed step.
+- A story run's state is saved after every step. After an interrupted drain, the next drain skips drained stories and resumes the interrupted story run at its last completed step.
+- A story that needs a human isn't resumed. Once a person sets it back to ready, it gets a new story run ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 - `--restart <story>` discards a story's branch and state.
 - When the subscription limit is reached, drain waits for the reset and retries the interrupted step.
 

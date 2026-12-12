@@ -42,7 +42,7 @@ _Avoid_: job, batch, sweep
 
 **Story run**:
 One attempt at one story, from implementation until the story is drained or needs a human.
-_Avoid_: attempt, iteration, pass
+_Avoid_: iteration, pass
 
 **Step**:
 One stage of a story run, done by one agent or by the checks.
@@ -145,7 +145,7 @@ _Avoid_: resolution, status
 ### Delivery
 
 **Feature branch**:
-The branch that collects a feature's drained stories, one commit per story.
+The branch that collects a feature's drained stories until the feature is delivered.
 _Avoid_: epic branch, integration branch
 
 **Story branch**:

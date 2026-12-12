@@ -34,7 +34,7 @@ drain is rewritten from scratch rather than evolved, because most of 0.5.0's cod
 
 ## Any language, any tracker
 
-- The target repo supplies its own checks, setup command and sandbox image ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)). drain ships base images for Node and JVM projects.
+- The target repo supplies its own checks, setup command and sandbox image ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)). drain ships base images for Node and JVM repos.
 - Agents follow the target repo's own Claude configuration (`CLAUDE.md`, `.claude/`). drain bundles no coding principles. `doctor` warns when a repo has neither `CLAUDE.md` nor `AGENTS.md`.
 - Trackers sit behind one port, and v1 ships two:
   - **Local stories:** Markdown files with frontmatter in `docs/features/<slug>/`.

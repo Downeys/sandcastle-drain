@@ -4,7 +4,7 @@
 
 The engine ([0003](0003-owns-visual-iteration-engine.md)) must run in two environments — the autonomous drain and website-midwife's interactive flow — and capture screenshots, which is the hard part. Lived experience: the Docker sandbox **cannot run the app** (insufficient memory) and getting an in-sandbox agent to screenshot a running site requires serving on the host, a Playwright/MCP bridge on `0.0.0.0`, and proxy tweaks — fragile and non-deterministic.
 
-The drain's two existing agent patterns frame the choice: the CI gate ([ci-gate.ts](../../src/orchestrator/ci-gate.ts)) is **host-side deterministic code** driving `execa` against the worktree; the Code Reviewer ([reviewer.ts](../../src/orchestrator/reviewer.ts)) is an **agent prompt** run via `sandcastle.run()` inside Docker. The engine needs both shapes.
+The drain's two existing agent patterns frame the choice: the CI gate ([ci-gate.ts](https://github.com/Downeys/sandcastle-drain/blob/v0.5.0/src/orchestrator/ci-gate.ts)) is **host-side deterministic code** driving `execa` against the worktree; the Code Reviewer ([reviewer.ts](https://github.com/Downeys/sandcastle-drain/blob/v0.5.0/src/orchestrator/reviewer.ts)) is an **agent prompt** run via `sandcastle.run()` inside Docker. The engine needs both shapes.
 
 ## Decision
 
@@ -18,7 +18,7 @@ The drain's two existing agent patterns frame the choice: the CI gate ([ci-gate.
    - **Editor** — worktree mounted **read-write**; edits source and commits.
    - **Critic (Slop-Check)** — worktree mounted **read-only**. The read-only mount is a *filesystem-enforced* no-write guarantee (not a prompt instruction): any edit/commit attempt fails with a read-only error, and the container bounds the blast radius regardless. The critic only reads the PNGs + rubric and emits findings JSON.
 
-4. **Reuse the worktree install; do not reinstall.** Neither agent run configures the pre-agent install hook (mirroring [reviewer.ts](../../src/orchestrator/reviewer.ts), which already runs hook-free). The implementer's install — refreshed by the upstream ci-gate — is reused in place.
+4. **Reuse the worktree install; do not reinstall.** Neither agent run configures the pre-agent install hook (mirroring [reviewer.ts](https://github.com/Downeys/sandcastle-drain/blob/v0.5.0/src/orchestrator/reviewer.ts), which already runs hook-free). The implementer's install — refreshed by the upstream ci-gate — is reused in place.
 
 5. **One execution shape for both callers.** website-midwife also runs its agents sandboxed with host-side capture, so the drain and the interactive flow share a single execution path (differing only in autonomous-vs-HITL and worktree-vs-project-dir). This is what makes "build and maintain in one place" real.
 

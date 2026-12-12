@@ -10,13 +10,13 @@ drain's core has to be testable without Docker, git or a model: that means the s
 - **Application** imports Domain. It holds the use cases and defines a port for everything they need from outside. A port is either:
   - a **repository**, one per aggregate root, each backed by a Domain entity, or
   - a **gateway**, for a capability with no entity behind it: agent runner, check runner, git, pull-request host, clock.
-- **Infrastructure** imports Application's ports and Domain, and implements the ports. It is the only layer that touches sandcastle, Docker, git, trackers or the file system.
-- **Presentation** (the CLI) imports Application only.
+- **Infrastructure** imports Application's ports, Domain, and any library it needs, and implements the ports. It is the only layer that touches sandcastle, Docker, git, trackers or the file system.
+- **Presentation** (the CLI) imports Application, plus terminal libraries such as commander.
 - **`src/main.ts`**, the composition root, is the only file that imports every layer. It builds the adapters and hands them to the use cases.
 
 Use cases call ports with plain `async`/`await`. Domain events announce what happened, such as a step starting, an agent call finishing or a finding being triaged. The ledger, the progress display and the logs subscribe to them, and the pipeline never waits on a subscriber.
 
-CI fails any import that breaks the dependency rule. Spike 1 in [the rewrite plan](../rewrite-plan.md) picks the tool that enforces it.
+CI fails any import that breaks the dependency rule. Test files follow the same direction, and may also import the test framework and the fakes. Spike 1 in [the rewrite plan](../rewrite-plan.md) picks the tool that enforces it.
 
 ## Considered options
 
