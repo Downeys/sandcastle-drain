@@ -8,6 +8,7 @@ paths:
 - **Toolchain.** TypeScript 7 (the native compiler), Node 24 and ESM only.
   - Lint with oxlint in type-aware mode. typescript-eslint doesn't support TypeScript 7.
   - Format with prettier.
+  - Import a relative module by its `.ts` file name (`./story-run.ts`). Node 24 then runs `src/` without a build, and the build rewrites the names to `.js`.
 - **Names** come from [GLOSSARY.md](../../GLOSSARY.md).
   - File names are kebab-case and named for the one concept the file exports (`story-run.ts` exports `StoryRun`).
   - Use named exports.
