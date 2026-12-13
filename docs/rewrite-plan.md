@@ -44,22 +44,27 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
   - Set up CI on Windows, macOS and Linux, with the Docker tests on Linux only.
   - Write a README for the new CLI, and drop the rewrite note from `CLAUDE.md`.
 - [ ] **TypeScript 7.1**: repo setup pinned `typescript` to `7.1.1-rc`, because 7.1 wasn't released yet. Once it is, upgrade to 7.1.x in a commit of its own.
-- [ ] **The walking skeleton's stories**, written as local stories in `docs/features/` after the spikes.
+- [x] **The walking skeleton's stories**, written as local stories in [`docs/features/walking-skeleton/`](features/walking-skeleton/) after the spikes.
 
 ## Stage 2: walking skeleton
 
 This is the thinnest drain that runs end to end. `run <feature>` does the following:
 
-- reads local stories
+- reads local stories, and keeps each story's status in its file
 - runs the whole story pipeline and the feature review
-- delivers in `branch` mode
+- waits out the subscription limit
+- delivers in `branch` mode, with a drain summary
 - saves the ledger and the story-run state as it goes
 
-A stub `claude` that replays a script stands in for the model, so sandcastle and the structured-output parsing run for real. This stage also produces the end-to-end test.
+A stub `claude` that replays a script stands in for the model, and a test sandbox provider runs sandcastle's sandbox commands in a temp folder on the host. So sandcastle's sync, drain's wrappers and the structured-output parsing run for real, on Windows, macOS and Linux. This stage also produces the end-to-end test.
+
+The stage's stories are in [`docs/features/walking-skeleton/`](features/walking-skeleton/), built by hand one pull request per story, in number order.
 
 ## Stage 3: first real drain
 
 Swap in real Claude, the Docker provider and the credential self-test. Then drain a tiny feature in a throwaway TypeScript repo.
+
+Decide how signing works with sandcastle's sync. `git am` honours `commit.gpgSign`, so for a user who signs, every commit sandcastle brings back is signed on the host, and a key with a passphrase could ask for it in the middle of a drain.
 
 ## Stage 4: dogfood
 
@@ -68,12 +73,17 @@ drain builds drain from local stories in `docs/features/`.
 At first, drain delivers in `branch` mode and the pull request is opened by hand. The first dogfooded feature adds `pr` mode. After that, these come in any order:
 
 - the GitHub tracker
-- resume
+- resume and `--restart`
 - `status`
 - `report`
-- `init`
+- `init`, with the published JSON Schema for `config.yaml`
+- `doctor`
 - `merge` mode
+- config overrides: `config.local.yaml` and `--set`
+- prompt overrides
+- experiment labels (`--label`)
+- pruning old transcripts
 
 ## 0.6.0
 
-0.6.0 ships when drain has drained one of its own features and one feature in a Kotlin/Gradle repo. drain doesn't support that repo's remote. So that feature uses local stories and `branch` mode, and nothing is pushed.
+0.6.0 ships when drain has drained one of its own features and one feature in a Kotlin/Gradle repo. drain doesn't support that repo's remote. So that feature uses local stories and `branch` mode, and nothing is pushed. [ADR 0006](adr/0006-feature-branches-and-delivery-modes.md) assumes the base branch is `main`, so check that repo's default branch before its drain.

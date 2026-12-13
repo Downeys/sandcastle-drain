@@ -21,7 +21,7 @@ To choose a model and effort for each step, you need each step's time and tokens
   - The turns come from `num_turns`, and the compactions from the stream's `compact_boundary` events ([ADR 0007](0007-compact-early-instead-of-splitting.md)). The outcome of an agent call that ended early comes from `is_error` and `terminal_reason` ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
   - The stream's assistant events carry snapshots taken partway through each message, so adding them up undercounts.
 - **Effort.** The ledger records the effort drain passed. Claude Code lowers an effort a model doesn't support without saying so, and the `result` event doesn't report effort. Hooks see the effort that took effect, as `effort.level`. Spike 4 saw no lowering of `xhigh` or `max` on Claude Opus 5.5 or Claude Haiku 5.5.
-- **A summary per drain.** Each drain also writes a short Markdown summary beside the ledger, with time and tokens per story and step. It links to transcripts rather than copying them, and old transcripts are pruned.
+- **The drain summary.** Each drain also writes a drain summary, a short Markdown file beside the ledger, with time and tokens per story and step. It links to transcripts rather than copying them, and old transcripts are pruned.
 - **Experiment labels.** `run --label <name>` tags a drain's ledger lines. `report --label <name> --since <date>` compares drains by label, for example one effort setting against another.
 
 ## Considered options

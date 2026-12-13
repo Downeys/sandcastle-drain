@@ -48,6 +48,18 @@ _Avoid_: iteration, pass
 One stage of a story run, done by one agent or by the checks.
 _Avoid_: phase, task
 
+**Draft**:
+The state of a story a person is still writing, which drain doesn't start. A draft pull request is something else.
+_Avoid_: new, todo
+
+**Ready**:
+The state of a story a person has cleared for drain to start.
+_Avoid_: open, queued, approved
+
+**In progress**:
+The state of a story whose story run has started and not yet ended.
+_Avoid_: running, active, WIP
+
 **Drained**:
 The state of a story whose work passed review and landed on its feature branch.
 _Avoid_: done, merged, completed
@@ -165,6 +177,10 @@ _Avoid_: ship mode, merge strategy
 **Ledger**:
 The record of every agent call and check run, with its time and tokens.
 _Avoid_: log, telemetry, usage report
+
+**Drain summary**:
+The Markdown file a drain writes beside its ledger: what became of each story, the time and tokens per story and step, and the findings left for a person. An implementer's summary of its story is something else.
+_Avoid_: report (the `report` command is something else), run log
 
 **Experiment label**:
 A name given to a drain so its ledger can be compared with drains run under other settings.

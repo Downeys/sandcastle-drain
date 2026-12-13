@@ -15,6 +15,8 @@ One pull request per feature reviews well.
 
 - **Feature branch.** Each feature has one branch, `feature/<slug>`. At the start of every drain, drain merges `main` into it on the host. A conflict stops the drain for a person to resolve.
 - **Story branches.** Each story run works on its own story branch, cut from the tip of the feature branch. A drained story is squashed into the feature branch as one commit. drain makes that commit on the host, so it is signed like any of the user's commits.
+  - The commit's subject is the one the implementer's result proposes, in the target repo's conventions, or the story's title if it proposes none. Its body is the implementer's summary ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
+  - The feature review's polish lands the same way, as one commit. Its subject is the one the polisher's result proposes, or a fixed subject that names the feature review ([ADR 0005](0005-finding-categories-and-triage.md)).
 - **Needs human.** A story that needs a human keeps its branch. When a person sets the story back to ready, the next drain starts it fresh and keeps the old branch as `<branch>-attempt-<n>`.
 - **Delivery modes.** The delivery mode decides how the feature reaches people:
   - `branch`: drain leaves the feature branch in the local repo and pushes nothing.
