@@ -10,10 +10,18 @@ import { frontmatter } from "./frontmatter.ts";
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const STORY_FILE = /^(\d{2,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 
-const featureFields = z.strictObject({ title: z.string().trim().min(1) });
+const title = z
+  .string({
+    error: (issue) =>
+      issue.input === undefined ? "has no title" : "title must be text",
+  })
+  .trim()
+  .min(1, { error: "has an empty title" });
 
-const storyFields = z.strictObject({
-  title: z.string().trim().min(1),
+const featureFields = fields("a title", { title });
+
+const storyFields = fields("title, status and dependencies", {
+  title,
   status: z.enum(STORY_STATUSES),
   dependencies: z.array(z.string().regex(SLUG)),
 });
@@ -30,6 +38,13 @@ export class LocalTracker implements Tracker {
   }
 
   async readFeature(slug: string): Promise<FeatureRead> {
+    // The slug becomes a path, so it never leads out of docs/features/.
+    if (!SLUG.test(slug)) {
+      return unreadable(
+        slug,
+        "isn't a feature's slug, which is lower-case letters, digits and hyphens",
+      );
+    }
     const folder = `docs/features/${slug}`;
     const entries = await this.#list(folder);
     if (entries === undefined) {
@@ -37,15 +52,8 @@ export class LocalTracker implements Tracker {
     }
 
     const problems: Problem[] = [];
-    const featureSource = `${folder}/feature.md`;
-    const feature = frontmatter(await this.#read(featureSource));
-    if (feature.kind === "invalid") {
-      return unreadable(featureSource, feature.reason);
-    }
-    const featureParsed = featureFields.safeParse(feature.fields);
-    if (!featureParsed.success) {
-      return unreadable(featureSource, z.prettifyError(featureParsed.error));
-    }
+    const feature = await this.#parse(`${folder}/feature.md`, featureFields);
+    if (feature.kind === "problems") problems.push(...feature.problems);
 
     const stories: Story[] = [];
     for (const name of entries.toSorted()) {
@@ -53,14 +61,9 @@ export class LocalTracker implements Tracker {
       if (match === null) continue;
       const [, number = "", id = ""] = match;
       const source = `${folder}/${name}`;
-      const file = frontmatter(await this.#read(source));
-      if (file.kind === "invalid") {
-        problems.push({ source, reason: file.reason });
-        continue;
-      }
-      const fields = storyFields.safeParse(file.fields);
-      if (!fields.success) {
-        problems.push({ source, reason: z.prettifyError(fields.error) });
+      const file = await this.#parse(source, storyFields);
+      if (file.kind === "problems") {
+        problems.push(...file.problems);
         continue;
       }
       const [first, ...rest] = acceptanceCriteria(file.body);
@@ -71,23 +74,58 @@ export class LocalTracker implements Tracker {
       stories.push({
         id,
         number: Number(number),
-        ...fields.data,
+        ...file.fields,
         text: file.body,
         acceptanceCriteria: [first, ...rest],
         source,
       });
     }
 
-    if (problems.length > 0) return { kind: "unreadable", problems };
+    if (feature.kind === "problems" || problems.length > 0) {
+      return { kind: "unreadable", problems };
+    }
     return {
       kind: "read",
       feature: {
         slug,
-        title: featureParsed.data.title,
+        title: feature.fields.title,
         description: feature.body,
         stories: stories.toSorted((a, b) => a.number - b.number),
       },
     };
+  }
+
+  /** A file's frontmatter, checked against its schema, and its body. */
+  async #parse<Fields>(
+    source: string,
+    schema: z.ZodType<Fields>,
+  ): Promise<
+    | {
+        readonly kind: "parsed";
+        readonly fields: Fields;
+        readonly body: string;
+      }
+    | { readonly kind: "problems"; readonly problems: readonly Problem[] }
+  > {
+    const text = await this.#read(source);
+    if (text === undefined) {
+      return { kind: "problems", problems: [{ source, reason: "is missing" }] };
+    }
+    const file = frontmatter(text);
+    if (file.kind === "invalid") {
+      return { kind: "problems", problems: [{ source, reason: file.reason }] };
+    }
+    const parsed = schema.safeParse(file.fields);
+    if (!parsed.success) {
+      return {
+        kind: "problems",
+        problems: parsed.error.issues.map((issue) => ({
+          source,
+          reason: issue.message,
+        })),
+      };
+    }
+    return { kind: "parsed", fields: parsed.data, body: file.body };
   }
 
   /** The names in a folder of the target repo, or undefined if it's missing. */
@@ -100,14 +138,38 @@ export class LocalTracker implements Tracker {
     }
   }
 
-  #read(source: string): Promise<string> {
-    return readFile(this.#path(source), "utf8");
+  /** A file of the target repo, or undefined if it's missing. */
+  async #read(source: string): Promise<string | undefined> {
+    try {
+      return await readFile(this.#path(source), "utf8");
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
   }
 
   /** A path in the target repo, given with `/` as messages show it. */
   #path(source: string): string {
     return path.join(this.#root, ...source.split("/"));
   }
+}
+
+/**
+ * A frontmatter's schema. It refuses keys it doesn't know, which catches
+ * typos, and anything but keys, which it names.
+ */
+function fields<Shape extends z.ZodRawShape>(holds: string, shape: Shape) {
+  return z.strictObject(shape, {
+    error: (issue) => {
+      if (issue.code === "unrecognized_keys") {
+        const keys = issue.keys.map((key) => JSON.stringify(key));
+        return keys.length === 1
+          ? `has an unknown key ${keys.join("")}`
+          : `has unknown keys ${keys.join(", ")}`;
+      }
+      return `its frontmatter must hold ${holds}`;
+    },
+  });
 }
 
 function unreadable(source: string, reason: string): FeatureRead {

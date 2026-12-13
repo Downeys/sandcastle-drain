@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { stringify } from "yaml";
 import { FakeTracker } from "../../src/application/ports/fakes/fake-tracker.ts";
+import type { Problem } from "../../src/application/problem.ts";
 import type { Tracker } from "../../src/application/ports/tracker.ts";
 import type { StoryStatus } from "../../src/domain/story.ts";
 import { LocalTracker } from "../../src/infrastructure/local-tracker/local-tracker.ts";
@@ -226,4 +227,105 @@ function storyText(story: ArrangedStory): string {
 /** A Markdown file's frontmatter, as YAML between `---` lines. */
 function frontmatter(fields: Record<string, unknown>): string {
   return `---\n${stringify(fields)}---\n`;
+}
+
+// Local stories are files a person writes. These cases only a file can hold.
+describe("LocalTracker, at the edge", () => {
+  const FEATURE = "---\ntitle: Accounting\n---\n\nKeep count.\n";
+  const LEDGER = [
+    "---",
+    "title: Record every agent call",
+    "status: ready",
+    "dependencies: []",
+    "---",
+    "",
+    "## Acceptance criteria",
+    "",
+    "- Each agent call appends a line.",
+    "",
+  ].join("\n");
+
+  test.each(["../accounting", "Accounting", "accounting/x", ""])(
+    "refuses %j as a feature's slug",
+    async (slug) => {
+      const tracker = await trackerWith({
+        "docs/accounting/feature.md": FEATURE,
+        "docs/accounting/01-ledger.md": LEDGER,
+      });
+
+      expect(await tracker.readFeature(slug)).toEqual({
+        kind: "unreadable",
+        problems: [
+          {
+            source: slug,
+            reason:
+              "isn't a feature's slug, which is lower-case letters, digits and hyphens",
+          },
+        ],
+      });
+    },
+  );
+
+  test("names the folder of a feature that isn't there", async () => {
+    const tracker = await trackerWith({});
+
+    expect(await tracker.readFeature("accounting")).toEqual({
+      kind: "unreadable",
+      problems: [
+        {
+          source: "docs/features/accounting/",
+          reason: "there's no such feature folder",
+        },
+      ],
+    });
+  });
+
+  test("names a missing feature.md", async () => {
+    const problems = await problemsIn({
+      "docs/features/accounting/01-ledger.md": LEDGER,
+    });
+
+    expect(problems).toEqual([
+      { source: "docs/features/accounting/feature.md", reason: "is missing" },
+    ]);
+  });
+
+  test.each([
+    ["no title", "---\n---\n", "its frontmatter must hold a title"],
+    ["an empty title", "---\ntitle: ''\n---\n", "has an empty title"],
+    [
+      "an unknown key",
+      "---\ntitle: Accounting\nowner: me\n---\n",
+      'has an unknown key "owner"',
+    ],
+  ])("names a feature.md with %s", async (_, featureFile, reason) => {
+    const problems = await problemsIn({
+      "docs/features/accounting/feature.md": featureFile,
+      "docs/features/accounting/01-ledger.md": LEDGER,
+    });
+
+    expect(problems).toEqual([
+      { source: "docs/features/accounting/feature.md", reason },
+    ]);
+  });
+});
+
+/** A LocalTracker on a temp folder that holds these files and no others. */
+async function trackerWith(files: Record<string, string>): Promise<Tracker> {
+  const root = await tempFolder("drain-tracker-");
+  for (const [file, text] of Object.entries(files)) {
+    const target = path.join(root, ...file.split("/"));
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, text);
+  }
+  return new LocalTracker({ root });
+}
+
+/** What stops the local tracker reading the accounting feature from these files. */
+async function problemsIn(
+  files: Record<string, string>,
+): Promise<readonly Problem[]> {
+  const read = await (await trackerWith(files)).readFeature("accounting");
+  if (read.kind === "read") throw new Error("The feature was read.");
+  return read.problems;
 }
