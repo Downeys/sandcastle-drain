@@ -55,6 +55,7 @@ async function answer(): Promise<number> {
   }
 
   for (const commit of call.commits ?? []) await makeCommit(commit);
+  await writeFiles(call.uncommitted ?? {});
 
   const events = streamEvents(call, {
     sessionId: valueOf("--resume") ?? call.sessionId ?? randomUUID(),
@@ -151,13 +152,19 @@ function valueOf(flag: string): string | undefined {
 }
 
 async function makeCommit(commit: ScriptedCommit): Promise<void> {
-  const files = Object.entries(commit.files);
-  for (const [file, content] of files) {
+  await writeFiles(commit.files);
+  git(["add", "--", ...Object.keys(commit.files)]);
+  git(["commit", "--quiet", "--file=-"], commit.message);
+}
+
+/** Writes each file byte for byte, so line endings stay as scripted. */
+async function writeFiles(
+  files: Readonly<Record<string, string>>,
+): Promise<void> {
+  for (const [file, content] of Object.entries(files)) {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
   }
-  git(["add", "--", ...files.map(([file]) => file)]);
-  git(["commit", "--quiet", "--file=-"], commit.message);
 }
 
 function git(gitArgs: string[], input?: string): void {

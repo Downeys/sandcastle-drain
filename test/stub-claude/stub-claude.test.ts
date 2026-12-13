@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { expect, test } from "vitest";
 import { createScratchRepo } from "../support/scratch-repo.ts";
 import recorded from "./recorded-events.json" with { type: "json" };
@@ -325,6 +327,45 @@ test("a call that commits and then hits the limit leaves its commit in its worki
   }).toEqual({ exitCode: 1, lastCommit: "test: greet the reader" });
 });
 
+test("a call leaves its uncommitted files behind, tracked edits and new files alike, byte for byte", async () => {
+  const repo = await createScratchRepo();
+  const edit = "# Scratch repo\r\nEdited, with CRLF.\r\n";
+
+  await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Implement the story",
+          commits: [
+            {
+              message: "feat: greet the reader",
+              files: { "src/greeting.txt": "Hello, reader.\n" },
+            },
+          ],
+          uncommitted: {
+            "README.md": edit,
+            "notes/todo.txt": "Left behind.\n",
+          },
+        },
+      ],
+    },
+    prompt: "Implement the story.",
+    cwd: repo.path,
+  });
+
+  expect({
+    lastCommit: await repo.git("log", "-1", "--format=%s"),
+    edited: await repo.git("diff", "--name-only"),
+    untracked: await repo.git("ls-files", "--others", "--exclude-standard"),
+    readme: await readFile(path.join(repo.path, "README.md"), "utf8"),
+  }).toEqual({
+    lastCommit: "feat: greet the reader",
+    edited: "README.md",
+    untracked: "notes/todo.txt",
+    readme: edit,
+  });
+});
+
 test("calls that run in parallel each get the answer for their own text", async () => {
   const lenses = ["completeness", "conventions", "security", "UI/UX"];
   const stub = await installStubClaude({
@@ -470,8 +511,8 @@ function shapeMismatches(
   }
   if (isRecord(actual) && isRecord(recording)) {
     return Object.entries(actual).flatMap(([key, value]) => {
-      const path = at === "" ? key : `${at}.${key}`;
-      if (MODEL_MAPS.has(path)) {
+      const keyPath = at === "" ? key : `${at}.${key}`;
+      if (MODEL_MAPS.has(keyPath)) {
         const recordedEntries = Object.values(recording[key] ?? {});
         return isRecord(value)
           ? Object.entries(value).flatMap(([model, usage]) =>
@@ -479,13 +520,13 @@ function shapeMismatches(
                 (entry) => shapeMismatches(usage, entry).length === 0,
               )
                 ? []
-                : [`${path}.${model}: matches no recorded entry`],
+                : [`${keyPath}.${model}: matches no recorded entry`],
             )
-          : [`${path}: not an object`];
+          : [`${keyPath}: not an object`];
       }
       return key in recording
-        ? shapeMismatches(value, recording[key], path)
-        : [`${path}: not in the recording`];
+        ? shapeMismatches(value, recording[key], keyPath)
+        : [`${keyPath}: not in the recording`];
     });
   }
   return [];

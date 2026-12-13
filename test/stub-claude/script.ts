@@ -22,6 +22,11 @@ export type ScriptedCall = {
   /** The commits the call makes in its working folder, in order. */
   readonly commits?: readonly ScriptedCommit[];
   /**
+   * Files the call writes after its commits and leaves uncommitted, by POSIX
+   * path relative to the working folder: edits to tracked files, or new ones.
+   */
+  readonly uncommitted?: Readonly<Record<string, string>>;
+  /**
    * The events between `system/init` and the `result`, in order. Defaults to
    * one assistant text, the result's.
    */
