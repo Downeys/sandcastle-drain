@@ -6,12 +6,18 @@ const dockerTests = "**/*.docker.test.ts";
 
 export default defineConfig({
   test: {
+    // A passing run prints the reporter's output and nothing else, though
+    // sandcastle logs to the console on every run (.claude/rules/testing.md).
+    silent: "passed-only",
     projects: [
       {
         test: {
           name: "default",
           include: ["src/**/*.test.ts", "test/**/*.test.ts"],
           exclude: [...configDefaults.exclude, dockerTests],
+          // Not in the docker project: the Docker CLI finds its contexts
+          // through the real home folder.
+          setupFiles: ["test/support/isolate-host.ts"],
         },
       },
       {
