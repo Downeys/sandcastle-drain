@@ -251,6 +251,56 @@ test(
   SANDBOX_TIMEOUT,
 );
 
+test(
+  "every flag claudeCode() builds reaches the stub through the sandbox as it was given",
+  async () => {
+    const resumed = "2c4e6a8b-0d1f-4a3b-8c5d-7e9f1a3b5c7d";
+    // Slashes, colons, stars and spaces, which MSYS on Windows could rewrite.
+    const settings = {
+      permissions: { deny: ["Read(/home/agent/.ssh/**)", "Bash(git push:*)"] },
+    };
+    const { stub, provider, sandbox } = await openStorySandbox({
+      calls: [{ promptContains: "Fix your result" }],
+    });
+
+    await sandbox.run({
+      agent: claudeCode("claude-stub-5", {
+        effort: "high",
+        maxTurns: 40,
+        maxBudgetUsd: 2.5,
+        config: settings,
+        extraArgs: ["--resume", resumed],
+      }),
+      prompt: "Fix your result.",
+      logging: logFile(provider),
+    });
+
+    const invocations = await stub.invocations();
+    expect(invocations.map(({ args }) => args)).toEqual([
+      [
+        "--print",
+        "--verbose",
+        "--dangerously-skip-permissions",
+        "--output-format",
+        "stream-json",
+        "--model",
+        "claude-stub-5",
+        "--effort",
+        "high",
+        "--max-turns",
+        "40",
+        "--max-budget-usd",
+        "2.5",
+        "--settings",
+        JSON.stringify(settings),
+        "--resume",
+        resumed,
+      ],
+    ]);
+  },
+  SANDBOX_TIMEOUT,
+);
+
 const forwardSlashes = (hostPath: string): string =>
   hostPath.split(path.sep).join("/");
 
