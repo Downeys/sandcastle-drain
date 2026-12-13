@@ -14,6 +14,7 @@ import {
   type IsolatedSandboxProvider,
 } from "@ai-hero/sandcastle";
 import type { StubClaude } from "../stub-claude/stub-claude.ts";
+import { shellQuote } from "../support/shell-quote.ts";
 import { tempFolder } from "../support/temp-folder.ts";
 
 export type TestSandboxProvider = {
@@ -222,9 +223,6 @@ const signalNumber = (signal: NodeJS.Signals | null): number =>
 
 const forwardSlashes = (hostPath: string): string =>
   hostPath.split(path.sep).join("/");
-
-const shellQuote = (value: string): string =>
-  `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
 type HostShell = {
   /** The POSIX sh that runs sandbox commands. */
