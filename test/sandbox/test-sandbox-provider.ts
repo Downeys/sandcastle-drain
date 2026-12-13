@@ -1,0 +1,262 @@
+// The sandbox provider that drain's tests use in place of drain's Docker
+// provider (ADR 0003). It runs sandcastle's sandbox commands with sh in a temp
+// folder on the host, so sandcastle's real sync runs on Windows, macOS and
+// Linux (docs/features/walking-skeleton/01-stub-claude.md).
+import { execFile, spawn } from "node:child_process";
+import { access, copyFile, cp, mkdir, rm } from "node:fs/promises";
+import { constants } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import {
+  createIsolatedSandboxProvider,
+  type ExecResult,
+  type IsolatedSandboxHandle,
+  type IsolatedSandboxProvider,
+} from "@ai-hero/sandcastle";
+import type { StubClaude } from "../stub-claude/stub-claude.ts";
+import { tempFolder } from "../support/temp-folder.ts";
+
+export type TestSandboxProvider = {
+  /** The drain's temp root: `home/`, `tmp/`, and a folder per story in `s/`. */
+  readonly root: string;
+  /** The sandbox provider for one story, to pass to sandcastle's `createSandbox`. */
+  forStory(story: string): IsolatedSandboxProvider;
+};
+
+/**
+ * Makes a drain's temp root, whose sandboxes run commands with sh on the host.
+ * The stub `claude` comes first on every sandbox's PATH, so it is the only
+ * `claude` a test reaches.
+ */
+export async function createTestSandboxProvider(options: {
+  readonly stub: StubClaude;
+}): Promise<TestSandboxProvider> {
+  const shell = await hostShell();
+  const root = await tempFolder("drain-root-");
+  await mkdir(path.join(root, "home"));
+  await mkdir(path.join(root, "tmp"));
+
+  return {
+    root,
+    forStory: (story) =>
+      createIsolatedSandboxProvider({
+        name: "drain-test",
+        // The variables sandcastle hands in come from the target repo's
+        // .sandcastle/.env, filled from the host's environment. drain's
+        // provider ignores them (ADR 0003), and so does this one.
+        create: () => openStory({ shell, root, story, stub: options.stub }),
+      }),
+  };
+}
+
+async function openStory(options: {
+  readonly shell: HostShell;
+  readonly root: string;
+  readonly story: string;
+  readonly stub: StubClaude;
+}): Promise<IsolatedSandboxHandle> {
+  const { shell, root, story, stub } = options;
+  const storyDir = path.join(root, "s", story);
+  const claudeDir = path.join(storyDir, "claude");
+  await mkdir(claudeDir, { recursive: true });
+  const env = sandboxEnv({ shell, root, claudeDir, stub });
+  const run = (command: string, runOptions: RunOptions = {}) =>
+    runInShell(shell, env, command, { cwd: storyDir, ...runOptions });
+
+  // On Windows, sh prints MSYS paths such as /tmp/sandcastle-x, where /tmp is
+  // the TMP of the sandbox's environment.
+  const toHostPath = async (sandboxPath: string): Promise<string> => {
+    if (process.platform !== "win32" || !sandboxPath.startsWith("/")) {
+      return sandboxPath;
+    }
+    const result = await run(`cygpath -m ${shellQuote(sandboxPath)}`);
+    if (result.exitCode !== 0) {
+      throw new Error(`cygpath failed on ${sandboxPath}: ${result.stderr}`);
+    }
+    return result.stdout.trim();
+  };
+
+  return {
+    // sandcastle clones the story branch here. Commands default to the story's
+    // folder instead: on Windows, sandcastle's `rm -rf <worktreePath>` fails
+    // from a shell that is inside it.
+    worktreePath: forwardSlashes(path.join(storyDir, "repo")),
+    exec: async (command, execOptions) =>
+      run(command, {
+        ...(execOptions?.cwd === undefined
+          ? {}
+          : { cwd: await toHostPath(execOptions.cwd) }),
+        ...(execOptions?.onLine === undefined
+          ? {}
+          : { onLine: execOptions.onLine }),
+        ...(execOptions?.stdin === undefined
+          ? {}
+          : { stdin: execOptions.stdin }),
+      }),
+    copyIn: async (hostPath, sandboxPath) => {
+      const target = await toHostPath(sandboxPath);
+      await mkdir(path.dirname(target), { recursive: true });
+      await cp(hostPath, target, { recursive: true });
+    },
+    copyFileOut: async (sandboxPath, hostPath) => {
+      const source = await toHostPath(sandboxPath);
+      await mkdir(path.dirname(hostPath), { recursive: true });
+      await copyFile(source, hostPath);
+    },
+    close: () =>
+      rm(storyDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      }),
+  };
+}
+
+/**
+ * The sandbox's whole environment. Like drain's container, a sandbox sees
+ * nothing of the host's environment but what it needs to run programs.
+ */
+function sandboxEnv(options: {
+  readonly shell: HostShell;
+  readonly root: string;
+  readonly claudeDir: string;
+  readonly stub: StubClaude;
+}): Record<string, string> {
+  const { shell, root, claudeDir, stub } = options;
+  const home = path.join(root, "home");
+  const tmp = path.join(root, "tmp");
+  const hostPath = process.env["PATH"] ?? "";
+  return {
+    ...windowsEssentials(),
+    PATH: [stub.binDir, ...shell.pathDirs, hostPath].join(path.delimiter),
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: tmp,
+    TEMP: tmp,
+    TMP: tmp,
+    GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    CLAUDE_CONFIG_DIR: claudeDir,
+  };
+}
+
+/** The variables Windows programs need to start, git and MSYS among them. */
+function windowsEssentials(): Record<string, string> {
+  if (process.platform !== "win32") return {};
+  const names = ["SystemRoot", "WINDIR", "SystemDrive", "ComSpec", "PATHEXT"];
+  return Object.fromEntries(
+    names.flatMap((name) => {
+      const value = process.env[name];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  );
+}
+
+type RunOptions = {
+  readonly cwd?: string;
+  readonly onLine?: (line: string) => void;
+  readonly stdin?: string;
+};
+
+// The command reaches sh through the environment, never through its command
+// line: Windows quotes a command line one way and MSYS parses it another.
+const COMMAND_VARIABLE = "TEST_SANDBOX_COMMAND";
+const RUN_COMMAND = `c=$${COMMAND_VARIABLE}; unset ${COMMAND_VARIABLE}; eval "$c"`;
+
+function runInShell(
+  shell: HostShell,
+  env: Record<string, string>,
+  command: string,
+  options: RunOptions,
+): Promise<ExecResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(shell.sh, ["-c", RUN_COMMAND], {
+      cwd: options.cwd,
+      env: { ...env, [COMMAND_VARIABLE]: command },
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+
+    let stdout = "";
+    let stderr = "";
+    let pending = "";
+    const { onLine } = options;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+      if (onLine === undefined) return;
+      pending += chunk;
+      let newline = pending.indexOf("\n");
+      while (newline !== -1) {
+        onLine(withoutCarriageReturn(pending.slice(0, newline)));
+        pending = pending.slice(newline + 1);
+        newline = pending.indexOf("\n");
+      }
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      if (onLine !== undefined && pending !== "") {
+        onLine(withoutCarriageReturn(pending));
+      }
+      resolve({ stdout, stderr, exitCode: code ?? 128 + signalNumber(signal) });
+    });
+
+    // A command may exit before it reads all of its input.
+    child.stdin.on("error", () => {});
+    child.stdin.end(options.stdin);
+  });
+}
+
+const withoutCarriageReturn = (line: string): string =>
+  line.endsWith("\r") ? line.slice(0, -1) : line;
+
+const signalNumber = (signal: NodeJS.Signals | null): number =>
+  signal === null ? 0 : constants.signals[signal];
+
+const forwardSlashes = (hostPath: string): string =>
+  hostPath.split(path.sep).join("/");
+
+const shellQuote = (value: string): string =>
+  `'${value.replaceAll("'", String.raw`'\''`)}'`;
+
+type HostShell = {
+  /** The POSIX sh that runs sandbox commands. */
+  readonly sh: string;
+  /** Folders that go on PATH after the stub's, for sh's own tools. */
+  readonly pathDirs: readonly string[];
+};
+
+let hostShellFound: Promise<HostShell> | undefined;
+
+/**
+ * POSIX hosts use /bin/sh. Windows uses Git for Windows' sh, found from git
+ * itself, and never WSL's bash, which may come first on PATH.
+ */
+function hostShell(): Promise<HostShell> {
+  hostShellFound ??= findHostShell();
+  return hostShellFound;
+}
+
+async function findHostShell(): Promise<HostShell> {
+  if (process.platform !== "win32") return { sh: "/bin/sh", pathDirs: [] };
+
+  // git --exec-path prints <Git>/mingw64/libexec/git-core.
+  const { stdout } = await promisify(execFile)("git", ["--exec-path"]);
+  const usrBin = path.resolve(stdout.trim(), "..", "..", "..", "usr", "bin");
+  const sh = path.join(usrBin, "sh.exe");
+  try {
+    await access(sh);
+  } catch {
+    throw new Error(
+      `The test sandbox provider runs commands with Git for Windows' sh, and there is none at ${sh}.`,
+    );
+  }
+  return { sh, pathDirs: [usrBin] };
+}
