@@ -34,13 +34,13 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   - starts fresh
   - may refactor within the story's changes, but never adds scope
   - answers each routed finding with a disposition: `fixed`, or `declined` with a reason
-- **Deferred and declined findings** go into the feature's pull request description, so a person decides. In `branch` mode they go into the drain's summary instead.
+- **Deferred and declined findings** go into the feature's pull request description, so a person decides. In `branch` mode they go into the drain summary instead.
 
 Results are structured:
 
 - A finding is `{id, lens, category, summary, file, lines, evidence: {source, quote}, suggestedFix}`.
 - A lens returns `{findings, previous: [{id, resolved}]}`.
-- The polisher returns `{dispositions: [{findingId, outcome, reason}]}`.
+- The polisher returns `{dispositions: [{findingId, outcome, reason}], subject}`. The `subject` is optional, and only the feature review uses it, as the subject of its squash commit ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 
 ## Considered options
 

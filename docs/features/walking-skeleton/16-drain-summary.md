@@ -1,0 +1,23 @@
+---
+title: Hand the feature over in branch mode with a drain summary
+status: ready
+dependencies: [feature-review, story-status]
+---
+
+In `branch` mode there's no pull request, so a person learns from the drain summary what landed and what's left for them. Deferred and declined findings go there instead of into a pull request's description ([ADR 0005](../../adr/0005-finding-categories-and-triage.md), [ADR 0008](../../adr/0008-token-ledger-and-experiment-labels.md)).
+
+## Acceptance criteria
+
+- Each drain writes its drain summary, `summary.md`, beside its ledger.
+- The drain summary lists every story the drain considered, with its outcome: drained, needs a human with the reason, or skipped with why. When the feature review ran, it gives its outcome too: landed, nothing to land, or needs a human with the reason.
+- It gives the time and tokens per story and step, from the ledger.
+- It lists every deferred finding, and every declined finding with the polisher's reason, from the stories and the feature review, each with its file, lines and evidence.
+- It links each agent call's transcript instead of copying it.
+- The drain's last lines name the feature branch and the drain summary's path.
+- drain exits 0 when the drain ran to its end, whatever its stories' outcomes, and non-zero when it stopped before its end.
+- In the end-to-end test, the drain summary names the stories that drained, needed a human or were skipped, and holds the deferred and declined findings from the stub's lenses and polisher.
+
+## Seams under test
+
+- **Building the drain summary**, from story runs and ledger lines that fakes provide: catches a missing outcome, finding or total.
+- **The end-to-end test**: catches a drain summary that's never written, or written somewhere else.

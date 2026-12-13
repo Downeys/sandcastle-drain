@@ -15,6 +15,7 @@ A short loop of implement-then-review produces work that is ready for polish, no
      - an outcome: `done`, `needs-human` or `split-proposed`
      - each acceptance criterion, with whether it is met and the evidence
      - a summary
+     - optionally, a subject for the story's squash commit, in the target repo's conventions ([ADR 0006](0006-feature-branches-and-delivery-modes.md))
    - `done` with no commits counts as `needs-human`.
 2. **Fix loop.**
    - The full checks run. While they fail, the fixer fixes, resuming its own session within the loop, and the checks run again.
@@ -49,7 +50,7 @@ After the last story, the **feature review** runs once over the whole feature (`
 - Every step defaults to Claude Opus 5.5. Effort defaults to `xhigh` for the implementer, `max` for the security lens and `high` for the rest. Expect several times the tokens of 0.5.0, which ran at `medium`.
   - drain passes the effort on every agent call. Without `--effort`, Claude Code runs at `medium`.
   - Spike 4 confirmed that `xhigh` and `max` take effect in print mode.
-- Agents return structured results, checked against zod schemas, with 2 retries. This replaces text markers like `<promise>COMPLETE</promise>`.
+- The implementer, the lenses and the polisher return structured results, checked against zod schemas, with 2 retries. This replaces text markers like `<promise>COMPLETE</promise>`. The fixer returns none, because the checks judge its work.
   - drain reads a result the way sandcastle's `Output.object` does. It takes the last block in the agent's output with the step's tag, such as `<implementer-result>`, unwraps any code fence, parses the JSON and checks it against the step's schema.
   - A result that fails the check is retried in the same session. drain resumes the session with `--resume`, which finds it in the story's Claude folder, and sends back zod's errors in `Output.object`'s wording.
   - Each retry is an agent call of its own. In spike 4, a retry took one turn and about 6 seconds.
