@@ -1,6 +1,6 @@
 ---
 title: Read a feature's local stories
-status: ready
+status: drained
 dependencies: []
 ---
 
