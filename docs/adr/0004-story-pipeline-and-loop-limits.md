@@ -30,6 +30,7 @@ A short loop of implement-then-review produces work that is ready for polish, no
 6. **Drain.** The story is squashed into the feature branch ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 
 After the last story, the **feature review** runs once over the whole feature (`main...feature/<slug>`):
+
 - three lenses: conventions, completeness against the feature's description, and security
 - then one polish and the fix loop
 - no re-review

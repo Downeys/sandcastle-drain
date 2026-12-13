@@ -5,6 +5,7 @@ status: accepted
 # One branch and one pull request per feature
 
 drain 0.5.0 opened a pull request per issue and merged each one automatically. That approach has problems:
+
 - Stacks of per-story pull requests are painful to review and to keep rebased.
 - Many teams don't allow automatic merges at all.
 

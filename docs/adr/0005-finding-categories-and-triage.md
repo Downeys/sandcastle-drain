@@ -15,6 +15,7 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   - UI/UX, which applies only when the changed files match the repo's UI globs
 
   Each lens has its own prompt (which can be overridden), model and effort.
+
 - **Lenses are read-only.**
   - drain denies them the editing tools with `--disallowedTools`. sandcastle's `claudeCode()` refuses `permissions` in its settings, so the flag replaces the setting.
   - Bash can still write, so each lens works in its own lens copy, and nothing it writes reaches the story ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
@@ -22,12 +23,12 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
 - **Every finding cites evidence:** quoted code with its file and lines, check output, or the acceptance criterion it fails. A finding without evidence is dropped.
 - **Triage routes each finding by its category.** Triage is code, not an agent.
 
-  | Route | Categories |
-  |---|---|
-  | To the polisher | acceptance gap, defect, security, convention, test gap |
-  | To the polisher if inside the story's changes, otherwise deferred | design |
-  | Deferred to a person | accessibility, performance |
-  | Dropped | suggestion |
+  | Route                                                             | Categories                                             |
+  | ----------------------------------------------------------------- | ------------------------------------------------------ |
+  | To the polisher                                                   | acceptance gap, defect, security, convention, test gap |
+  | To the polisher if inside the story's changes, otherwise deferred | design                                                 |
+  | Deferred to a person                                              | accessibility, performance                             |
+  | Dropped                                                           | suggestion                                             |
 
 - **The polisher:**
   - starts fresh
@@ -36,6 +37,7 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
 - **Deferred and declined findings** go into the feature's pull request description, so a person decides. In `branch` mode they go into the drain's summary instead.
 
 Results are structured:
+
 - A finding is `{id, lens, category, summary, file, lines, evidence: {source, quote}, suggestedFix}`.
 - A lens returns `{findings, previous: [{id, resolved}]}`.
 - The polisher returns `{dispositions: [{findingId, outcome, reason}]}`.

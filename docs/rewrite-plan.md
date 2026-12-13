@@ -48,6 +48,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
 ## Stage 2: walking skeleton
 
 This is the thinnest drain that runs end to end. `run <feature>` does the following:
+
 - reads local stories
 - runs the whole story pipeline and the feature review
 - delivers in `branch` mode
@@ -64,6 +65,7 @@ Swap in real Claude, the Docker provider and the credential self-test. Then drai
 drain builds drain from local stories in `docs/features/`.
 
 At first, drain delivers in `branch` mode and the pull request is opened by hand. The first dogfooded feature adds `pr` mode. After that, these come in any order:
+
 - the GitHub tracker
 - resume
 - `status`
