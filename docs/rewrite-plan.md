@@ -16,7 +16,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
      - Time a warm story from its start to its implementer running. The target is under about 30 seconds.
      - Lead: in sandcastle 0.19, `createSandbox()` copies the repo in once, by cloning a git bundle over the story folder. After every `run()`, it applies the new commits to the host worktree with `git am --3way`. It also carries uncommitted and untracked files back.
   3. [x] **Credential self-test** in that container, including checking that the token stays off command lines. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
-  4. [ ] **Agent call settings**: → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md), [ADR 0007](adr/0007-compact-early-instead-of-splitting.md), [ADR 0008](adr/0008-token-ledger-and-experiment-labels.md)
+  4. [x] **Agent call settings**: → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md), [ADR 0007](adr/0007-compact-early-instead-of-splitting.md), [ADR 0008](adr/0008-token-ledger-and-experiment-labels.md)
      - Check that `--effort xhigh` and `--effort max` work in print mode.
      - Get token totals from the `result` event.
      - Get structured output from `Output.object` with zod 4 and retries.
@@ -30,6 +30,9 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
      - Lead, from spike 3: give `claudeCode()` no `env`. sandcastle writes it in front of drain's agent-call marker, and the provider then misses the agent call. drain's wrapper sets an agent call's variables after the marker.
   5. [ ] **Four lenses in parallel** on one sandbox. If that isn't safe, run them one after another, or give each lens its own copy of the story folder. → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)
      - Lead: sandcastle 0.19 has no lock around `run()`, and every run ends by syncing back to the host. So check that parallel sync-backs don't collide, and that lenses leave the working tree clean.
+     - Leads, from spike 4:
+       - The lenses share their story's Claude folder, where Claude Code writes `.claude.json` under a lock. Check that agent calls starting together don't collide.
+       - One Opus agent call that filled a 200k context used about 15% of the five-hour window. Every agent call's `rate_limit_event` reports how much of the window is used.
   6. [ ] **Kotlin**: the `jvm` image runs Gradle on a Kotlin repo, cold and then warm. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
   7. [ ] **GitHub sub-issues and blocked-by** through `gh api graphql`. This spike runs in stage 4, just before the GitHub tracker is built. → [ADR 0001](adr/0001-rewrite-as-a-cli-on-sandcastle.md)
 - [ ] **Repo setup**

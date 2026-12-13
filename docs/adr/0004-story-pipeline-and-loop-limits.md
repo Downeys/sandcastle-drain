@@ -46,7 +46,12 @@ After the last story, the **feature review** runs once over the whole feature (`
 - Every step has its own model, effort and limits (turns, budget, `compactAt`). The steps are the implementer, the fixer, each lens and the polisher.
 - These are set in config and can be overridden for one drain with `--set <step>.<key>=<value>`.
 - Every step defaults to Claude Opus 5.5. Effort defaults to `xhigh` for the implementer, `max` for the security lens and `high` for the rest. Expect several times the tokens of 0.5.0, which ran at `medium`.
-- Agents return structured results through sandcastle's `Output.object`, with zod schemas and 2 retries. This replaces text markers like `<promise>COMPLETE</promise>`.
+  - drain passes the effort on every agent call. Without `--effort`, Claude Code runs at `medium`.
+  - Spike 4 confirmed that `xhigh` and `max` take effect in print mode.
+- Agents return structured results, checked against zod schemas, with 2 retries. This replaces text markers like `<promise>COMPLETE</promise>`.
+  - drain reads a result the way sandcastle's `Output.object` does. It takes the last block in the agent's output with the step's tag, such as `<implementer-result>`, unwraps any code fence, parses the JSON and checks it against the step's schema.
+  - A result that fails the check is retried in the same session. drain resumes the session with `--resume`, which finds it in the story's Claude folder, and sends back zod's errors in `Output.object`'s wording.
+  - Each retry is an agent call of its own. In spike 4, a retry took one turn and about 6 seconds.
 
 ## Running
 
@@ -55,14 +60,27 @@ After the last story, the **feature review** runs once over the whole feature (`
 - A story run's state is saved after every step. After an interrupted drain, the next drain skips drained stories and resumes the interrupted story run at its last completed step.
 - A story that needs a human isn't resumed. Once a person sets it back to ready, it gets a new story run ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 - `--restart <story>` discards a story's branch and state.
-- When the subscription limit is reached, drain waits for the reset and retries the interrupted step.
+- **A failed agent call keeps its commits in the sandbox.** sandcastle brings commits back only after an agent call succeeds. The commits wait in the story's folder until the story's next `Sandbox.run()`.
+  - So drain skips the tree check after a failed agent call ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)), and checks after the next run.
+  - If no step follows, drain brings the commits back with one more run, of a command that does nothing, before the story's folder is deleted.
+- **When the subscription limit is reached,** drain waits for the reset and retries the interrupted step.
+  - In place of a reply, Claude Code writes an assistant message with `"error": "rate_limit"` and text such as "You've hit your session limit · resets 4:30am (UTC)". The agent call then exits 1.
+  - The reset time comes from the `rate_limit_event` that every agent call emits: `resetsAt`, in Unix seconds, for the five-hour and the seven-day window. The text's time has no date.
+  - That event's `status` turns from `allowed` to `allowed_warning` once a window passes 90%.
+  - Spike 4 took this shape from the session files of a real limit hit in drain 0.5.0, and replayed it through sandcastle. It didn't see a live limit hit in print mode's stream.
+- **An agent call that ends early** exits 1. Only its `result` event says why, in `is_error` and `terminal_reason`:
+  - `max_turns` or `budget_exhausted` when the step's limits stop it. The budget works on a subscription and is counted at list prices.
+  - `rapid_refill_breaker` when compaction keeps refilling the context ([ADR 0007](0007-compact-early-instead-of-splitting.md)). That call's `subtype` is `success`, so `subtype` alone isn't enough.
+  - sandcastle's error doesn't say why: when the `result` event has no text, the error holds raw stream lines.
 
 ## Considered options
 
 - **Sending findings back to the implementer:** rejected. A fresh polisher sees the findings without the implementer's long context, which is full of the reasoning behind the code under review.
 - **Reviewing until a round finds nothing:** rejected, for the reason above. Two re-reviews of only the latest changes are enough to catch what the polish broke.
 - **Running stories in parallel:** rejected. Stories in one feature touch the same code, and parallel work turns into merge conflicts.
+- **sandcastle's `Output.object`:** rejected after spike 4.
+  - Only the top-level `run()` takes it, and `run()` makes and closes a sandbox for each call. drain keeps one sandbox for all of a story's steps ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
+  - Its retries fail on an isolated provider. Before resuming a session, `run()` looks for the session file on the host, and sandcastle copies one there only through a bind mount. In spike 4 the retry threw `resumeSession "<id>" not found`.
 
 From [the rewrite plan](../rewrite-plan.md):
-- Spike 4 confirms that `xhigh` and `max` effort work in print mode, and that `Output.object` works with zod 4.
 - Spike 5 confirms that lenses can run in parallel on one sandbox.
