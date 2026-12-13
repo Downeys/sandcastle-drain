@@ -95,9 +95,21 @@ export class LocalTracker implements Tracker {
         problems.push(...file.problems);
         continue;
       }
-      const [first, ...rest] = acceptanceCriteria(file.body);
+      const criteria = acceptanceCriteria(file.body);
+      if (criteria === undefined) {
+        problems.push({
+          source,
+          reason: "has no ## Acceptance criteria heading",
+        });
+        continue;
+      }
+      const [first, ...rest] = criteria;
       if (first === undefined) {
-        problems.push({ source, reason: "has no acceptance criteria" });
+        problems.push({
+          source,
+          reason:
+            "lists no acceptance criteria under its ## Acceptance criteria heading",
+        });
         continue;
       }
       stories.push({

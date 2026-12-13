@@ -450,6 +450,129 @@ describe("LocalTracker, at the edge", () => {
     );
   });
 
+  /** The acceptance criteria the local tracker reads from a story's body. */
+  async function criteriaIn(body: string): Promise<readonly string[]> {
+    const tracker = await trackerWith({
+      "docs/features/accounting/feature.md": FEATURE,
+      "docs/features/accounting/01-ledger.md": `---\ntitle: Ledger\nstatus: ready\ndependencies: []\n---\n\n${body}`,
+    });
+    const read = await tracker.readFeature("accounting");
+    if (read.kind === "unreadable") throw new Error(JSON.stringify(read));
+    return read.feature.stories[0]?.acceptanceCriteria ?? [];
+  }
+
+  test.each([
+    [
+      "no acceptance criteria heading",
+      "The ledger records.\n\n- Each call appends a line.\n",
+      "has no ## Acceptance criteria heading",
+    ],
+    [
+      "no list under its heading",
+      "## Acceptance criteria\n\nEach call appends a line.\n\n## Notes\n\n- Not a criterion.\n",
+      "lists no acceptance criteria under its ## Acceptance criteria heading",
+    ],
+  ])("names a story with %s", async (_, body, reason) => {
+    const problems = await problemsIn({
+      "docs/features/accounting/feature.md": FEATURE,
+      "docs/features/accounting/01-ledger.md": `---\ntitle: Ledger\nstatus: ready\ndependencies: []\n---\n\n${body}`,
+    });
+
+    expect(problems).toEqual([
+      { source: "docs/features/accounting/01-ledger.md", reason },
+    ]);
+  });
+
+  test("reads each top-level item as a criterion, with the lines and items under it", async () => {
+    const body = [
+      "- Not a criterion, before the heading.",
+      "",
+      "## Acceptance criteria",
+      "",
+      "- drain stops when:",
+      "  - the folder is missing",
+      "  - a status is unknown",
+      "- Stories are ordered",
+      "  by their dependencies.",
+      "- A lazy line",
+      "goes on.",
+      "",
+      "- A criterion after a blank line.",
+      "",
+      "  Its second paragraph.",
+      "",
+      "Closing words.",
+      "",
+      "## Seams under test",
+      "",
+      "- Not a criterion, after the section.",
+    ].join("\n");
+
+    expect(await criteriaIn(body)).toEqual([
+      "drain stops when:\n- the folder is missing\n- a status is unknown",
+      "Stories are ordered\nby their dependencies.",
+      "A lazy line\ngoes on.",
+      "A criterion after a blank line.\n\nIts second paragraph.",
+    ]);
+  });
+
+  test("reads every kind of list item", async () => {
+    const body = "## Acceptance criteria\n\n* one\n+ two\n1. three\n2) four\n";
+
+    expect(await criteriaIn(body)).toEqual(["one", "two", "three", "four"]);
+  });
+
+  test("reads a heading in any case, past its subheadings, up to the next # or ## heading", async () => {
+    const body = [
+      "## acceptance Criteria",
+      "",
+      "### Reading",
+      "",
+      "- one",
+      "",
+      "### Writing",
+      "",
+      "- two",
+      "",
+      "# Notes",
+      "",
+      "- Not a criterion.",
+    ].join("\n");
+
+    expect(await criteriaIn(body)).toEqual(["one", "two"]);
+  });
+
+  test("passes over headings and list items in fenced code", async () => {
+    const body = [
+      "```md",
+      "## Acceptance criteria",
+      "",
+      "- Not a criterion, in a fence before the heading.",
+      "```",
+      "",
+      "## Acceptance criteria",
+      "",
+      "- The report looks like this:",
+      "",
+      "  ~~~md",
+      "  ## Not a heading",
+      "  - Not a criterion",
+      "  ~~~",
+      "",
+      "```",
+      "- Not a criterion, in a fence of its own.",
+      "## Not a heading",
+      "```",
+      "",
+      "- The last one.",
+    ].join("\n");
+
+    expect(await criteriaIn(body)).toEqual([
+      "The report looks like this:\n\n~~~md\n## Not a heading\n- Not a criterion\n~~~",
+      "The last one.",
+    ]);
+  });
+
   test("reads --- lines that end in spaces", async () => {
     const tracker = await trackerWith({
       "docs/features/accounting/feature.md": FEATURE.replaceAll("---", "---  "),
