@@ -105,6 +105,19 @@ test("a call with --resume reports the resumed session on every event", async ()
   ]);
 });
 
+test("a call with --resume and --fork-session reports a new session", async () => {
+  const resumed = "2c4e6a8b-0d1f-4a3b-8c5d-7e9f1a3b5c7d";
+  const { events } = await runStub({
+    script: { calls: [{ promptContains: "Try another way" }] },
+    prompt: "Try another way.",
+    args: [...CLAUDE_ARGS, "--resume", resumed, "--fork-session"],
+  });
+
+  const sessions = new Set(events.map((event) => event["session_id"]));
+  expect(sessions.size).toBe(1);
+  expect(sessions.has(resumed)).toBe(false);
+});
+
 test("calls without a scripted session id each start a new session", async () => {
   const script: Script = { calls: [{ promptContains: "Implement the story" }] };
   const runs = await Promise.all([
@@ -171,6 +184,86 @@ test("a call that two scripted calls answer fails and says so", async () => {
     stderr: stderr.includes("2 scripted calls answer"),
   }).toEqual({ exitCode: 1, events: [], stderr: true });
 });
+
+test("the stub takes every flag sandcastle's claudeCode() can build", async () => {
+  const { exitCode, stderr } = await runStub({
+    script: { calls: [{ promptContains: "Implement the story" }] },
+    prompt: "Implement the story.",
+    args: [
+      "--print",
+      "--verbose",
+      "--permission-mode",
+      "acceptEdits",
+      "--dangerously-skip-permissions",
+      "--output-format",
+      "stream-json",
+      "--model",
+      "claude-stub-5",
+      "--effort",
+      "high",
+      "--max-turns",
+      "40",
+      "--max-budget-usd",
+      "2.5",
+      "--resume",
+      "2c4e6a8b-0d1f-4a3b-8c5d-7e9f1a3b5c7d",
+      "--fork-session",
+      "--settings",
+      '{"cleanupPeriodDays":30}',
+    ],
+  });
+
+  expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+});
+
+test.each([
+  {
+    wrong: "an unknown flag",
+    args: [...CLAUDE_ARGS, "--disallowedTools", "Bash"],
+    named: "--disallowedTools",
+  },
+  {
+    wrong: "a stray argument",
+    args: [...CLAUDE_ARGS, "Implement the story."],
+    named: "Implement the story.",
+  },
+  {
+    wrong: "a flag without its value",
+    args: [...CLAUDE_ARGS, "--resume"],
+    named: "--resume",
+  },
+  {
+    wrong: "no --print",
+    args: CLAUDE_ARGS.filter((arg) => arg !== "--print"),
+    named: "--print",
+  },
+  {
+    wrong: "no --verbose",
+    args: CLAUDE_ARGS.filter((arg) => arg !== "--verbose"),
+    named: "--verbose",
+  },
+  {
+    wrong: "another output format",
+    args: CLAUDE_ARGS.map((arg) => (arg === "stream-json" ? "json" : arg)),
+    named: "--output-format",
+  },
+])(
+  "a call with $wrong fails, names it, and is still recorded",
+  async ({ args, named }) => {
+    const { stub, exitCode, stderr, events } = await runStub({
+      script: { calls: [{ promptContains: "Implement the story" }] },
+      prompt: "Implement the story.",
+      args,
+    });
+
+    expect({
+      exitCode,
+      events,
+      named: stderr.includes(named),
+      recorded: (await stub.invocations()).length,
+    }).toEqual({ exitCode: 1, events: [], named: true, recorded: 1 });
+  },
+);
 
 /** A call that reports its limits, compacts, then hits the subscription limit. */
 const LIMIT_HIT: Script = {

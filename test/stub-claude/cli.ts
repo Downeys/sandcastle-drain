@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { parseFlags, type Flags } from "./flags.ts";
 import {
   invocationFile,
   parseInvocation,
@@ -32,6 +33,9 @@ async function answer(): Promise<number> {
     cwd: process.cwd(),
     env: environment(),
   });
+  const parsed = parseFlags(args);
+  if (parsed.kind === "wrong") return fail(parsed.reason);
+  const { flags } = parsed;
   const script = parseScript(
     await readFile(path.join(stubDir, "script.json"), "utf8"),
   );
@@ -58,8 +62,8 @@ async function answer(): Promise<number> {
   await writeFiles(call.uncommitted ?? {});
 
   const events = streamEvents(call, {
-    sessionId: valueOf("--resume") ?? call.sessionId ?? randomUUID(),
-    model: valueOf("--model") ?? "",
+    sessionId: sessionOf(call, flags),
+    model: flags.values.get("--model") ?? "",
     cwd: process.cwd(),
   });
   process.stdout.write(
@@ -146,9 +150,16 @@ function environment(): Record<string, string> {
   );
 }
 
-function valueOf(flag: string): string | undefined {
-  const index = args.indexOf(flag);
-  return index === -1 ? undefined : args[index + 1];
+/**
+ * The session the call reports. A resumed session goes on unless the call
+ * forks it, and a new or forked one takes the scripted id or a fresh one.
+ */
+function sessionOf(call: ScriptedCall, flags: Flags): string {
+  const resumed = flags.values.get("--resume");
+  if (resumed !== undefined && !flags.switches.has("--fork-session")) {
+    return resumed;
+  }
+  return call.sessionId ?? randomUUID();
 }
 
 async function makeCommit(commit: ScriptedCommit): Promise<void> {
