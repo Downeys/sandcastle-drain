@@ -7,30 +7,53 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { invocationFile, type Invocation } from "./invocation.ts";
-import type { Script, ScriptedCommit } from "./script.ts";
+import {
+  invocationFile,
+  parseInvocation,
+  type Invocation,
+} from "./invocation.ts";
+import type { Script, ScriptedCall, ScriptedCommit } from "./script.ts";
 import { streamEvents } from "./stream-events.ts";
 
 const [stubDir = "", ...args] = process.argv.slice(2);
+const log = path.join(stubDir, "invocations");
 
-// sandcastle writes the prompt to stdin and doesn't handle EPIPE, so the stub
-// reads it to the end before anything else.
-const prompt = await readStdin();
-await record({ args, prompt, cwd: process.cwd(), env: environment() });
+// It sets the exit code rather than calling process.exit(), which could cut
+// off stdout on a pipe.
+process.exitCode = await answer();
 
-const script = parseScript(
-  await readFile(path.join(stubDir, "script.json"), "utf8"),
-);
-
-const call = script.calls.find((candidate) =>
-  prompt.includes(candidate.promptContains),
-);
-if (call === undefined) {
-  process.stderr.write(
-    `stub claude: no scripted call answers this prompt:\n${prompt}\n`,
+async function answer(): Promise<number> {
+  // sandcastle writes the prompt to stdin and doesn't handle EPIPE, so the
+  // stub reads it to the end before anything else.
+  const prompt = await readStdin();
+  const number = await record({
+    args,
+    prompt,
+    cwd: process.cwd(),
+    env: environment(),
+  });
+  const script = parseScript(
+    await readFile(path.join(stubDir, "script.json"), "utf8"),
   );
-  process.exitCode = 1;
-} else {
+
+  const answering = answeringCalls(
+    script,
+    prompt,
+    await earlierPrompts(number),
+  );
+  const [call] = answering;
+  if (call === undefined) {
+    return fail(
+      `no scripted call answers this prompt:\n${prompt.slice(0, 2000)}`,
+    );
+  }
+  if (answering.length > 1) {
+    const texts = answering.map((each) => JSON.stringify(each.promptContains));
+    return fail(
+      `${answering.length} scripted calls answer this prompt, for ${texts.join(", ")}. Their texts must differ.`,
+    );
+  }
+
   for (const commit of call.commits ?? []) await makeCommit(commit);
 
   const events = streamEvents(call, {
@@ -41,7 +64,39 @@ if (call === undefined) {
   process.stdout.write(
     events.map((event) => `${JSON.stringify(event)}\n`).join(""),
   );
-  process.exitCode = 0;
+  return 0;
+}
+
+/** The scripted calls whose text the prompt contains, as often as they expect. */
+function answeringCalls(
+  script: Script,
+  prompt: string,
+  earlier: readonly string[],
+): ScriptedCall[] {
+  return script.calls.filter(
+    (call) =>
+      prompt.includes(call.promptContains) &&
+      earlier.filter((each) => each.includes(call.promptContains)).length ===
+        (call.matchesBefore ?? 0),
+  );
+}
+
+/** The prompts of the invocations numbered before this one. */
+async function earlierPrompts(number: number): Promise<string[]> {
+  const prompts: string[] = [];
+  for (let earlier = 0; earlier < number; earlier += 1) {
+    const text = await readFile(
+      path.join(log, invocationFile(earlier)),
+      "utf8",
+    );
+    prompts.push(parseInvocation(text).prompt);
+  }
+  return prompts;
+}
+
+function fail(reason: string): number {
+  process.stderr.write(`stub claude: ${reason}\n`);
+  return 1;
 }
 
 async function readStdin(): Promise<string> {
@@ -53,30 +108,33 @@ async function readStdin(): Promise<string> {
 }
 
 /**
- * Adds the invocation to the stub's log under the next free number. The link
- * either claims a number or fails, and the record is whole when it appears,
- * so concurrent calls get the numbers in the order they claim them.
+ * Adds the invocation to the stub's log under the next free number, and
+ * returns that number. The link either claims a number or fails, and the
+ * record is whole when it appears. So the log has no gaps, and concurrent
+ * calls get numbers in the order they claim them.
  */
-async function record(invocation: Invocation): Promise<void> {
-  const dir = path.join(stubDir, "invocations");
-  await mkdir(dir, { recursive: true });
-  const draft = path.join(dir, `.${randomUUID()}.json`);
+async function record(invocation: Invocation): Promise<number> {
+  await mkdir(log, { recursive: true });
+  const draft = path.join(log, `.${randomUUID()}.json`);
   await writeFile(draft, JSON.stringify(invocation));
-  for (let number = 0; ; number += 1) {
-    try {
-      await link(draft, path.join(dir, invocationFile(number)));
-      break;
-    } catch (error) {
-      if (!(
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "EEXIST"
-      )) {
-        throw error;
+  try {
+    for (let number = 0; ; number += 1) {
+      try {
+        await link(draft, path.join(log, invocationFile(number)));
+        return number;
+      } catch (error) {
+        if (!isAlreadyTaken(error)) throw error;
       }
     }
+  } finally {
+    await rm(draft);
   }
-  await rm(draft);
+}
+
+// A function declaration, because answer() runs before the module's consts
+// below it are set.
+function isAlreadyTaken(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "EEXIST";
 }
 
 function environment(): Record<string, string> {

@@ -114,6 +114,62 @@ test("calls without a scripted session id each start a new session", async () =>
   expect(new Set(sessions).size).toBe(2);
 });
 
+test("each call gets the scripted answer for its text and for how many earlier calls had that text", async () => {
+  const stub = await installStubClaude({
+    calls: [
+      { promptContains: "Implement", result: { result: "first story" } },
+      {
+        promptContains: "Implement",
+        matchesBefore: 1,
+        result: { result: "second story" },
+      },
+      { promptContains: "Fix the checks", result: { result: "fixed" } },
+    ],
+  });
+  const cwd = (await createScratchRepo()).path;
+
+  const answers: unknown[] = [];
+  for (const prompt of [
+    "Implement story one.",
+    "Fix the checks.",
+    "Implement story two.",
+  ]) {
+    const { events } = await runStub({ stub, cwd, prompt });
+    answers.push(events.at(-1)?.["result"]);
+  }
+
+  expect(answers).toEqual(["first story", "fixed", "second story"]);
+});
+
+test("a call that no scripted call answers fails, says so, and is still recorded", async () => {
+  const { stub, exitCode, stderr, events } = await runStub({
+    script: { calls: [{ promptContains: "Implement the story" }] },
+    prompt: "Review the story.",
+  });
+
+  expect({
+    exitCode,
+    events,
+    stderr: stderr.includes("no scripted call answers"),
+    recorded: (await stub.invocations()).length,
+  }).toEqual({ exitCode: 1, events: [], stderr: true, recorded: 1 });
+});
+
+test("a call that two scripted calls answer fails and says so", async () => {
+  const { exitCode, stderr, events } = await runStub({
+    script: {
+      calls: [{ promptContains: "Review" }, { promptContains: "security" }],
+    },
+    prompt: "Review the story for security.",
+  });
+
+  expect({
+    exitCode,
+    events,
+    stderr: stderr.includes("2 scripted calls answer"),
+  }).toEqual({ exitCode: 1, events: [], stderr: true });
+});
+
 type StubRun = {
   readonly stub: StubClaude;
   readonly exitCode: number | null;
@@ -122,16 +178,20 @@ type StubRun = {
 };
 
 /**
- * Runs the stub's command line once in a scratch repo, as sandcastle's
- * command would, with the prompt on stdin.
+ * Runs the stub's command line once, as sandcastle's command would, with the
+ * prompt on stdin. It installs a stub with the script unless given one, and
+ * runs in a new scratch repo unless given a folder.
  */
-async function runStub(options: {
-  readonly script: Script;
-  readonly prompt: string;
-  readonly args?: readonly string[];
-  readonly stub?: StubClaude;
-  readonly cwd?: string;
-}): Promise<StubRun> {
+async function runStub(
+  options: {
+    readonly prompt: string;
+    readonly args?: readonly string[];
+    readonly cwd?: string;
+  } & (
+    | { readonly script: Script; readonly stub?: never }
+    | { readonly stub: StubClaude; readonly script?: never }
+  ),
+): Promise<StubRun> {
   const stub = options.stub ?? (await installStubClaude(options.script));
   const cwd = options.cwd ?? (await createScratchRepo()).path;
   const child = spawn(
