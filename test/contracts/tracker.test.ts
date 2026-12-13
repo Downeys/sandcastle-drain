@@ -1,9 +1,14 @@
 // The Tracker port's contract (.claude/rules/testing.md): every tracker reads
 // the same feature the same way.
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
+import { stringify } from "yaml";
 import { FakeTracker } from "../../src/application/ports/fakes/fake-tracker.ts";
 import type { Tracker } from "../../src/application/ports/tracker.ts";
 import type { StoryStatus } from "../../src/domain/story.ts";
+import { LocalTracker } from "../../src/infrastructure/local-tracker/local-tracker.ts";
+import { tempFolder } from "../support/temp-folder.ts";
 
 /** A feature as a test arranges it, in a form every tracker can hold. */
 type ArrangedFeature = {
@@ -49,6 +54,28 @@ const implementations: readonly Implementation[] = [
           })),
         })),
       ),
+  },
+  {
+    name: "LocalTracker",
+    arrange: async (features) => {
+      const root = await tempFolder("drain-tracker-");
+      for (const feature of features) {
+        const folder = path.join(root, "docs", "features", feature.slug);
+        await mkdir(folder, { recursive: true });
+        await writeFile(
+          path.join(folder, "feature.md"),
+          `${frontmatter({ title: feature.title })}\n${feature.description}\n`,
+        );
+        for (const story of feature.stories) {
+          const { number, id, title, status, dependencies } = story;
+          await writeFile(
+            path.join(folder, `${String(number).padStart(2, "0")}-${id}.md`),
+            `${frontmatter({ title, status, dependencies })}\n${storyText(story)}\n`,
+          );
+        }
+      }
+      return new LocalTracker({ root });
+    },
   },
 ];
 
@@ -194,4 +221,9 @@ describe.each(implementations)("$name", ({ arrange }) => {
 function storyText(story: ArrangedStory): string {
   const criteria = story.acceptanceCriteria.map((c) => `- ${c}`).join("\n");
   return `${story.intro}\n\n## Acceptance criteria\n\n${criteria}`;
+}
+
+/** A Markdown file's frontmatter, as YAML between `---` lines. */
+function frontmatter(fields: Record<string, unknown>): string {
+  return `---\n${stringify(fields)}---\n`;
 }
