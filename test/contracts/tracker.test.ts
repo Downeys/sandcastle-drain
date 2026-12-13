@@ -347,6 +347,61 @@ describe("LocalTracker, at the edge", () => {
       read.kind === "read" && read.feature.stories.map((story) => story.id),
     ).toEqual(["ledger"]);
   });
+
+  test.each([
+    [
+      "no frontmatter",
+      "# Ledger\n\n## Acceptance criteria\n\n- It records.\n",
+      "has no frontmatter, which starts with a --- line",
+    ],
+    [
+      "a frontmatter that never ends",
+      "---\ntitle: Ledger\nstatus: ready\ndependencies: []\n\n- It records.\n",
+      "has no --- line to end its frontmatter",
+    ],
+    [
+      "a key given twice",
+      "---\ntitle: Ledger\nstatus: ready\ntitle: Report\ndependencies: []\n---\n",
+      "its frontmatter isn't valid YAML at line 4: Map keys must be unique",
+    ],
+    [
+      "a colon in a plain title",
+      "---\ntitle: Ledger: every call\nstatus: ready\ndependencies: []\n---\n",
+      "its frontmatter isn't valid YAML at line 2: Nested mappings are not allowed in compact mappings",
+    ],
+    [
+      "a frontmatter that's a list",
+      "---\n- title\n- status\n---\n",
+      "its frontmatter must hold title, status and dependencies",
+    ],
+    [
+      "an empty frontmatter",
+      "---\n---\n",
+      "its frontmatter must hold title, status and dependencies",
+    ],
+  ])("names a story with %s", async (_, story, reason) => {
+    const problems = await problemsIn({
+      "docs/features/accounting/feature.md": FEATURE,
+      "docs/features/accounting/01-ledger.md": story,
+    });
+
+    expect(problems).toEqual([
+      { source: "docs/features/accounting/01-ledger.md", reason },
+    ]);
+  });
+
+  test("reads --- lines that end in spaces", async () => {
+    const tracker = await trackerWith({
+      "docs/features/accounting/feature.md": FEATURE.replaceAll("---", "---  "),
+      "docs/features/accounting/01-ledger.md": LEDGER.replaceAll("---", "--- "),
+    });
+
+    const read = await tracker.readFeature("accounting");
+
+    expect(read.kind === "read" && read.feature.stories[0]?.title).toBe(
+      "Record every agent call",
+    );
+  });
 });
 
 /** A LocalTracker on a temp folder that holds these files and no others. */
