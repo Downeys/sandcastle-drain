@@ -32,7 +32,14 @@ Agents run arbitrary commands, so they must never hold the credentials that push
 - **One folder per story,** inside that container:
   - sandcastle clones the story branch into the folder once, and every step of the story works there. The folder is deleted when the story ends.
   - Each story also gets its own Claude configuration folder, so sessions never leak between stories.
+  - Each lens in a review round works in its own lens copy, a detached worktree in the story's folder ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
   - When the story ends, anything it left running (a dev server, say) is stopped. Stories run one at a time, so drain stops every process in the container except its keep-alive process and the Gradle and Kotlin daemons. Marking a story's processes through their environment would miss one started with `env -i`.
+- **sandcastle's per-run git setup runs under `flock`.** At the start of every `Sandbox.run()`, sandcastle runs `git config --global` three times, for `safe.directory`, `user.name` and `user.email`.
+  - Lenses run in parallel ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), and runs that start together collide on `~/.gitconfig.lock`. In spike 5, 1 run in 80 failed this way, before its agent started.
+  - drain's provider runs those commands under `flock` on a lock file in the container. Then none of 240 runs failed, and rounds took no longer.
+  - Serializing the `docker exec`s on the host worked too, but added about 2 s to every round of four.
+  - The provider recognizes the commands by their `git config --global ` prefix. A sandcastle upgrade must be checked against that.
+  - Each run adds a `safe.directory` entry, so `~/.gitconfig` grows by one line per run. The container lasts one drain, so that doesn't matter.
 - **Caches in Docker volumes, one set per repo.**
   - The volumes hold package caches (Gradle, Maven, npm, pnpm) and Gradle's build cache, which drain turns on inside the container.
   - They stay warm across stories and drains.
