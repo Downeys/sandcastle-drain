@@ -5,8 +5,9 @@
 // It uses Node's built-ins only, so it can run anywhere Node does.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { invocationFile, type Invocation } from "./invocation.ts";
 import type { Script, ScriptedCommit } from "./script.ts";
 import { streamEvents } from "./stream-events.ts";
 
@@ -15,6 +16,8 @@ const [stubDir = "", ...args] = process.argv.slice(2);
 // sandcastle writes the prompt to stdin and doesn't handle EPIPE, so the stub
 // reads it to the end before anything else.
 const prompt = await readStdin();
+await record({ args, prompt, cwd: process.cwd(), env: environment() });
+
 const script = parseScript(
   await readFile(path.join(stubDir, "script.json"), "utf8"),
 );
@@ -47,6 +50,41 @@ async function readStdin(): Promise<string> {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Adds the invocation to the stub's log under the next free number. The link
+ * either claims a number or fails, and the record is whole when it appears,
+ * so concurrent calls get the numbers in the order they claim them.
+ */
+async function record(invocation: Invocation): Promise<void> {
+  const dir = path.join(stubDir, "invocations");
+  await mkdir(dir, { recursive: true });
+  const draft = path.join(dir, `.${randomUUID()}.json`);
+  await writeFile(draft, JSON.stringify(invocation));
+  for (let number = 0; ; number += 1) {
+    try {
+      await link(draft, path.join(dir, invocationFile(number)));
+      break;
+    } catch (error) {
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "EEXIST"
+      )) {
+        throw error;
+      }
+    }
+  }
+  await rm(draft);
+}
+
+function environment(): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(process.env).flatMap(([name, value]) =>
+      value === undefined ? [] : [[name, value]],
+    ),
+  );
 }
 
 function valueOf(flag: string): string | undefined {

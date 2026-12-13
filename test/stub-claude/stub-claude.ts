@@ -1,13 +1,22 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { shellQuote } from "../support/shell-quote.ts";
 import { tempFolder } from "../support/temp-folder.ts";
+import {
+  isInvocationFile,
+  parseInvocation,
+  type Invocation,
+} from "./invocation.ts";
 import type { Script } from "./script.ts";
 
 /** A stub `claude`, installed in a temp folder, that replays a script. */
 export type StubClaude = {
+  /** The stub's folder, which holds its script and its invocation log. */
+  readonly dir: string;
   /** The folder holding the stub's `claude`. A sandbox puts it first on its PATH. */
   readonly binDir: string;
+  /** Every run of the stub so far, in the order they started. */
+  invocations(): Promise<Invocation[]>;
 };
 
 /** The stub's own command line, run by Node without a build. */
@@ -38,12 +47,22 @@ export async function installStubClaude(script: Script): Promise<StubClaude> {
   await writeFile(
     path.join(binDir, "claude"),
     `#!/bin/sh\nexec ${command} "$@"\n`,
-    {
-      mode: 0o755,
-    },
+    { mode: 0o755 },
   );
 
-  return { binDir };
+  return { dir, binDir, invocations: () => readInvocations(dir) };
+}
+
+async function readInvocations(dir: string): Promise<Invocation[]> {
+  const log = path.join(dir, "invocations");
+  const files = (await readdir(log).catch(() => []))
+    .filter(isInvocationFile)
+    .toSorted();
+  return Promise.all(
+    files.map(async (file) =>
+      parseInvocation(await readFile(path.join(log, file), "utf8")),
+    ),
+  );
 }
 
 const forwardSlashes = (hostPath: string): string =>
