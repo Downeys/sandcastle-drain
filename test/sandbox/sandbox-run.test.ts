@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
@@ -11,6 +12,7 @@ import {
   createScratchRepo,
   type ScratchRepo,
 } from "../support/scratch-repo.ts";
+import { shellQuote } from "../support/shell-quote.ts";
 import {
   createTestSandboxProvider,
   type TestSandboxProvider,
@@ -140,6 +142,71 @@ test(
   },
   SANDBOX_TIMEOUT,
 );
+
+test(
+  "a sandbox command's output streams back line by line while it runs",
+  async () => {
+    const { provider, sandbox } = await openStorySandbox({ calls: [] });
+    const go = path.join(provider.root, "go");
+
+    // The command waits up to 10 seconds for a file that the test writes only
+    // once it has seen the first line.
+    const lines: string[] = [];
+    await sandbox.exec(
+      [
+        "echo ready",
+        "waited=0",
+        `while [ ! -f ${shellQuote(forwardSlashes(go))} ] && [ $waited -lt 100 ]; do sleep 0.1; waited=$((waited + 1)); done`,
+        `if [ -f ${shellQuote(forwardSlashes(go))} ]; then echo streamed; else echo buffered; fi`,
+      ].join("\n"),
+      {
+        onLine: (line) => {
+          lines.push(line);
+          if (line === "ready") writeFileSync(go, "");
+        },
+      },
+    );
+
+    expect(lines).toEqual(["ready", "streamed"]);
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
+  "a sandbox command reports its own exit code, output and errors",
+  async () => {
+    const { sandbox } = await openStorySandbox({ calls: [] });
+
+    const result = await sandbox.exec("printf out; printf err >&2; exit 3");
+
+    expect(result).toEqual({ stdout: "out", stderr: "err", exitCode: 3 });
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
+  "a sandbox command and its output keep quotes, backslashes and non-ASCII text",
+  async () => {
+    const { sandbox } = await openStorySandbox({ calls: [] });
+
+    const lines: string[] = [];
+    await sandbox.exec(
+      String.raw`printf '%s\r\n' "a \"quoted\" word" 'back\\slash' "it's"; printf 'naïve – ✓'`,
+      { onLine: (line) => lines.push(line) },
+    );
+
+    expect(lines).toEqual([
+      'a "quoted" word',
+      String.raw`back\\slash`,
+      "it's",
+      "naïve – ✓",
+    ]);
+  },
+  SANDBOX_TIMEOUT,
+);
+
+const forwardSlashes = (hostPath: string): string =>
+  hostPath.split(path.sep).join("/");
 
 const logFile = (provider: TestSandboxProvider) =>
   ({
