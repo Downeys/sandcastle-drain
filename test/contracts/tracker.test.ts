@@ -1,12 +1,13 @@
 // The Tracker port's contract (.claude/rules/testing.md): every tracker reads
 // the same feature the same way.
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { stringify } from "yaml";
 import { FakeTracker } from "../../src/application/ports/fakes/fake-tracker.ts";
 import type { Problem } from "../../src/application/problem.ts";
 import type { Tracker } from "../../src/application/ports/tracker.ts";
+import { drainOrder } from "../../src/domain/drain-order.ts";
 import type { StoryStatus } from "../../src/domain/story.ts";
 import { LocalTracker } from "../../src/infrastructure/local-tracker/local-tracker.ts";
 import { tempFolder } from "../support/temp-folder.ts";
@@ -642,3 +643,23 @@ async function problemsIn(
   if (read.kind === "read") throw new Error("The feature was read.");
   return read.problems;
 }
+
+test("the local tracker reads this repo's own walking skeleton, which drains in an order", async () => {
+  const repo = path.resolve(import.meta.dirname, "..", "..");
+  const folder = path.join(repo, "docs", "features", "walking-skeleton");
+  const storyFiles = (await readdir(folder))
+    .filter((name) => name !== "feature.md")
+    .toSorted();
+
+  const read = await new LocalTracker({ root: repo }).readFeature(
+    "walking-skeleton",
+  );
+
+  if (read.kind === "unreadable") throw new Error(JSON.stringify(read));
+  expect(
+    read.feature.stories.map(
+      ({ number, id }) => `${String(number).padStart(2, "0")}-${id}.md`,
+    ),
+  ).toEqual(storyFiles);
+  expect(drainOrder(read.feature.stories).kind).toBe("ordered");
+});
