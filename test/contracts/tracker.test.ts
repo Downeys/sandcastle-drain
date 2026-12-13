@@ -590,6 +590,25 @@ describe("LocalTracker, at the edge", () => {
     expect(crlf).toEqual(lf);
   });
 
+  test("names every broken file at once, in file order", async () => {
+    const problems = await problemsIn({
+      "docs/features/accounting/feature.md": "---\nowner: me\n---\n",
+      "docs/features/accounting/01-ledger.md": LEDGER,
+      "docs/features/accounting/02-report.md": LEDGER.replace(
+        "status: ready",
+        "status: doing",
+      ),
+      "docs/features/accounting/3-polish.md": LEDGER,
+    });
+
+    expect(problems.map(({ source }) => source)).toEqual([
+      "docs/features/accounting/feature.md",
+      "docs/features/accounting/feature.md",
+      "docs/features/accounting/02-report.md",
+      "docs/features/accounting/3-polish.md",
+    ]);
+  });
+
   test("reads --- lines that end in spaces", async () => {
     const tracker = await trackerWith({
       "docs/features/accounting/feature.md": FEATURE.replaceAll("---", "---  "),
