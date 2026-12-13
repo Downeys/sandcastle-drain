@@ -9,6 +9,7 @@ import { frontmatter } from "./frontmatter.ts";
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const STORY_FILE = /^(\d{2,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
+const MARKDOWN = /\.md$/i;
 
 const title = z
   .string({
@@ -57,10 +58,18 @@ export class LocalTracker implements Tracker {
 
     const stories: Story[] = [];
     for (const name of entries.toSorted()) {
-      const match = STORY_FILE.exec(name);
-      if (match === null) continue;
-      const [, number = "", id = ""] = match;
+      if (name === "feature.md" || !MARKDOWN.test(name)) continue;
       const source = `${folder}/${name}`;
+      const match = STORY_FILE.exec(name);
+      if (match === null) {
+        problems.push({
+          source,
+          reason:
+            "isn't a story's file name, which is its number and slug, such as 01-ledger.md",
+        });
+        continue;
+      }
+      const [, number = "", id = ""] = match;
       const file = await this.#parse(source, storyFields);
       if (file.kind === "problems") {
         problems.push(...file.problems);
@@ -128,10 +137,15 @@ export class LocalTracker implements Tracker {
     return { kind: "parsed", fields: parsed.data, body: file.body };
   }
 
-  /** The names in a folder of the target repo, or undefined if it's missing. */
+  /** The files in a folder of the target repo, or undefined if it's missing. */
   async #list(folder: string): Promise<string[] | undefined> {
     try {
-      return await readdir(this.#path(folder));
+      const entries = await readdir(this.#path(folder), {
+        withFileTypes: true,
+      });
+      return entries
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name);
     } catch (error) {
       if (isMissing(error)) return undefined;
       throw error;

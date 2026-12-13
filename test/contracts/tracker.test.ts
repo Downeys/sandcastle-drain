@@ -308,6 +308,45 @@ describe("LocalTracker, at the edge", () => {
       { source: "docs/features/accounting/feature.md", reason },
     ]);
   });
+
+  test.each([
+    "3-ledger.md",
+    "03_ledger.md",
+    "03-Ledger.md",
+    "ledger.md",
+    "README.md",
+    "03-ledger.MD",
+  ])("names %s, which isn't a story's file name", async (name) => {
+    const problems = await problemsIn({
+      "docs/features/accounting/feature.md": FEATURE,
+      "docs/features/accounting/01-ledger.md": LEDGER,
+      [`docs/features/accounting/${name}`]: LEDGER,
+    });
+
+    expect(problems).toEqual([
+      {
+        source: `docs/features/accounting/${name}`,
+        reason:
+          "isn't a story's file name, which is its number and slug, such as 01-ledger.md",
+      },
+    ]);
+  });
+
+  test("passes over files that aren't Markdown, and folders", async () => {
+    const tracker = await trackerWith({
+      "docs/features/accounting/feature.md": FEATURE,
+      "docs/features/accounting/01-ledger.md": LEDGER,
+      "docs/features/accounting/notes.txt": "Ask about budgets.\n",
+      "docs/features/accounting/drafts/02-report.md": "Not a story yet.\n",
+      "docs/features/accounting/03-old.md/01-ledger.md": LEDGER,
+    });
+
+    const read = await tracker.readFeature("accounting");
+
+    expect(
+      read.kind === "read" && read.feature.stories.map((story) => story.id),
+    ).toEqual(["ledger"]);
+  });
 });
 
 /** A LocalTracker on a temp folder that holds these files and no others. */
