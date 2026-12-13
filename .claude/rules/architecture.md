@@ -7,13 +7,13 @@ paths:
 
 drain's code is an onion ([ADR 0002](../../docs/adr/0002-onion-layers-and-composition-root.md)). Every file under `src/` belongs to one layer and imports only inward:
 
-| Layer | Folder | Imports |
-|---|---|---|
-| Domain | `src/domain/` | only `src/domain/` |
-| Application | `src/application/` | Domain |
-| Infrastructure | `src/infrastructure/` | Application, Domain, any library |
-| Presentation | `src/presentation/` | Application, terminal libraries such as commander |
-| Composition root | `src/main.ts` | everything |
+| Layer            | Folder                | Imports                                           |
+| ---------------- | --------------------- | ------------------------------------------------- |
+| Domain           | `src/domain/`         | only `src/domain/`                                |
+| Application      | `src/application/`    | Domain                                            |
+| Infrastructure   | `src/infrastructure/` | Application, Domain, any library                  |
+| Presentation     | `src/presentation/`   | Application, terminal libraries such as commander |
+| Composition root | `src/main.ts`         | everything                                        |
 
 - **Domain** is pure: entities, value objects, domain events, and the policies as functions of that data.
 - **Application** holds one use case per file and the ports those use cases need.

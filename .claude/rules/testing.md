@@ -17,4 +17,5 @@ Tests prove behaviour through each layer's public interface.
   - A stub `claude` replays a script of stream events and commits.
   - The stub is the only `claude` a test reaches. Model calls happen in real drains and spikes.
 - A passing run prints the test reporter's output and nothing else.
-- **CI** runs every test on Windows, macOS and Linux, except tests that need Docker, which run on Linux only. GitHub's Windows runners can't run Linux containers, and its macOS runners have no Docker. Run the Docker tests locally with `npm run test:docker`.
+- **CI** runs every test on Windows, macOS and Linux, except tests that need Docker, which run on Linux only. GitHub's Windows runners can't run Linux containers, and its macOS runners have no Docker.
+  - Name a test file that needs Docker `*.docker.test.ts`. `npm test` leaves those files out, and `npm run test:docker` runs only them.

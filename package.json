@@ -1,7 +1,7 @@
 {
   "name": "sandcastle-drain",
-  "version": "0.5.0",
-  "description": "Queue wrapper around @ai-hero/sandcastle: drains GitHub issues labelled `sandcastle` by running an autonomous Claude Code agent inside a Docker sandbox.",
+  "version": "0.6.0-dev",
+  "description": "A CLI that turns a feature's stories into reviewed, tested commits on a feature branch, with Claude Code agents in a Docker sandbox.",
   "license": "MIT",
   "author": "Downeys",
   "repository": {
@@ -13,51 +13,37 @@
   },
   "type": "module",
   "bin": {
-    "sandcastle-drain": "dist/cli.js"
-  },
-  "exports": {
-    "./visual-engine": {
-      "types": "./dist/visual-engine/index.d.ts",
-      "import": "./dist/visual-engine/index.js"
-    }
+    "drain": "dist/main.js"
   },
   "files": [
-    "dist/**/*",
-    "docker/Dockerfile",
-    "LICENSE",
-    "README.md"
+    "dist"
   ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc",
-    "postbuild": "node scripts/copy-library-assets.mjs",
+    "prebuild": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\"",
+    "build": "tsc -p tsconfig.build.json",
     "prepublishOnly": "npm run build",
-    "drain": "tsx src/cli.ts drain",
-    "ship": "tsx src/cli.ts ship",
-    "sweep": "tsx src/cli.ts sweep",
-    "typecheck": "tsc --noEmit",
-    "lint": "echo \"lint: no linter configured\"",
-    "test": "vitest run"
+    "typecheck": "tsc -p .",
+    "lint": "oxlint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check:boundaries": "depcruise src test --config .dependency-cruiser.mjs --output-type err",
+    "test": "vitest run --project default",
+    "test:docker": "vitest run --project docker --passWithNoTests",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run check:boundaries && npm test"
   },
   "dependencies": {
-    "@ai-hero/sandcastle": "0.19.0",
-    "execa": "^10.2.1"
-  },
-  "peerDependencies": {
-    "playwright": "^1.49.0"
-  },
-  "peerDependenciesMeta": {
-    "playwright": {
-      "optional": true
-    }
+    "@ai-hero/sandcastle": "0.19.0"
   },
   "devDependencies": {
-    "@types/node": "^24.19.4",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2",
+    "@types/node": "^24.19.5",
+    "dependency-cruiser": "^18.9.1",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "prettier": "^3.10.2",
+    "typescript": "7.1.1-rc",
     "vitest": "^5.1.2"
   }
 }

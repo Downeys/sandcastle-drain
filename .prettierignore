@@ -1,0 +1,8 @@
+# Frozen history of drain 0.5.0
+docs/adr/archive/
+
+# Vendored skills. skills-lock.json records a hash of each.
+.claude/skills/
+skills-lock.json
+
+package-lock.json

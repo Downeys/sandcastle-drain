@@ -5,6 +5,7 @@ status: accepted
 # Agents work in an isolated Docker sandbox; credentials stay on the host
 
 Agents run arbitrary commands, so they must never hold the credentials that push code, merge pull requests or change a tracker. drain must also run natively on Windows, macOS and Linux:
+
 - Requiring WSL2 on Windows was rejected as too painful to use.
 - 0.5.0's bind-mounted sandbox broke on Windows: line endings, symlinked `node_modules`, and worktree teardown.
 

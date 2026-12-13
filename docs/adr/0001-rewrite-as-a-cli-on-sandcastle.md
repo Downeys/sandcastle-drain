@@ -5,6 +5,7 @@ status: accepted
 # Rewrite drain as a CLI on sandcastle
 
 drain 0.5.0 had these limits:
+
 - It drained GitHub issues through a ten-label state machine, and opened and auto-merged one pull request per issue.
 - It shipped its own review principles.
 - It ran agents in a bind-mounted Docker sandbox that misbehaved on Windows.
@@ -45,6 +46,7 @@ drain is rewritten from scratch rather than evolved, because most of 0.5.0's cod
 ## Not in v1
 
 Each of these waits until someone needs it:
+
 - the visual-iteration engine (its users stay on 0.4.x or 0.5.x)
 - Linear and Jira trackers
 - agents other than Claude Code, since each needs its own token parsing and settings

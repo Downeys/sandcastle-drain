@@ -35,7 +35,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
        - One Opus agent call that filled a 200k context used about 15% of the five-hour window. Every agent call's `rate_limit_event` reports how much of the window is used.
   6. [x] **Kotlin**: the `jvm` image runs Gradle on a Kotlin repo, cold and then warm. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
   7. [ ] **GitHub sub-issues and blocked-by** through `gh api graphql`. This spike runs in stage 4, just before the GitHub tracker is built. → [ADR 0001](adr/0001-rewrite-as-a-cli-on-sandcastle.md)
-- [ ] **Repo setup**
+- [x] **Repo setup**
   - Delete the 0.5.0 code: `src/`, `docker/`, `scripts/` and `.sandcastle-drain/.env.example`.
   - Clean up `package.json` (bin, files, scripts and dependencies).
   - Add `.sandcastle-drain/config.local.yaml` and `.sandcastle-drain/runs/` to `.gitignore`.
@@ -43,11 +43,13 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
   - Set up TypeScript 7.1 or later, oxlint in type-aware mode, prettier, vitest, and dependency-cruiser for the boundary check ([ADR 0002](adr/0002-onion-layers-and-composition-root.md)).
   - Set up CI on Windows, macOS and Linux, with the Docker tests on Linux only.
   - Write a README for the new CLI, and drop the rewrite note from `CLAUDE.md`.
+- [ ] **TypeScript 7.1**: repo setup pinned `typescript` to `7.1.1-rc`, because 7.1 wasn't released yet. Once it is, upgrade to 7.1.x in a commit of its own.
 - [ ] **The walking skeleton's stories**, written as local stories in `docs/features/` after the spikes.
 
 ## Stage 2: walking skeleton
 
 This is the thinnest drain that runs end to end. `run <feature>` does the following:
+
 - reads local stories
 - runs the whole story pipeline and the feature review
 - delivers in `branch` mode
@@ -64,6 +66,7 @@ Swap in real Claude, the Docker provider and the credential self-test. Then drai
 drain builds drain from local stories in `docs/features/`.
 
 At first, drain delivers in `branch` mode and the pull request is opened by hand. The first dogfooded feature adds `pr` mode. After that, these come in any order:
+
 - the GitHub tracker
 - resume
 - `status`
