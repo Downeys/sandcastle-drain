@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
@@ -201,6 +201,52 @@ test(
       "it's",
       "naïve – ✓",
     ]);
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
+  "each story's sandbox has a folder and a Claude folder of its own, gone once it closes",
+  async () => {
+    const repo = await createScratchRepo();
+    const stub = await installStubClaude({ calls: [] });
+    const provider = await createTestSandboxProvider({ stub });
+    const open = (story: string) =>
+      createSandbox({
+        branch: `story/walking-skeleton/${story}`,
+        baseBranch: "main",
+        cwd: repo.path,
+        sandbox: provider.forStory(story),
+      });
+    const first = await open("first");
+    const second = await open("second");
+    onTestFinished(async () => {
+      await Promise.all([first.close(), second.close()]);
+    });
+
+    const claudeFolders = await Promise.all(
+      [first, second].map(
+        async (sandbox) =>
+          (await sandbox.exec('printf %s "$CLAUDE_CONFIG_DIR"')).stdout,
+      ),
+    );
+    await first.close();
+
+    const stories = path.join(provider.root, "s");
+    expect({
+      claudeFolders: claudeFolders.map((folder) =>
+        path.relative(stories, folder),
+      ),
+      firstFolderRemains: existsSync(path.join(stories, "first")),
+      secondFolderRemains: existsSync(path.join(stories, "second")),
+    }).toEqual({
+      claudeFolders: [
+        path.join("first", "claude"),
+        path.join("second", "claude"),
+      ],
+      firstFolderRemains: false,
+      secondFolderRemains: true,
+    });
   },
   SANDBOX_TIMEOUT,
 );
