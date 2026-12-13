@@ -211,12 +211,13 @@ test("calls with the same text that run in parallel each take a turn of their ow
     turns.map(() => runStub({ stub, cwd, prompt: "Implement the story." })),
   );
 
-  const answers = runs.map(({ events }) => events.at(-1)?.["result"]);
+  // As many distinct answers as calls: no turn was taken twice.
+  const answers = new Set(runs.map(({ events }) => events.at(-1)?.["result"]));
   expect({
-    answers: answers.toSorted(),
+    answers,
     recorded: (await stub.invocations()).length,
   }).toEqual({
-    answers: turns.map((turn) => `turn ${turn}`).toSorted(),
+    answers: new Set(turns.map((turn) => `turn ${turn}`)),
     recorded: turns.length,
   });
 });
