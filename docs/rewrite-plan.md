@@ -33,7 +33,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
      - Leads, from spike 4:
        - The lenses share their story's Claude folder, where Claude Code writes `.claude.json` under a lock. Check that agent calls starting together don't collide.
        - One Opus agent call that filled a 200k context used about 15% of the five-hour window. Every agent call's `rate_limit_event` reports how much of the window is used.
-  6. [ ] **Kotlin**: the `jvm` image runs Gradle on a Kotlin repo, cold and then warm. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
+  6. [x] **Kotlin**: the `jvm` image runs Gradle on a Kotlin repo, cold and then warm. → [ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)
   7. [ ] **GitHub sub-issues and blocked-by** through `gh api graphql`. This spike runs in stage 4, just before the GitHub tracker is built. → [ADR 0001](adr/0001-rewrite-as-a-cli-on-sandcastle.md)
 - [ ] **Repo setup**
   - Delete the 0.5.0 code: `src/`, `docker/`, `scripts/` and `.sandcastle-drain/.env.example`.
