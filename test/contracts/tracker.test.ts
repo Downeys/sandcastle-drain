@@ -390,6 +390,66 @@ describe("LocalTracker, at the edge", () => {
     ]);
   });
 
+  test.each([
+    ["no title", "status: ready\ndependencies: []", ["has no title"]],
+    [
+      "an empty title",
+      "title: '  '\nstatus: ready\ndependencies: []",
+      ["has an empty title"],
+    ],
+    [
+      "a title that isn't text",
+      "title: 42\nstatus: ready\ndependencies: []",
+      ["title must be text"],
+    ],
+    ["no status", "title: Ledger\ndependencies: []", ["has no status"]],
+    [
+      "an unknown status",
+      "title: Ledger\nstatus: doing\ndependencies: []",
+      [
+        'status "doing" isn\'t one of draft, ready, in-progress, drained, needs-human',
+      ],
+    ],
+    [
+      "no dependencies",
+      "title: Ledger\nstatus: ready",
+      ["has no dependencies, which are [] when there are none"],
+    ],
+    [
+      "dependencies that aren't a list",
+      "title: Ledger\nstatus: ready\ndependencies: report",
+      ["dependencies must be a list of story ids"],
+    ],
+    [
+      "a dependency that isn't a story id",
+      "title: Ledger\nstatus: ready\ndependencies: [report, Polish, 3]",
+      [
+        'dependency "Polish" isn\'t a story id',
+        "dependency 3 isn't a story id",
+      ],
+    ],
+    [
+      "a misspelt key",
+      "title: Ledger\nstatus: ready\ndependecies: []",
+      [
+        "has no dependencies, which are [] when there are none",
+        'has an unknown key "dependecies"',
+      ],
+    ],
+  ])("names a story with %s", async (_, fields, reasons) => {
+    const problems = await problemsIn({
+      "docs/features/accounting/feature.md": FEATURE,
+      "docs/features/accounting/01-ledger.md": `---\n${fields}\n---\n\n## Acceptance criteria\n\n- It records.\n`,
+    });
+
+    expect(problems).toEqual(
+      reasons.map((reason) => ({
+        source: "docs/features/accounting/01-ledger.md",
+        reason,
+      })),
+    );
+  });
+
   test("reads --- lines that end in spaces", async () => {
     const tracker = await trackerWith({
       "docs/features/accounting/feature.md": FEATURE.replaceAll("---", "---  "),

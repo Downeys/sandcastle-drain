@@ -21,10 +21,30 @@ const title = z
 
 const featureFields = fields("a title", { title });
 
+const status = z.enum(STORY_STATUSES, {
+  error: (issue) =>
+    issue.input === undefined
+      ? "has no status"
+      : `status ${JSON.stringify(issue.input)} isn't one of ${STORY_STATUSES.join(", ")}`,
+});
+
+const notAStoryId = (issue: { readonly input?: unknown }) =>
+  `dependency ${JSON.stringify(issue.input)} isn't a story id`;
+
+const dependencies = z.array(
+  z.string({ error: notAStoryId }).regex(SLUG, { error: notAStoryId }),
+  {
+    error: (issue) =>
+      issue.input === undefined
+        ? "has no dependencies, which are [] when there are none"
+        : "dependencies must be a list of story ids",
+  },
+);
+
 const storyFields = fields("title, status and dependencies", {
   title,
-  status: z.enum(STORY_STATUSES),
-  dependencies: z.array(z.string().regex(SLUG)),
+  status,
+  dependencies,
 });
 
 /**
