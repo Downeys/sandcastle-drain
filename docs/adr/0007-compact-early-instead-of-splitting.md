@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Compact early instead of splitting big stories
