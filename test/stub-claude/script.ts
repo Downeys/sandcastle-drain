@@ -28,6 +28,8 @@ export type ScriptedCall = {
   readonly stream?: readonly StreamStep[];
   /** Fields of the call's `result` event, in Claude Code's names, over the defaults. */
   readonly result?: ResultFields;
+  /** The call's exit code. Defaults to 1 if the result is an error, else 0, as Claude Code's. */
+  readonly exitCode?: number;
 };
 
 export type ScriptedCommit = {
@@ -77,4 +79,28 @@ export type RateLimitWindow = {
 export type ResultFields = {
   /** The agent's final text. Defaults to the last assistant text. */
   readonly result?: string;
+  /** `success`, or an early end such as `error_max_turns` or `error_max_budget_usd`. */
+  readonly subtype?: string;
+  readonly is_error?: boolean;
+  /** Why the call ended: `completed`, `max_turns`, `budget_exhausted`, `rapid_refill_breaker`… */
+  readonly terminal_reason?: string;
+  readonly num_turns?: number;
+  /** 429 when the call hit the subscription limit. */
+  readonly api_error_status?: number | null;
+  /** Tokens and cost by model, for the whole session. */
+  readonly modelUsage?: Readonly<Record<string, ModelUsage>>;
+  /** Tokens and cost by model, for this call alone (ADR 0008). */
+  readonly model_usage_since_last_result?: Readonly<Record<string, ModelUsage>>;
+};
+
+/** One model's tokens and cost in a `result` event. */
+export type ModelUsage = {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadInputTokens: number;
+  readonly cacheCreationInputTokens: number;
+  readonly costUSD: number;
+  readonly webSearchRequests?: number;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
 };

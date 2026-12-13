@@ -64,7 +64,7 @@ async function answer(): Promise<number> {
   process.stdout.write(
     events.map((event) => `${JSON.stringify(event)}\n`).join(""),
   );
-  return 0;
+  return call.exitCode ?? (call.result?.is_error === true ? 1 : 0);
 }
 
 /** The scripted calls whose text the prompt contains, as often as they expect. */

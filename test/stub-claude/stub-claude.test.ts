@@ -239,6 +239,92 @@ test("every key of a rate-limit event, a compaction and a limit hit is one Claud
   }).toEqual({ rateLimit: [], compaction: [], limitHit: [] });
 });
 
+test("a scripted result's fields replace the defaults, and a result that is an error exits 1", async () => {
+  const usage = {
+    "claude-stub-5": {
+      inputTokens: 1_200,
+      outputTokens: 340,
+      cacheReadInputTokens: 52_000,
+      cacheCreationInputTokens: 4_100,
+      costUSD: 0.42,
+    },
+  };
+  const { exitCode, events } = await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Implement the story",
+          result: {
+            subtype: "error_max_turns",
+            is_error: true,
+            terminal_reason: "max_turns",
+            num_turns: 30,
+            modelUsage: usage,
+            model_usage_since_last_result: usage,
+          },
+        },
+      ],
+    },
+    prompt: "Implement the story.",
+  });
+
+  expect({ exitCode, result: events.at(-1) }).toMatchObject({
+    exitCode: 1,
+    result: {
+      type: "result",
+      subtype: "error_max_turns",
+      is_error: true,
+      terminal_reason: "max_turns",
+      num_turns: 30,
+      modelUsage: usage,
+      model_usage_since_last_result: usage,
+    },
+  });
+  expect(shapeMismatches(events.at(-1), recorded.events.result)).toEqual([]);
+});
+
+test("a scripted exit code wins over the result's", async () => {
+  const { exitCode } = await runStub({
+    script: { calls: [{ promptContains: "Implement the story", exitCode: 2 }] },
+    prompt: "Implement the story.",
+  });
+
+  expect(exitCode).toBe(2);
+});
+
+test("a call that commits and then hits the limit leaves its commit in its working folder", async () => {
+  const repo = await createScratchRepo();
+  const { exitCode } = await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Implement the story",
+          commits: [
+            {
+              message: "test: greet the reader",
+              files: { "test/greeting.test.txt": "expects a greeting\n" },
+            },
+          ],
+          stream: [
+            {
+              rateLimitError:
+                "You've hit your session limit · resets 4:30am (UTC)",
+            },
+          ],
+          result: { is_error: true, api_error_status: 429 },
+        },
+      ],
+    },
+    prompt: "Implement the story.",
+    cwd: repo.path,
+  });
+
+  expect({
+    exitCode,
+    lastCommit: await repo.git("log", "-1", "--format=%s"),
+  }).toEqual({ exitCode: 1, lastCommit: "test: greet the reader" });
+});
+
 test("calls that run in parallel each get the answer for their own text", async () => {
   const lenses = ["completeness", "conventions", "security", "UI/UX"];
   const stub = await installStubClaude({
