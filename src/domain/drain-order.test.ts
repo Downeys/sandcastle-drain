@@ -33,6 +33,54 @@ test("a feature without stories has an empty drain order", () => {
   expect(ids(drainOrder([]))).toEqual([]);
 });
 
+test("stories that share an id can't be ordered", () => {
+  const first = story(1, "ledger");
+  const second = story(2, "ledger");
+
+  expect(drainOrder([first, story(3, "polish"), second])).toEqual({
+    kind: "unorderable",
+    problems: [{ kind: "duplicate-id", stories: [first, second] }],
+  });
+});
+
+test("stories that share a number can't be ordered", () => {
+  const ledger = story(2, "ledger");
+  const polish = story(2, "polish");
+
+  expect(drainOrder([story(1, "setup"), polish, ledger])).toEqual({
+    kind: "unorderable",
+    problems: [{ kind: "duplicate-number", stories: [polish, ledger] }],
+  });
+});
+
+test("a story that depends on no story in its feature can't be ordered", () => {
+  const report = story(2, "report", ["ledger", "ledgr"]);
+
+  expect(drainOrder([story(1, "ledger"), report])).toEqual({
+    kind: "unorderable",
+    problems: [
+      { kind: "unknown-dependency", story: report, dependency: "ledgr" },
+    ],
+  });
+});
+
+test("every problem comes back at once, in the order of the first story each names", () => {
+  const report = story(1, "report", ["ledgr"]);
+  const ledger = story(2, "ledger");
+  const polish = story(3, "polish");
+  const fix = story(3, "fix");
+  const otherLedger = story(4, "ledger");
+
+  expect(drainOrder([otherLedger, fix, polish, ledger, report])).toEqual({
+    kind: "unorderable",
+    problems: [
+      { kind: "unknown-dependency", story: report, dependency: "ledgr" },
+      { kind: "duplicate-id", stories: [ledger, otherLedger] },
+      { kind: "duplicate-number", stories: [fix, polish] },
+    ],
+  });
+});
+
 function story(
   number: number,
   id: string,
