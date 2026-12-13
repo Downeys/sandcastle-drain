@@ -1,10 +1,5 @@
 node_modules/
 dist/
-.sandcastle-drain/.env
-.sandcastle-drain/logs/
-.sandcastle-drain/worktrees/
-.sandcastle-drain/sessions/
-.sandcastle-drain/patches/
-.sandcastle-drain/splits.json
-.sandcastle-drain/staged/
 .sandcastle/
+.sandcastle-drain/config.local.yaml
+.sandcastle-drain/runs/
