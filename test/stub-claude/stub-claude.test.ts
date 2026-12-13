@@ -170,6 +170,75 @@ test("a call that two scripted calls answer fails and says so", async () => {
   }).toEqual({ exitCode: 1, events: [], stderr: true });
 });
 
+/** A call that reports its limits, compacts, then hits the subscription limit. */
+const LIMIT_HIT: Script = {
+  calls: [
+    {
+      promptContains: "Implement the story",
+      stream: [
+        { rateLimit: { status: "allowed_warning", resetsAt: 1_797_138_600 } },
+        { text: "Writing the first test." },
+        { compaction: { pre_tokens: 180_000, post_tokens: 40_000 } },
+        {
+          rateLimitError: "You've hit your session limit · resets 4:30am (UTC)",
+        },
+      ],
+    },
+  ],
+};
+
+test("on request, a call prints a rate-limit event, a compaction and a limit hit where the script puts them", async () => {
+  const { events } = await runStub({
+    script: LIMIT_HIT,
+    prompt: "Implement the story.",
+  });
+
+  expect(events).toMatchObject([
+    { type: "system", subtype: "init" },
+    {
+      type: "rate_limit_event",
+      rate_limit_info: { status: "allowed_warning", resetsAt: 1_797_138_600 },
+    },
+    {
+      type: "assistant",
+      message: { content: [{ type: "text", text: "Writing the first test." }] },
+    },
+    {
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: { pre_tokens: 180_000, post_tokens: 40_000 },
+    },
+    {
+      type: "assistant",
+      message: {
+        model: "<synthetic>",
+        content: [
+          {
+            type: "text",
+            text: "You've hit your session limit · resets 4:30am (UTC)",
+          },
+        ],
+      },
+      error: "rate_limit",
+    },
+    { type: "result" },
+  ]);
+});
+
+test("every key of a rate-limit event, a compaction and a limit hit is one Claude Code prints too", async () => {
+  const { events } = await runStub({
+    script: LIMIT_HIT,
+    prompt: "Implement the story.",
+  });
+
+  const [, rateLimit, , compaction, limitHit] = events;
+  expect({
+    rateLimit: shapeMismatches(rateLimit, recorded.events.rateLimitEvent),
+    compaction: shapeMismatches(compaction, recorded.events.compactBoundary),
+    limitHit: shapeMismatches(limitHit, recorded.events.rateLimitError),
+  }).toEqual({ rateLimit: [], compaction: [], limitHit: [] });
+});
+
 test("calls that run in parallel each get the answer for their own text", async () => {
   const lenses = ["completeness", "conventions", "security", "UI/UX"];
   const stub = await installStubClaude({
