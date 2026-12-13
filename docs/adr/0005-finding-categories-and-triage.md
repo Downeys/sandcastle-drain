@@ -14,7 +14,11 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   - security
   - UI/UX, which applies only when the changed files match the repo's UI globs
 
-  Each lens has its own prompt (which can be overridden), model and effort. Lenses are read-only: their settings deny the editing tools.
+  Each lens has its own prompt (which can be overridden), model and effort.
+- **Lenses are read-only.**
+  - drain denies them the editing tools with `--disallowedTools`. sandcastle's `claudeCode()` refuses `permissions` in its settings, so the flag replaces the setting.
+  - Bash can still write, so each lens works in its own lens copy, and nothing it writes reaches the story ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
+- **Lenses don't run the checks.** drain gives every lens the output of the full checks from the latest fix loop, which a finding can cite as evidence. So a review round never builds anything.
 - **Every finding cites evidence:** quoted code with its file and lines, check output, or the acceptance criterion it fails. A finding without evidence is dropped.
 - **Triage routes each finding by its category.** Triage is code, not an agent.
 

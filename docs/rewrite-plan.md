@@ -28,7 +28,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
        - `resume()` failed until the session file was copied from the story's Claude folder to the host's session store. That store defaults to `~/.claude/projects`, so drain should give `claudeCode()` a `sessionStorage.hostProjectsDir` of its own.
        - sandcastle's per-call `usage` stays empty on an isolated provider. Claude's `result` event carries the token totals.
      - Lead, from spike 3: give `claudeCode()` no `env`. sandcastle writes it in front of drain's agent-call marker, and the provider then misses the agent call. drain's wrapper sets an agent call's variables after the marker.
-  5. [ ] **Four lenses in parallel** on one sandbox. If that isn't safe, run them one after another, or give each lens its own copy of the story folder. → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)
+  5. [x] **Four lenses in parallel** on one sandbox. If that isn't safe, run them one after another, or give each lens its own copy of the story folder. → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)
      - Lead: sandcastle 0.19 has no lock around `run()`, and every run ends by syncing back to the host. So check that parallel sync-backs don't collide, and that lenses leave the working tree clean.
      - Leads, from spike 4:
        - The lenses share their story's Claude folder, where Claude Code writes `.claude.json` under a lock. Check that agent calls starting together don't collide.

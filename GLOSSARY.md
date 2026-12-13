@@ -74,6 +74,10 @@ _Avoid_: CI fixer, repairer
 One review perspective, such as completeness, conventions, security or UI/UX, applied by its own agent.
 _Avoid_: reviewer, critic, auditor
 
+**Lens copy**:
+A lens's own throwaway copy of its story's code in the sandbox. Nothing the lens does there reaches the story.
+_Avoid_: lens worktree, lens clone
+
 **Polisher**:
 The agent that resolves the findings routed to it, within the story's changes.
 _Avoid_: refactorer, cleanup agent

@@ -20,7 +20,7 @@ A short loop of implement-then-review produces work that is ready for polish, no
    - The full checks run. While they fail, the fixer fixes, resuming its own session within the loop, and the checks run again.
    - The loop stops at the first of: the checks pass; the failure fingerprint repeats the previous round's; or the fixer has run 5 times.
    - A story that is still red needs a human and isn't merged.
-3. **Review round.** The applicable lenses review the story's changes in parallel, read-only. Triage routes their findings ([ADR 0005](0005-finding-categories-and-triage.md)).
+3. **Review round.** The applicable lenses review the story's changes in parallel, read-only, each in its own lens copy (see [Lenses in parallel](#lenses-in-parallel)). Triage routes their findings ([ADR 0005](0005-finding-categories-and-triage.md)).
 4. **Polish.** If anything was routed, the polisher resolves it in a fresh session, and then the fix loop runs again.
 5. **Re-review.**
    - There are at most two re-reviews, and each covers only what changed since the previous round.
@@ -73,14 +73,34 @@ After the last story, the **feature review** runs once over the whole feature (`
   - `rapid_refill_breaker` when compaction keeps refilling the context ([ADR 0007](0007-compact-early-instead-of-splitting.md)). That call's `subtype` is `success`, so `subtype` alone isn't enough.
   - sandcastle's error doesn't say why: when the `result` event has no text, the error holds raw stream lines.
 
+## Lenses in parallel
+
+Spike 5 ran a review round's four lenses at once on one story's sandbox.
+
+- **Each lens works in its own lens copy.**
+  - Before a review round, drain adds a detached `git worktree` of the story's HEAD for each lens. The copies go in the story's folder, outside its clone. drain adds them one at a time, because `git worktree add` writes into the clone's `.git`.
+  - A lens's agent call still goes through the story's `Sandbox.run()`. drain's wrapper changes into the lens copy, after the agent-call marker ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
+  - After the agent call, drain saves anything the lens left in its copy (a moved HEAD or changed files) as a patch in the story run's logs, and records it in the ledger. The lens's findings still count, because nothing it wrote can reach the story.
+  - drain removes the copies after the round. Lenses get no clean-tree wrapper.
+- **Why copies.** In spike 5, four lenses in the story's own clone collided:
+  - When the first lens finished, its clean-tree wrapper discarded the other lenses' files (9 of 12, over three rounds) and saved them in its own patch.
+  - A lens that committed through Bash put its commit on the story branch. The lenses' sync-backs overlapped on the host, and sandcastle reported "Patch application failed" two or three times a round.
+  - Denying the editing tools doesn't prevent this. `--disallowedTools` takes the Write tool away, but Bash still writes.
+  - With lens copies, nothing a lens wrote or committed reached the story's clone or the host, and every sync-back found nothing to bring back.
+- **The lenses share their story's Claude folder.** It needed no change. 20 agent calls that started four at a time, and four `--resume` calls at once, didn't collide over `.claude.json`. Claude files each lens copy's sessions under a project of its own.
+- **Runs that start together** collided over the container's `~/.gitconfig`, which sandcastle writes at the start of every run. drain's provider serializes those writes ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
+- **A parallel round lasts as long as its slowest lens.**
+  - In spike 5, four Opus lenses on a small story took 241 s in parallel and 387 s one after another.
+  - The security lens, at `max`, took 4 to 5 minutes of that, and over 60% of the round's cost at list prices.
+  - One round used about 8% of the five-hour window.
+
 ## Considered options
 
 - **Sending findings back to the implementer:** rejected. A fresh polisher sees the findings without the implementer's long context, which is full of the reasoning behind the code under review.
 - **Reviewing until a round finds nothing:** rejected, for the reason above. Two re-reviews of only the latest changes are enough to catch what the polish broke.
+- **Running the lenses one after another:** rejected. A round would take the sum of its lenses' times instead of the longest one, 60% longer in spike 5, and lens copies make parallel lenses safe.
+- **Lenses in the story's own clone:** rejected after spike 5, for the collisions above.
 - **Running stories in parallel:** rejected. Stories in one feature touch the same code, and parallel work turns into merge conflicts.
 - **sandcastle's `Output.object`:** rejected after spike 4.
   - Only the top-level `run()` takes it, and `run()` makes and closes a sandbox for each call. drain keeps one sandbox for all of a story's steps ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
   - Its retries fail on an isolated provider. Before resuming a session, `run()` looks for the session file on the host, and sandcastle copies one there only through a bind mount. In spike 4 the retry threw `resumeSession "<id>" not found`.
-
-From [the rewrite plan](../rewrite-plan.md):
-- Spike 5 confirms that lenses can run in parallel on one sandbox.
