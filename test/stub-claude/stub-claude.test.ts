@@ -170,6 +170,57 @@ test("a call that two scripted calls answer fails and says so", async () => {
   }).toEqual({ exitCode: 1, events: [], stderr: true });
 });
 
+test("calls that run in parallel each get the answer for their own text", async () => {
+  const lenses = ["completeness", "conventions", "security", "UI/UX"];
+  const stub = await installStubClaude({
+    calls: lenses.map((lens) => ({
+      promptContains: `the ${lens} lens`,
+      result: { result: `${lens} findings` },
+    })),
+  });
+  const cwd = (await createScratchRepo()).path;
+
+  const runs = await Promise.all(
+    lenses.map((lens) =>
+      runStub({
+        stub,
+        cwd,
+        prompt: `Review the story through the ${lens} lens.`,
+      }),
+    ),
+  );
+
+  expect(runs.map(({ events }) => events.at(-1)?.["result"])).toEqual(
+    lenses.map((lens) => `${lens} findings`),
+  );
+});
+
+test("calls with the same text that run in parallel each take a turn of their own", async () => {
+  // Enough calls that a claim of the next number that isn't atomic collides.
+  const turns = Array.from({ length: 24 }, (_, turn) => turn);
+  const stub = await installStubClaude({
+    calls: turns.map((turn) => ({
+      promptContains: "Implement the story",
+      matchesBefore: turn,
+      result: { result: `turn ${turn}` },
+    })),
+  });
+  const cwd = (await createScratchRepo()).path;
+
+  const runs = await Promise.all(
+    turns.map(() => runStub({ stub, cwd, prompt: "Implement the story." })),
+  );
+
+  const answers = runs.map(({ events }) => events.at(-1)?.["result"]);
+  expect({
+    answers: answers.toSorted(),
+    recorded: (await stub.invocations()).length,
+  }).toEqual({
+    answers: turns.map((turn) => `turn ${turn}`).toSorted(),
+    recorded: turns.length,
+  });
+});
+
 type StubRun = {
   readonly stub: StubClaude;
   readonly exitCode: number | null;
