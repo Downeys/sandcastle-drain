@@ -40,6 +40,10 @@ _Avoid_: local machine
 One `run` of drain over one feature: its ready stories, then the feature review.
 _Avoid_: job, batch, sweep
 
+**Drain order**:
+The order a drain takes a feature's stories in: each story after its dependencies, ties broken by the story's number.
+_Avoid_: queue order, schedule
+
 **Story run**:
 One attempt at one story, from implementation until the story is drained or needs a human.
 _Avoid_: iteration, pass
