@@ -1,6 +1,6 @@
 ---
 title: Run a scripted agent call through real sandcastle on any host
-status: ready
+status: drained
 dependencies: []
 ---
 
