@@ -81,6 +81,51 @@ test("every problem comes back at once, in the order of the first story each nam
   });
 });
 
+test("a story that depends on itself is a cycle", () => {
+  const ledger = story(1, "ledger", ["ledger"]);
+
+  expect(drainOrder([ledger, story(2, "polish")])).toEqual({
+    kind: "unorderable",
+    problems: [{ kind: "cycle", stories: [ledger] }],
+  });
+});
+
+test("a cycle names the stories in it, and not the stories that depend on it", () => {
+  const ledger = story(1, "ledger", ["report"]);
+  const report = story(2, "report", ["ledger"]);
+
+  expect(drainOrder([ledger, report, story(3, "polish", ["report"])])).toEqual({
+    kind: "unorderable",
+    problems: [{ kind: "cycle", stories: [ledger, report] }],
+  });
+});
+
+test("a cycle runs from its lowest number along the dependencies", () => {
+  const ledger = story(1, "ledger", ["polish"]);
+  const report = story(2, "report", ["ledger"]);
+  const polish = story(3, "polish", ["report"]);
+
+  expect(drainOrder([report, polish, ledger])).toEqual({
+    kind: "unorderable",
+    problems: [{ kind: "cycle", stories: [ledger, polish, report] }],
+  });
+});
+
+test("separate cycles are separate problems", () => {
+  const ledger = story(1, "ledger", ["report"]);
+  const report = story(2, "report", ["ledger"]);
+  const polish = story(3, "polish", ["fix"]);
+  const fix = story(4, "fix", ["polish"]);
+
+  expect(drainOrder([fix, polish, report, ledger])).toEqual({
+    kind: "unorderable",
+    problems: [
+      { kind: "cycle", stories: [ledger, report] },
+      { kind: "cycle", stories: [polish, fix] },
+    ],
+  });
+});
+
 function story(
   number: number,
   id: string,
