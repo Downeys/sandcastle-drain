@@ -6,9 +6,13 @@ export type Frontmatter =
 
 const FENCE = /^---[ \t]*$/;
 
-/** Splits a Markdown file into the YAML between its `---` lines and its body. */
+/**
+ * Splits a Markdown file into the YAML between its `---` lines and its body.
+ * A checkout on Windows can have CRLF line endings, and an editor can add a
+ * byte order mark. The body comes back with LF line endings.
+ */
 export function frontmatter(text: string): Frontmatter {
-  const lines = text.split("\n");
+  const lines = text.replace(/^﻿/, "").replaceAll("\r\n", "\n").split("\n");
   if (!FENCE.test(lines[0] ?? "")) {
     return {
       kind: "invalid",

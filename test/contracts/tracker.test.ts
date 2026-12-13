@@ -573,6 +573,23 @@ describe("LocalTracker, at the edge", () => {
     ]);
   });
 
+  test("reads files with CRLF line endings and a byte order mark as it reads LF ones", async () => {
+    const story = `${LEDGER}\nThe ledger:\n\n- records\n`;
+    const files = (convert: (text: string) => string) =>
+      trackerWith({
+        "docs/features/accounting/feature.md": convert(FEATURE),
+        "docs/features/accounting/01-ledger.md": convert(story),
+      });
+    const lf = await (await files((text) => text)).readFeature("accounting");
+
+    const crlf = await (
+      await files((text) => `﻿${text.replaceAll("\n", "\r\n")}`)
+    ).readFeature("accounting");
+
+    expect(lf.kind).toBe("read");
+    expect(crlf).toEqual(lf);
+  });
+
   test("reads --- lines that end in spaces", async () => {
     const tracker = await trackerWith({
       "docs/features/accounting/feature.md": FEATURE.replaceAll("---", "---  "),
