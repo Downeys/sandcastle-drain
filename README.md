@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch, and no command works yet.** This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` only checks a feature's local stories and lists the ready ones it would drain. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -61,6 +61,64 @@ Stories come from a tracker:
 - **GitHub**: a feature is a parent issue, its stories are sub-issues, and blocked-by links are its dependencies.
 
 drain keeps the tracker up to date. A story shows as in progress while it runs, then as drained or as needing a human, with a comment that says why.
+
+### Local stories
+
+A feature is a folder in `docs/features/`, named for the feature's slug: lower-case letters, digits and hyphens. Run drain from your repo's root, where it looks for that folder.
+
+```text
+docs/features/accounting/
+├── feature.md
+├── 01-ledger.md
+└── 02-report.md
+```
+
+`feature.md` holds the feature's title in its frontmatter, and its description in its body:
+
+```markdown
+---
+title: Accounting
+---
+
+drain keeps count of the time and tokens a drain uses.
+```
+
+Each story is a file named for its number and its id, such as `02-report.md`. The number sets the reading order, and the id is the slug after it. A story's frontmatter holds three keys, and no others:
+
+| Key            | What it holds                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------- |
+| `title`        | The story's title.                                                                                |
+| `status`       | `draft`, `ready`, `in-progress`, `drained` or `needs-human`. A drain starts only `ready` stories. |
+| `dependencies` | The ids of the stories in the same feature that must be drained first, or `[]` for none.          |
+
+A story's body is its text. Its acceptance criteria are the top-level items of the list under its `## Acceptance criteria` heading, and the lines and items indented under an item belong to that criterion.
+
+```markdown
+---
+title: Sum up a drain from its ledger
+status: ready
+dependencies: [ledger]
+---
+
+The report sums the ledger up per story and step.
+
+## Acceptance criteria
+
+- The report shows the time and tokens of each step.
+- It compares drains:
+  - by experiment label
+  - by date
+```
+
+A drain takes the ready stories in drain order: each story after its dependencies, with ties broken by number. Before it starts, drain checks the whole feature. It stops, naming each file and the reason, when:
+
+- a Markdown file in the folder isn't `feature.md` or named like a story
+- a frontmatter is missing or invalid, or a key or a status is unknown
+- two stories share an id or a number
+- a dependency names no story in the feature, or the dependencies form a cycle
+- a story has no acceptance criteria
+
+drain's own [walking skeleton](docs/features/walking-skeleton/) is written this way.
 
 ## Requirements
 
