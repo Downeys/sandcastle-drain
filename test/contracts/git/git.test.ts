@@ -110,6 +110,13 @@ const implementations: readonly Implementation[] = [
   },
 ];
 
+/** The squash commit of the report story, as a drain would make it. */
+const REPORT_SQUASH = {
+  story: "report",
+  subject: "feat(report): sum up a drain",
+  summary: "Summed up the ledger per story.",
+};
+
 // A HostGit test starts up to twenty git processes, which start slowly on
 // Windows while the other test files run.
 const GIT_TIMEOUT = 30_000;
@@ -253,6 +260,74 @@ describe.each(implementations)(
       expect(merge).toEqual({ kind: "checked-out", worktree });
       expect(await tipOf("feature/accounting")).toBe(feature);
     });
+
+    test("squashes a branch onto another as one commit with the branch's files", async () => {
+      const { git, commit, tipOf, commitOf, filesOf } = await arrange();
+      const feature = await commit("feature/accounting", {
+        "ledger.txt": "1\n",
+      });
+      await git.createBranch("story/accounting/report", "feature/accounting");
+      await commit("story/accounting/report", { "report.txt": "1\n" });
+      const story = await commit("story/accounting/report", {
+        "ledger.txt": "2\n",
+      });
+
+      const squash = await git.squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      const tip = (await tipOf("feature/accounting")) ?? "";
+      expect(squash).toEqual({ kind: "squashed", commit: tip });
+      expect(await commitOf(tip)).toEqual({
+        parents: [feature],
+        subject: "feat(report): sum up a drain",
+      });
+      expect(await filesOf(tip)).toEqual({
+        "README.md": "# Scratch repo\n",
+        "ledger.txt": "2\n",
+        "report.txt": "1\n",
+      });
+      expect(await tipOf("story/accounting/report")).toBe(story);
+    });
+
+    test("squashes nothing onto a branch that moved since the other was cut from it", async () => {
+      const { git, commit, tipOf } = await arrange();
+      await git.createBranch("feature/accounting", "main");
+      await git.createBranch("story/accounting/report", "feature/accounting");
+      await commit("story/accounting/report", { "report.txt": "1\n" });
+      const feature = await commit("feature/accounting", {
+        "ledger.txt": "1\n",
+      });
+
+      const squash = await git.squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      expect(squash).toEqual({ kind: "diverged" });
+      expect(await tipOf("feature/accounting")).toBe(feature);
+    });
+
+    test("squashes nothing onto a branch that a worktree has checked out, and names the worktree", async () => {
+      const { git, commit, checkOut, tipOf } = await arrange();
+      await git.createBranch("feature/accounting", "main");
+      const feature = await tipOf("feature/accounting");
+      await git.createBranch("story/accounting/report", "feature/accounting");
+      await commit("story/accounting/report", { "report.txt": "1\n" });
+      const worktree = await checkOut("feature/accounting");
+
+      const squash = await git.squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      expect(squash).toEqual({ kind: "checked-out", worktree });
+      expect(await tipOf("feature/accounting")).toBe(feature);
+    });
   },
   GIT_TIMEOUT,
 );
@@ -331,6 +406,67 @@ describe(
         author: "Scratch Repo <scratch@example.invalid>",
         committer: "Scratch Repo <scratch@example.invalid>",
       });
+    });
+
+    test("ends a squash commit's message with a trailer that names its story", async () => {
+      const repo = await repoWithStoryToSquash();
+
+      await new HostGit({ root: repo.path }).squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      expect(
+        await repo.git("log", "-1", "--format=%B", "feature/accounting"),
+      ).toBe(
+        "feat(report): sum up a drain\n\nSummed up the ledger per story.\n\nDrain-Story: report",
+      );
+    });
+
+    test("squashes without touching HEAD, the index, or staged, changed and untracked files", async () => {
+      const repo = await repoWithStoryToSquash();
+      const before = await dirty(repo);
+
+      const squash = await new HostGit({ root: repo.path }).squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      expect(squash.kind).toBe("squashed");
+      expect(await workingState(repo)).toEqual(before);
+    });
+
+    test("signs a squash commit when the user's git config signs commits", async () => {
+      const repo = await repoWithStoryToSquash();
+      await signCommits(repo);
+
+      await new HostGit({ root: repo.path }).squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      expect(await signer(repo, "feature/accounting")).toBe(
+        "scratch@example.invalid",
+      );
+    });
+
+    test("makes a squash commit as the user's git identity, and signs none unless the config does", async () => {
+      const repo = await repoWithStoryToSquash();
+
+      await new HostGit({ root: repo.path }).squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      expect(await identities(repo, "feature/accounting")).toEqual({
+        author: "Scratch Repo <scratch@example.invalid>",
+        committer: "Scratch Repo <scratch@example.invalid>",
+      });
+      expect(await signer(repo, "feature/accounting")).toBeUndefined();
     });
 
     test("counts the branch checked out in the repo's own folder as checked out", async () => {
@@ -449,6 +585,20 @@ async function branchTip(
   return repo
     .git("rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)
     .catch(() => undefined);
+}
+
+/**
+ * A scratch repo with a feature branch, and a report story's branch cut from
+ * it with one commit, ready to squash.
+ */
+async function repoWithStoryToSquash(): Promise<ScratchRepo> {
+  const repo = await createScratchRepo();
+  await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+  await repo.git("branch", "story/accounting/report", "feature/accounting");
+  await commitFiles(repo, "main", "story/accounting/report", {
+    "report.txt": "1\n",
+  });
+  return repo;
 }
 
 /**

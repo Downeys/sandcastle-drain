@@ -1,5 +1,7 @@
+import type { SquashCommit } from "../../../domain/squash-commit/squash-commit.ts";
 import type { BranchCreation } from "./types/branch-creation.ts";
 import type { BranchMerge } from "./types/branch-merge.ts";
+import type { BranchSquash } from "./types/branch-squash.ts";
 
 /** The target repo's git, on the host (ADR 0002's git gateway). */
 export type Git = {
@@ -16,4 +18,14 @@ export type Git = {
    * exist, without checking either out.
    */
   readonly mergeBranch: (from: string, into: string) => Promise<BranchMerge>;
+  /**
+   * Lands the work of the local branch `branch`, which was cut from `onto`,
+   * on `onto` as one squash commit with `branch`'s files. Neither is checked
+   * out, and `branch` stays as it was.
+   */
+  readonly squashBranch: (
+    branch: string,
+    onto: string,
+    commit: SquashCommit,
+  ) => Promise<BranchSquash>;
 };

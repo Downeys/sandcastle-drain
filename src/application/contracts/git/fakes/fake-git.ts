@@ -1,6 +1,8 @@
+import type { SquashCommit } from "../../../../domain/squash-commit/squash-commit.ts";
 import type { Git } from "../git.ts";
 import type { BranchCreation } from "../types/branch-creation.ts";
 import type { BranchMerge } from "../types/branch-merge.ts";
+import type { BranchSquash } from "../types/branch-squash.ts";
 
 /** A commit as the fake holds it. */
 type FakeCommit = {
@@ -78,6 +80,25 @@ export class FakeGit implements Git {
       }),
     );
     return { kind: "merged" };
+  };
+
+  readonly squashBranch = async (
+    branch: string,
+    onto: string,
+    { subject, summary }: SquashCommit,
+  ): Promise<BranchSquash> => {
+    const worktree = this.#worktrees.get(onto);
+    if (worktree !== undefined) return { kind: "checked-out", worktree };
+    const ontoTip = this.#tipOf(onto);
+    const branchTip = this.#tipOf(branch);
+    if (!this.#ancestors(branchTip).has(ontoTip)) return { kind: "diverged" };
+    const commit = this.#add({
+      parents: [ontoTip],
+      files: this.#commitOf(branchTip).files,
+      message: `${subject}\n\n${summary}`,
+    });
+    this.#tips.set(onto, commit);
+    return { kind: "squashed", commit };
   };
 
   /**

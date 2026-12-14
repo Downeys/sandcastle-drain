@@ -3,8 +3,16 @@ import { promisify } from "node:util";
 import type { Git } from "../../application/contracts/git/git.ts";
 import type { BranchCreation } from "../../application/contracts/git/types/branch-creation.ts";
 import type { BranchMerge } from "../../application/contracts/git/types/branch-merge.ts";
+import type { BranchSquash } from "../../application/contracts/git/types/branch-squash.ts";
+import type { SquashCommit } from "../../domain/squash-commit/squash-commit.ts";
 
 const run = promisify(execFile);
+
+/**
+ * The trailer that ends a squash commit's message and names its story, so a
+ * later drain can tell which stories have landed (ADR 0006).
+ */
+const STORY_TRAILER = "Drain-Story";
 
 /**
  * The target repo's git on the host. It runs the `git` command without a
@@ -54,6 +62,26 @@ export class HostGit implements Git {
     );
     await this.#move(intoRef, commit, intoTip, `merge ${from}`);
     return { kind: "merged" };
+  };
+
+  readonly squashBranch = async (
+    branch: string,
+    onto: string,
+    { story, subject, summary }: SquashCommit,
+  ): Promise<BranchSquash> => {
+    const worktree = await this.#worktreeOf(onto);
+    if (worktree !== undefined) return { kind: "checked-out", worktree };
+    const ontoRef = `refs/heads/${onto}`;
+    const ontoTip = await this.#tipOf(ontoRef);
+    const branchTip = await this.#tipOf(`refs/heads/${branch}`);
+    if (!(await this.#holds(branchTip, ontoTip))) return { kind: "diverged" };
+    const commit = await this.#commitTree(
+      `${branchTip}^{tree}`,
+      [ontoTip],
+      `${subject}\n\n${summary}\n\n${STORY_TRAILER}: ${story}\n`,
+    );
+    await this.#move(ontoRef, commit, ontoTip, `land ${story}`);
+    return { kind: "squashed", commit };
   };
 
   /**
