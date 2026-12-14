@@ -102,7 +102,15 @@ export async function drainFeature(
           ],
         };
       case "checked-out":
-        throw new Error(`Not yet: a merge that ends ${merge.kind}.`);
+        return {
+          kind: "invalid",
+          problems: [
+            {
+              source: featureBranch,
+              reason: `is checked out in ${merge.worktree}. drain moves the feature branch, so check out another branch there first`,
+            },
+          ],
+        };
       default:
         throw new Error(
           `A branch merge of an unknown kind: ${JSON.stringify(merge satisfies never)}`,

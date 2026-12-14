@@ -211,6 +211,28 @@ test("names main when there's no main to cut the feature branch from", async () 
   });
 });
 
+test("refuses to start, saying why, while a worktree has the feature branch checked out", async () => {
+  const git = new FakeGit();
+  const featureTip = git.commit("feature/accounting", { "ledger.txt": "1\n" });
+  git.checkOut("feature/accounting", "/work/accounting");
+  const agentRunner = ledgerDrains();
+
+  const result = await drain({ git, agentRunner });
+
+  expect(result).toEqual({
+    kind: "invalid",
+    problems: [
+      {
+        source: "feature/accounting",
+        reason:
+          "is checked out in /work/accounting. drain moves the feature branch, so check out another branch there first",
+      },
+    ],
+  });
+  expect(git.tipOf("feature/accounting")).toBe(featureTip);
+  expect(agentRunner.calls).toEqual([]);
+});
+
 test("names main when there's no main to merge into the feature branch", async () => {
   const git = new FakeGit({ base: "trunk" });
   git.commit("feature/accounting", { "ledger.txt": "1\n" });

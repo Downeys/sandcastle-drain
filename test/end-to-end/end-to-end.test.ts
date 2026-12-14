@@ -211,6 +211,49 @@ test.each([
 );
 
 test(
+  "refuses to start, saying why, while a worktree has the feature branch checked out",
+  async () => {
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    });
+    await repo.git("branch", "feature/accounting", "main");
+    await repo.git(
+      "worktree",
+      "add",
+      "--quiet",
+      await tempFolder("drain-worktree-"),
+      "feature/accounting",
+    );
+    // The worktree's path as git lists it, which on Windows has forward
+    // slashes.
+    const worktree = (await repo.git("worktree", "list", "--porcelain"))
+      .split("\n")
+      .filter((line) => line.startsWith("worktree "))
+      .map((line) => line.slice("worktree ".length))
+      .at(-1);
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect(run).toEqual({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        "drain can't run accounting:\n" +
+        `  feature/accounting: is checked out in ${worktree}. drain moves the feature branch, so check out another branch there first\n`,
+    });
+    expect(await repo.git("branch", "--list", "story/*")).toBe("");
+  },
+  DRAIN_TIMEOUT,
+);
+
+test(
   "stops before any story, naming the files, when main conflicts with the feature branch",
   async () => {
     const repo = await repoWithFeature({
