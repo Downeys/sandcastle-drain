@@ -15,6 +15,8 @@ drain's code is an onion ([ADR 0002](../../docs/adr/0002-onion-layers-and-compos
 | Presentation     | `src/presentation/`   | Application, terminal libraries such as commander |
 | Composition root | `src/main.ts`         | everything                                        |
 
+Inside a layer, each concept gets a folder ([file-layout.md](file-layout.md)).
+
 - **Domain** is pure: entities, value objects, domain events, and the policies as functions of that data.
 - **Application** holds one use case per folder and the contracts those use cases need.
   - Name a contract for the need, in glossary terms (`StoryRunRepository`, `AgentRunner`).
