@@ -102,7 +102,7 @@ test(
       "report: implementer started",
       "report: implementer returned needs-human",
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
-      "Accounting: 1 drained, 1 needs a human",
+      "Accounting: 1 drained, 1 needs a human, on feature/accounting",
     ]);
     // The drained story landed on the feature branch as one commit, with the
     // tree of its story branch.

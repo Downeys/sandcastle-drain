@@ -167,8 +167,10 @@ function callText(
   }
 }
 
+/** How many stories drained, and where their work is. */
 function finishedText({
   feature,
+  featureBranch,
   storyRuns,
 }: Extract<DrainFeatureResult, { kind: "finished" }>): string {
   const drained = storyRuns.filter(
@@ -179,7 +181,7 @@ function finishedText({
   if (needHuman > 0) {
     counts.push(`${needHuman} ${needHuman === 1 ? "needs" : "need"} a human`);
   }
-  return lines([`${feature.title}: ${counts.join(", ")}`]);
+  return lines([`${feature.title}: ${counts.join(", ")}, on ${featureBranch}`]);
 }
 
 function conflictText(
