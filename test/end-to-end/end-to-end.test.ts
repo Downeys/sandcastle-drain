@@ -4,6 +4,7 @@
 // skeleton extends it.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vitest";
 import { installStubClaude } from "../stub-claude/stub-claude.ts";
 import type { ScratchRepo } from "../types/scratch-repo.ts";
@@ -89,6 +90,20 @@ test(
       exitCode: 0,
       stderr: "",
     });
+    expect(drainLines(run.stdout)).toEqual([
+      "Accounting: 2 ready stories, in drain order, on feature/accounting, cut from main",
+      "  ledger  Record every agent call",
+      "  report  Sum up a drain",
+      "ledger: started on story/accounting/ledger",
+      "ledger: implementer started",
+      "ledger: implementer returned done, with 1 commit",
+      "ledger: drained",
+      "report: started on story/accounting/report",
+      "report: implementer started",
+      "report: implementer returned needs-human",
+      "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
+      "Accounting: 1 drained, 1 needs a human",
+    ]);
     const main = await repo.git("rev-parse", "main");
     expect(await repo.git("rev-parse", "feature/accounting")).toBe(main);
     expect(
@@ -117,6 +132,46 @@ test(
   },
   DRAIN_TIMEOUT,
 );
+
+test(
+  "stops the drain, naming the error, when git can't cut the feature branch",
+  async () => {
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    });
+    // Git can't make refs/heads/feature/accounting while refs/heads/feature is a branch.
+    await repo.git("branch", "feature");
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toMatch(/^drain stopped: .*feature\/accounting/);
+  },
+  DRAIN_TIMEOUT,
+);
+
+/**
+ * drain's own lines of output, without the two lines that sandcastle logs
+ * for each agent call, and without colours.
+ */
+function drainLines(stdout: string): string[] {
+  return stripVTControlCharacters(stdout)
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        line !== "" &&
+        !line.startsWith("[implementer] Started on branch ") &&
+        !/^\s+tail -f /.test(line),
+    );
+}
 
 function story(title: string, text: string): string {
   return [

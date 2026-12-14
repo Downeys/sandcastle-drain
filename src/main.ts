@@ -35,8 +35,8 @@ export async function main(
       : new SandcastleAgentRunner({ root, sandboxProvider });
 
   return runCli(argv, {
-    drainFeature: (feature) =>
-      drainFeature(feature, { tracker, git, agentRunner }, () => {}),
+    drainFeature: (feature, onEvent) =>
+      drainFeature(feature, { tracker, git, agentRunner }, onEvent),
     stdout: process.stdout,
     stderr: process.stderr,
   });
