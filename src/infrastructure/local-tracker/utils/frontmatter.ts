@@ -1,8 +1,5 @@
 import { parse, YAMLParseError } from "yaml";
-
-export type Frontmatter =
-  | { readonly kind: "parsed"; readonly fields: unknown; readonly body: string }
-  | { readonly kind: "invalid"; readonly reason: string };
+import type { Frontmatter } from "../types/frontmatter.ts";
 
 const FENCE = /^---[ \t]*$/;
 

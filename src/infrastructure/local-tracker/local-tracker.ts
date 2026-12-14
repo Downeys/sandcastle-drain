@@ -6,8 +6,8 @@ import type { FeatureRead } from "../../application/contracts/tracker/types/feat
 import type { Problem } from "../../application/types/problem.ts";
 import { STORY_STATUSES } from "../../domain/story/constants/story-statuses.ts";
 import type { Story } from "../../domain/story/story.ts";
-import { acceptanceCriteria } from "./acceptance-criteria.ts";
-import { frontmatter } from "./frontmatter.ts";
+import { acceptanceCriteria } from "./utils/acceptance-criteria.ts";
+import { frontmatter } from "./utils/frontmatter.ts";
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const STORY_FILE = /^(\d{2,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
