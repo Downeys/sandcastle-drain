@@ -180,6 +180,10 @@ _Avoid_: epic branch, integration branch
 The branch a story run works on, cut from the feature branch.
 _Avoid_: work branch, topic branch
 
+**Squash commit**:
+The one commit in which a drained story's work lands on its feature branch. drain makes it on the host, and its message names the story.
+_Avoid_: landing commit, merge commit
+
 **Delivery mode**:
 How a drain hands its feature over: as a local branch, as a pull request for a person to merge, or merged by drain.
 _Avoid_: ship mode, merge strategy
