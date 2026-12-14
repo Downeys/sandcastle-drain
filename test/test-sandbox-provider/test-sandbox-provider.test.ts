@@ -250,6 +250,32 @@ test(
 );
 
 test(
+  "a temp folder that a sandbox command makes is still there for its next command, while another drain's sandbox runs",
+  async () => {
+    // sandcastle's patch-out sync makes a folder with mktemp in one command
+    // and lists it in the next, while other drains' sandboxes run.
+    const { sandbox } = await openStorySandbox({ calls: [] });
+    const { sandbox: other } = await openStorySandbox({ calls: [] });
+    const made = await sandbox.exec(
+      'folder=$(mktemp -d -t drain-test-XXXXXX) && touch "$folder/kept" && printf %s "$folder"',
+    );
+
+    const otherStarted = Promise.withResolvers<void>();
+    const otherRun = other.exec("echo started; sleep 3", {
+      onLine: (line) => {
+        if (line === "started") otherStarted.resolve();
+      },
+    });
+    await otherStarted.promise;
+    const listed = await sandbox.exec(`ls ${shellQuote(made.stdout)}`);
+    await otherRun;
+
+    expect(listed).toEqual({ stdout: "kept\n", stderr: "", exitCode: 0 });
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
   "every flag claudeCode() builds reaches the stub through the sandbox as it was given",
   async () => {
     const resumed = "2c4e6a8b-0d1f-4a3b-8c5d-7e9f1a3b5c7d";

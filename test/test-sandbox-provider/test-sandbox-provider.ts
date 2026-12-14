@@ -4,7 +4,7 @@
 // Linux (docs/features/walking-skeleton/01-stub-claude.md).
 import { execFile, spawn } from "node:child_process";
 import { access, copyFile, cp, mkdir, rm } from "node:fs/promises";
-import { constants } from "node:os";
+import { constants, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -28,7 +28,6 @@ export async function createTestSandboxProvider(options: {
   const { root, stubBinDir } = options;
   const shell = await hostShell();
   await mkdir(path.join(root, "home"), { recursive: true });
-  await mkdir(path.join(root, "tmp"), { recursive: true });
 
   return {
     root,
@@ -57,8 +56,8 @@ async function openStory(options: {
   const run = (command: string, runOptions: RunOptions = {}) =>
     runInShell(shell, env, command, { cwd: storyDir, ...runOptions });
 
-  // On Windows, sh prints MSYS paths such as /tmp/sandcastle-x, where /tmp is
-  // the TMP of the sandbox's environment.
+  // On Windows, sh prints MSYS paths such as /tmp/sandcastle-x, which only
+  // MSYS can map to host paths.
   const toHostPath = async (sandboxPath: string): Promise<string> => {
     if (process.platform !== "win32" || !sandboxPath.startsWith("/")) {
       return sandboxPath;
@@ -119,7 +118,11 @@ function sandboxEnv(options: {
 }): Record<string, string> {
   const { shell, root, claudeDir, stubBinDir } = options;
   const home = path.join(root, "home");
-  const tmp = path.join(root, "tmp");
+  // Every sandbox shares the host's temp folder. On Windows, all the MSYS
+  // programs running at a time share one /tmp: the temp folder of the one that
+  // started while none ran. With a temp folder of its own, a sandbox's /tmp
+  // could change between two of its commands.
+  const tmp = tmpdir();
   const hostPath = process.env["PATH"] ?? "";
   return {
     ...windowsEssentials(),
