@@ -558,6 +558,57 @@ describe("SandcastleAgentRunner, after each agent call", () => {
   );
 });
 
+describe("SandcastleAgentRunner, after a failed agent call", () => {
+  test(
+    "the call's commits reach the story branch on the host before the sandbox closes, with no other agent call",
+    async () => {
+      const commands: string[] = [];
+      const { runner, repo, stub } = await sandcastleRunner(
+        [
+          {
+            promptContains: LEDGER_STORY,
+            commits: [LEDGER_COMMIT],
+            stream: [{ text: "Interrupted." }],
+            exitCode: 1,
+          },
+        ],
+        { onExec: (command) => commands.push(command) },
+      );
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let call: AgentCallOutcome<ImplementerResult>;
+      let storyBranchChanges: string;
+      try {
+        call = await opening.sandbox.runImplementer(input);
+        storyBranchChanges = await repo.git(
+          "diff",
+          "--name-only",
+          "main",
+          STORY_BRANCH,
+        );
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect({
+        call: call.kind,
+        storyBranchChanges,
+        claudeRuns: (await stub.invocations()).length,
+        agentCalls: commands.filter(isAgentCall).length,
+      }).toEqual({
+        call: "failed",
+        storyBranchChanges: "ledger.txt",
+        claudeRuns: 1,
+        agentCalls: 1,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 describe("SandcastleAgentRunner, in the target repo", () => {
   test.each([
     [

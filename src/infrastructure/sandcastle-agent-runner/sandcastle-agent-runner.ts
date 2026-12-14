@@ -15,6 +15,7 @@ import type { SandboxOpening } from "../../application/contracts/agent-runner/ty
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { Step } from "../../domain/drain-event/types/step.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
+import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
 import { RUNS_FOLDER } from "./constants/runs-folder.ts";
@@ -209,6 +210,9 @@ async function runImplementer(
  * Runs one agent call in the story's sandbox, and saves what the agent left
  * uncommitted in the story run's logs, as `<n>-<step>.uncommitted.patch`.
  * The agent must be wrapped in `withCleanTree`.
+ *
+ * sandcastle brings commits back only after a call succeeds, so after a call
+ * that fails, a run that does nothing brings them back.
  */
 async function agentCall(
   open: OpenSandbox,
@@ -236,6 +240,16 @@ async function agentCall(
   }
   // Right away, before a later run can overwrite the patch.
   await collectLeftovers(open, `${call}.uncommitted.patch`);
+  if (outcome.kind === "failed") {
+    await open.sandbox.run({
+      agent: withCleanTree(BRING_BACK_AGENT),
+      prompt: "",
+      name: "bring-back",
+    });
+    // Files changed after the failed call's own clean-up, such as by a
+    // process it left running, are saved apart.
+    await collectLeftovers(open, `${call}.bring-back.uncommitted.patch`);
+  }
   return outcome;
 }
 
