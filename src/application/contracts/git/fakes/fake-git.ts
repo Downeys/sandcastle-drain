@@ -1,5 +1,6 @@
 import type { Git } from "../git.ts";
 import type { BranchCreation } from "../types/branch-creation.ts";
+import type { BranchMerge } from "../types/branch-merge.ts";
 
 /** A commit as the fake holds it. */
 type FakeCommit = {
@@ -18,6 +19,8 @@ export class FakeGit implements Git {
   readonly #base: string;
   readonly #commits = new Map<string, FakeCommit>();
   readonly #tips = new Map<string, string>();
+  /** The worktree that has each checked-out branch, by the branch's name. */
+  readonly #worktrees = new Map<string, string>();
 
   /**
    * A repo whose base branch, `main` unless the test names another, holds one
@@ -46,6 +49,37 @@ export class FakeGit implements Git {
     return { kind: "created" };
   };
 
+  readonly mergeBranch = async (
+    from: string,
+    into: string,
+  ): Promise<BranchMerge> => {
+    const worktree = this.#worktrees.get(into);
+    if (worktree !== undefined) return { kind: "checked-out", worktree };
+    const fromTip = this.#tips.get(from);
+    if (fromTip === undefined) return { kind: "missing-base" };
+    const intoTip = this.#tipOf(into);
+    if (this.#ancestors(intoTip).has(fromTip)) return { kind: "up-to-date" };
+    if (this.#ancestors(fromTip).has(intoTip)) {
+      this.#tips.set(into, fromTip);
+      return { kind: "fast-forwarded" };
+    }
+    const merged = mergeFiles(
+      this.#commitOf(this.#mergeBase(intoTip, fromTip)).files,
+      this.#commitOf(intoTip).files,
+      this.#commitOf(fromTip).files,
+    );
+    if (merged.kind === "conflict") return merged;
+    this.#tips.set(
+      into,
+      this.#add({
+        parents: [intoTip, fromTip],
+        files: merged.files,
+        message: `Merge branch '${from}' into ${into}`,
+      }),
+    );
+    return { kind: "merged" };
+  };
+
   /**
    * Commits these files on top of a branch, after cutting the branch from the
    * base branch if it's missing. Returns the new commit.
@@ -65,6 +99,11 @@ export class FakeGit implements Git {
     return commit;
   };
 
+  /** Has a worktree at `worktree` check the branch out, as a person might. */
+  readonly checkOut = (branch: string, worktree: string): void => {
+    this.#worktrees.set(branch, worktree);
+  };
+
   /** The commit a branch points at, or undefined if there's no such branch. */
   readonly tipOf = (branch: string): string | undefined =>
     this.#tips.get(branch);
@@ -72,6 +111,40 @@ export class FakeGit implements Git {
   /** A commit, or undefined if there's no such commit. */
   readonly commitOf = (commit: string): FakeCommit | undefined =>
     this.#commits.get(commit);
+
+  /**
+   * The best common ancestor of two commits: one that no other common
+   * ancestor descends from. Unrelated histories have none, and git refuses
+   * to merge them.
+   */
+  #mergeBase(ours: string, theirs: string): string {
+    const theirAncestors = this.#ancestors(theirs);
+    const common = [...this.#ancestors(ours)].filter((commit) =>
+      theirAncestors.has(commit),
+    );
+    const best = common.find((candidate) =>
+      common.every(
+        (other) =>
+          other === candidate || !this.#ancestors(other).has(candidate),
+      ),
+    );
+    if (best === undefined) {
+      throw new Error(`${ours} and ${theirs} have no history in common.`);
+    }
+    return best;
+  }
+
+  /** A commit and every commit it descends from. */
+  #ancestors(commit: string): Set<string> {
+    const seen = new Set<string>();
+    const pending = [commit];
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      pending.push(...this.#commitOf(next).parents);
+    }
+    return seen;
+  }
 
   #add(commit: FakeCommit): string {
     const id = `c${this.#commits.size}`;
@@ -92,4 +165,37 @@ export class FakeGit implements Git {
     }
     return found;
   }
+}
+
+type Files = Readonly<Record<string, string>>;
+
+/**
+ * A three-way merge of whole files. Where git merges a file's lines, this
+ * merges only files that one side left as they were: a file that both sides
+ * changed, in different ways, conflicts.
+ */
+function mergeFiles(
+  base: Files,
+  ours: Files,
+  theirs: Files,
+):
+  | { readonly kind: "clean"; readonly files: Files }
+  | { readonly kind: "conflict"; readonly files: readonly string[] } {
+  const files: Record<string, string> = {};
+  const conflicts: string[] = [];
+  const paths = new Set([base, ours, theirs].flatMap(Object.keys));
+  for (const file of [...paths].toSorted()) {
+    const [was, mine, yours] = [base[file], ours[file], theirs[file]];
+    let text: string | undefined;
+    if (mine === yours || yours === was) text = mine;
+    else if (mine === was) text = yours;
+    else {
+      conflicts.push(file);
+      continue;
+    }
+    if (text !== undefined) files[file] = text;
+  }
+  return conflicts.length === 0
+    ? { kind: "clean", files }
+    : { kind: "conflict", files: conflicts };
 }

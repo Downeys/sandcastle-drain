@@ -1,13 +1,16 @@
 // The Git contract's suite (.claude/rules/testing.md): every git cuts
 // branches the same way.
+import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
 import { FakeGit } from "../../../src/application/contracts/git/fakes/fake-git.ts";
 import type { Git } from "../../../src/application/contracts/git/git.ts";
 import { HostGit } from "../../../src/infrastructure/host-git/host-git.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
+import { tempFolder } from "../../utils/temp-folder.ts";
 
 /** A repo as a test arranges it, and ways to see its history. */
 type Arranged = {
@@ -21,8 +24,22 @@ type Arranged = {
     branch: string,
     files: Readonly<Record<string, string>>,
   ) => Promise<string>;
+  /**
+   * Checks a branch out in a worktree of its own, as a person might, and
+   * returns the worktree's path.
+   */
+  readonly checkOut: (branch: string) => Promise<string>;
   /** The commit a branch points at, or undefined if there's no such branch. */
   readonly tipOf: (branch: string) => Promise<string | undefined>;
+  /** A commit's parents and the first line of its message. */
+  readonly commitOf: (commit: string) => Promise<CommitSeen>;
+  /** Every file in a commit, by its path with `/`, with its text. */
+  readonly filesOf: (commit: string) => Promise<Record<string, string>>;
+};
+
+type CommitSeen = {
+  readonly parents: readonly string[];
+  readonly subject: string;
 };
 
 type Implementation = {
@@ -39,10 +56,25 @@ const implementations: readonly Implementation[] = [
     name: "FakeGit",
     arrange: async (base) => {
       const git = new FakeGit(base === undefined ? {} : { base });
+      const seen = (commit: string) => {
+        const found = git.commitOf(commit);
+        if (found === undefined) throw new Error(`No commit ${commit}.`);
+        return found;
+      };
       return {
         git,
         commit: async (branch, files) => git.commit(branch, files),
+        checkOut: async (branch) => {
+          const worktree = `/worktrees/${branch.replaceAll("/", "-")}`;
+          git.checkOut(branch, worktree);
+          return worktree;
+        },
         tipOf: async (branch) => git.tipOf(branch),
+        commitOf: async (commit) => {
+          const { parents, message } = seen(commit);
+          return { parents, subject: message.split("\n", 1)[0] ?? "" };
+        },
+        filesOf: async (commit) => ({ ...seen(commit).files }),
       };
     },
   },
@@ -54,7 +86,25 @@ const implementations: readonly Implementation[] = [
       return {
         git: new HostGit({ root: repo.path }),
         commit: (branch, files) => commitFiles(repo, base, branch, files),
+        checkOut: async (branch) => {
+          const folder = await tempFolder("drain-worktree-");
+          await repo.git("worktree", "add", "--quiet", folder, branch);
+          // The path as git lists it, which on Windows has forward slashes.
+          const listed = (await repo.git("worktree", "list", "--porcelain"))
+            .split("\n")
+            .filter((line) => line.startsWith("worktree "))
+            .map((line) => line.slice("worktree ".length))
+            .at(-1);
+          return listed ?? folder;
+        },
         tipOf: (branch) => branchTip(repo, branch),
+        commitOf: async (commit) => {
+          const [parents = "", subject = ""] = (
+            await repo.git("log", "-1", "--format=%P%x00%s", commit)
+          ).split("\0");
+          return { parents: parents.split(" ").filter(Boolean), subject };
+        },
+        filesOf: (commit) => filesAt(repo, commit),
       };
     },
   },
@@ -103,16 +153,98 @@ describe.each(implementations)("$name", ({ arrange }) => {
       await tipOf("feature/accounting"),
     );
   });
+
+  test("leaves a branch that holds the other as it is", async () => {
+    const { git, commit, tipOf } = await arrange();
+    const before = await commit("feature/accounting", { "ledger.txt": "1\n" });
+
+    const merge = await git.mergeBranch("main", "feature/accounting");
+
+    expect(merge).toEqual({ kind: "up-to-date" });
+    expect(await tipOf("feature/accounting")).toBe(before);
+  });
+
+  test("fast-forwards a branch that has nothing of its own", async () => {
+    const { git, commit, tipOf } = await arrange();
+    await git.createBranch("feature/accounting", "main");
+    const main = await commit("main", { "setup.txt": "1\n" });
+
+    const merge = await git.mergeBranch("main", "feature/accounting");
+
+    expect(merge).toEqual({ kind: "fast-forwarded" });
+    expect(await tipOf("feature/accounting")).toBe(main);
+  });
+
+  test("merges branches that both moved into a commit with both as parents", async () => {
+    const { git, commit, tipOf, commitOf, filesOf } = await arrange();
+    const feature = await commit("feature/accounting", {
+      "ledger.txt": "1\n",
+    });
+    const main = await commit("main", { "docs/setup.md": "# Setup\n" });
+
+    const merge = await git.mergeBranch("main", "feature/accounting");
+
+    expect(merge).toEqual({ kind: "merged" });
+    const tip = (await tipOf("feature/accounting")) ?? "";
+    expect(await commitOf(tip)).toEqual({
+      parents: [feature, main],
+      subject: "Merge branch 'main' into feature/accounting",
+    });
+    expect(await filesOf(tip)).toEqual({
+      "README.md": "# Scratch repo\n",
+      "docs/setup.md": "# Setup\n",
+      "ledger.txt": "1\n",
+    });
+  });
+
+  test("names the files that conflict, and leaves the branch as it was", async () => {
+    const { git, commit, tipOf } = await arrange();
+    const feature = await commit("feature/accounting", {
+      "README.md": "# Accounting\n",
+      "docs/read me.md": "Ours.\n",
+    });
+    await commit("main", {
+      "README.md": "# Main\n",
+      "docs/read me.md": "Theirs.\n",
+      "setup.txt": "1\n",
+    });
+
+    const merge = await git.mergeBranch("main", "feature/accounting");
+
+    expect(merge).toEqual({
+      kind: "conflict",
+      files: ["README.md", "docs/read me.md"],
+    });
+    expect(await tipOf("feature/accounting")).toBe(feature);
+  });
+
+  test("merges nothing from a branch that isn't there", async () => {
+    const { git, commit, tipOf } = await arrange("trunk");
+    const feature = await commit("feature/accounting", { "ledger.txt": "1\n" });
+
+    const merge = await git.mergeBranch("main", "feature/accounting");
+
+    expect(merge).toEqual({ kind: "missing-base" });
+    expect(await tipOf("feature/accounting")).toBe(feature);
+  });
+
+  test("moves no branch that a worktree has checked out, and names the worktree", async () => {
+    const { git, commit, checkOut, tipOf } = await arrange();
+    const feature = await commit("feature/accounting", { "ledger.txt": "1\n" });
+    await commit("main", { "setup.txt": "1\n" });
+    const worktree = await checkOut("feature/accounting");
+
+    const merge = await git.mergeBranch("main", "feature/accounting");
+
+    expect(merge).toEqual({ kind: "checked-out", worktree });
+    expect(await tipOf("feature/accounting")).toBe(feature);
+  });
 });
 
 describe("HostGit, at the edge", () => {
   test("leaves HEAD, the index, and staged, changed and untracked files as they were", async () => {
     const repo = await createScratchRepo();
-    await writeFile(path.join(repo.path, "staged.txt"), "staged\n");
-    await repo.git("add", "staged.txt");
-    await writeFile(path.join(repo.path, "README.md"), "# Changed\n");
-    await writeFile(path.join(repo.path, "untracked.txt"), "untracked\n");
-    const before = await workingState(repo);
+    const before = await dirty(repo);
 
     const creation = await new HostGit({ root: repo.path }).createBranch(
       "feature/accounting",
@@ -121,6 +253,83 @@ describe("HostGit, at the edge", () => {
 
     expect(creation).toEqual({ kind: "created" });
     expect(await workingState(repo)).toEqual(before);
+  });
+
+  test("merges without touching HEAD, the index, or staged, changed and untracked files", async () => {
+    const repo = await createScratchRepo();
+    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+    await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
+    const before = await dirty(repo);
+
+    const merge = await new HostGit({ root: repo.path }).mergeBranch(
+      "main",
+      "feature/accounting",
+    );
+
+    expect(merge).toEqual({ kind: "merged" });
+    expect(await workingState(repo)).toEqual(before);
+  });
+
+  test("signs a merge commit when the user's git config signs commits", async () => {
+    const repo = await createScratchRepo();
+    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+    await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
+    await signCommits(repo);
+
+    await new HostGit({ root: repo.path }).mergeBranch(
+      "main",
+      "feature/accounting",
+    );
+
+    expect(await signer(repo, "feature/accounting")).toBe(
+      "scratch@example.invalid",
+    );
+  });
+
+  test("signs no merge commit when the user's git config doesn't sign commits", async () => {
+    const repo = await createScratchRepo();
+    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+    await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
+
+    await new HostGit({ root: repo.path }).mergeBranch(
+      "main",
+      "feature/accounting",
+    );
+
+    expect(await signer(repo, "feature/accounting")).toBeUndefined();
+  });
+
+  test("makes its merge commit as the user's git identity", async () => {
+    const repo = await createScratchRepo();
+    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+    await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
+
+    await new HostGit({ root: repo.path }).mergeBranch(
+      "main",
+      "feature/accounting",
+    );
+
+    expect(await identities(repo, "feature/accounting")).toEqual({
+      author: "Scratch Repo <scratch@example.invalid>",
+      committer: "Scratch Repo <scratch@example.invalid>",
+    });
+  });
+
+  test("counts the branch checked out in the repo's own folder as checked out", async () => {
+    const repo = await createScratchRepo();
+    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+    const main = await branchTip(repo, "main");
+
+    const merge = await new HostGit({ root: repo.path }).mergeBranch(
+      "feature/accounting",
+      "main",
+    );
+
+    expect(merge).toEqual({
+      kind: "checked-out",
+      worktree: await repo.git("rev-parse", "--show-toplevel"),
+    });
+    expect(await branchTip(repo, "main")).toBe(main);
   });
 
   test("cuts from the branch it names, not from HEAD", async () => {
@@ -187,6 +396,26 @@ async function commitFiles(
   return tip;
 }
 
+/** Every file in a commit, with its text exactly as stored. */
+async function filesAt(
+  repo: ScratchRepo,
+  commit: string,
+): Promise<Record<string, string>> {
+  const names = (
+    await repo.git("ls-tree", "-r", "-z", "--name-only", commit)
+  ).split("\0");
+  const files: Record<string, string> = {};
+  for (const name of names.filter(Boolean)) {
+    const { stdout } = await promisify(execFile)(
+      "git",
+      ["cat-file", "blob", `${commit}:${name}`],
+      { cwd: repo.path },
+    );
+    files[name] = stdout;
+  }
+  return files;
+}
+
 async function branchTip(
   repo: ScratchRepo,
   branch: string,
@@ -194,6 +423,73 @@ async function branchTip(
   return repo
     .git("rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)
     .catch(() => undefined);
+}
+
+/**
+ * Has the repo's git config sign every commit with a new SSH key, and trust
+ * that key's signatures for the repo's identity. Git has signed with SSH keys
+ * since 2.34, and every system that drain runs on has ssh-keygen.
+ */
+async function signCommits(repo: ScratchRepo): Promise<void> {
+  const keys = await tempFolder("drain-key-");
+  const key = path.join(keys, "id_ed25519");
+  await promisify(execFile)("ssh-keygen", [
+    "-q",
+    "-t",
+    "ed25519",
+    "-N",
+    "",
+    "-C",
+    "scratch@example.invalid",
+    "-f",
+    key,
+  ]);
+  const publicKey = (await readFile(`${key}.pub`, "utf8")).trim();
+  const allowedSigners = path.join(keys, "allowed_signers");
+  await writeFile(allowedSigners, `scratch@example.invalid ${publicKey}\n`);
+  await repo.git("config", "gpg.format", "ssh");
+  await repo.git("config", "user.signingKey", key);
+  await repo.git("config", "gpg.ssh.allowedSignersFile", allowedSigners);
+  await repo.git("config", "commit.gpgSign", "true");
+}
+
+/**
+ * Who signed a commit, as the repo's trusted keys name them, or undefined if
+ * no one did.
+ */
+async function signer(
+  repo: ScratchRepo,
+  commit: string,
+): Promise<string | undefined> {
+  const [status, name] = (
+    await repo.git("log", "-1", "--format=%G?%x00%GS", commit)
+  ).split("\0");
+  if (status === "N") return undefined;
+  expect(status, "a good signature").toBe("G");
+  return name;
+}
+
+/** A commit's author and committer, each as `Name <email>`. */
+async function identities(
+  repo: ScratchRepo,
+  commit: string,
+): Promise<{ author: string; committer: string }> {
+  const [author = "", committer = ""] = (
+    await repo.git("log", "-1", "--format=%an <%ae>%x00%cn <%ce>", commit)
+  ).split("\0");
+  return { author, committer };
+}
+
+/**
+ * Stages a new file, changes a tracked one and adds an untracked one, as a
+ * person at work might, and returns the working state that leaves.
+ */
+async function dirty(repo: ScratchRepo): Promise<unknown> {
+  await writeFile(path.join(repo.path, "staged.txt"), "staged\n");
+  await repo.git("add", "staged.txt");
+  await writeFile(path.join(repo.path, "README.md"), "# Changed\n");
+  await writeFile(path.join(repo.path, "untracked.txt"), "untracked\n");
+  return workingState(repo);
 }
 
 /** Where HEAD points, what the index holds, and the files' status and text. */

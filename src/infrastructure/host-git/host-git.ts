@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Git } from "../../application/contracts/git/git.ts";
 import type { BranchCreation } from "../../application/contracts/git/types/branch-creation.ts";
+import type { BranchMerge } from "../../application/contracts/git/types/branch-merge.ts";
 
 const run = promisify(execFile);
 
@@ -28,17 +29,174 @@ export class HostGit implements Git {
     return { kind: "created" };
   };
 
-  async #hasBranch(branch: string): Promise<boolean> {
+  readonly mergeBranch = async (
+    from: string,
+    into: string,
+  ): Promise<BranchMerge> => {
+    const worktree = await this.#worktreeOf(into);
+    if (worktree !== undefined) return { kind: "checked-out", worktree };
+    if (!(await this.#hasBranch(from))) return { kind: "missing-base" };
+    const fromRef = `refs/heads/${from}`;
+    const intoRef = `refs/heads/${into}`;
+    if (await this.#holds(intoRef, fromRef)) return { kind: "up-to-date" };
+    const fromTip = await this.#tipOf(fromRef);
+    const intoTip = await this.#tipOf(intoRef);
+    if (await this.#holds(fromTip, intoTip)) {
+      await this.#move(intoRef, fromTip, intoTip, `fast-forward to ${from}`);
+      return { kind: "fast-forwarded" };
+    }
+    const merged = await this.#mergeTree(intoTip, fromTip);
+    if (merged.kind === "conflict") return merged;
+    const commit = await this.#commitTree(
+      merged.tree,
+      [intoTip, fromTip],
+      `Merge branch '${from}' into ${into}\n`,
+    );
+    await this.#move(intoRef, commit, intoTip, `merge ${from}`);
+    return { kind: "merged" };
+  };
+
+  /**
+   * The tree of a merge of two commits, or the files that conflict, made
+   * without a working tree or an index. `merge-tree --write-tree` arrived in
+   * git 2.38.
+   */
+  async #mergeTree(
+    ours: string,
+    theirs: string,
+  ): Promise<
+    | { readonly kind: "clean"; readonly tree: string }
+    | { readonly kind: "conflict"; readonly files: readonly string[] }
+  > {
+    const args = [
+      "merge-tree",
+      "--write-tree",
+      "--no-messages",
+      "--name-only",
+      "-z",
+      ours,
+      theirs,
+    ];
     try {
-      await this.#git(
-        "show-ref",
-        "--verify",
-        "--quiet",
-        `refs/heads/${branch}`,
+      const [tree = ""] = (await this.#git(...args)).split("\0");
+      return { kind: "clean", tree: tree.trim() };
+    } catch (error) {
+      // merge-tree exits 1 when the merge conflicts. It prints the tree with
+      // the conflicts in it, then each conflicting file once.
+      if (exitCode(error) === 1) {
+        const [, ...files] = stdoutOf(error).split("\0");
+        return { kind: "conflict", files: files.filter(Boolean).toSorted() };
+      }
+      // Before 2.38, merge-tree took three trees, and exits 129 with its usage
+      // for these arguments.
+      if (exitCode(error) === 129) {
+        throw new Error(
+          "drain merges branches with `git merge-tree --write-tree`, which needs git 2.38 or later.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * A new commit of a tree, made as the user's git identity, with its message
+   * read from stdin. It's signed whenever the user's git config signs
+   * commits: `commit-tree` ignores `commit.gpgSign`, which `git commit`
+   * honours, so it gets `-S` itself.
+   */
+  async #commitTree(
+    tree: string,
+    parents: readonly string[],
+    message: string,
+  ): Promise<string> {
+    const args = [
+      "commit-tree",
+      tree,
+      ...parents.flatMap((parent) => ["-p", parent]),
+      ...((await this.#signsCommits()) ? ["-S"] : []),
+    ];
+    return (await this.#gitWithInput(message, ...args)).trim();
+  }
+
+  /** Whether the user's git config signs commits. */
+  async #signsCommits(): Promise<boolean> {
+    try {
+      const value = await this.#git(
+        "config",
+        "--type=bool",
+        "--get",
+        "commit.gpgSign",
       );
+      return value.trim() === "true";
+    } catch (error) {
+      // git config exits 1 when the setting isn't there.
+      if (exitCode(error) === 1) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * The worktree that has a branch checked out, as git lists it, or undefined
+   * if none has. A worktree whose folder is gone still counts until git
+   * prunes it, as it does for git.
+   */
+  async #worktreeOf(branch: string): Promise<string | undefined> {
+    const fields = (
+      await this.#git("worktree", "list", "--porcelain", "-z")
+    ).split("\0");
+    let worktree: string | undefined;
+    for (const field of fields) {
+      if (field.startsWith("worktree ")) {
+        worktree = field.slice("worktree ".length);
+      } else if (field === `branch refs/heads/${branch}`) {
+        return worktree;
+      }
+    }
+    return undefined;
+  }
+
+  async #tipOf(ref: string): Promise<string> {
+    return (await this.#git("rev-parse", "--verify", `${ref}^{commit}`)).trim();
+  }
+
+  /**
+   * Points a branch at a new commit, only if it still points at `old`, and
+   * says why in its reflog.
+   */
+  async #move(
+    ref: string,
+    commit: string,
+    old: string,
+    reason: string,
+  ): Promise<void> {
+    await this.#git("update-ref", "-m", `drain: ${reason}`, ref, commit, old);
+  }
+
+  #hasBranch(branch: string): Promise<boolean> {
+    // show-ref exits 1 when the ref isn't there.
+    return this.#asks(
+      "show-ref",
+      "--verify",
+      "--quiet",
+      `refs/heads/${branch}`,
+    );
+  }
+
+  /** Whether the commit `descendant` holds `ancestor`, or is it. */
+  #holds(descendant: string, ancestor: string): Promise<boolean> {
+    return this.#asks("merge-base", "--is-ancestor", ancestor, descendant);
+  }
+
+  /**
+   * Runs a git command that answers with its exit code: true for 0, false
+   * for 1. Any other exit means git failed, and throws.
+   */
+  async #asks(...args: string[]): Promise<boolean> {
+    try {
+      await this.#git(...args);
       return true;
     } catch (error) {
-      // show-ref exits 1 when the ref isn't there, and 128 when git fails.
       if (exitCode(error) === 1) return false;
       throw error;
     }
@@ -48,8 +206,23 @@ export class HostGit implements Git {
     const { stdout } = await run("git", args, { cwd: this.#root });
     return stdout;
   }
+
+  /** Runs git with `input` on its stdin. */
+  async #gitWithInput(input: string, ...args: string[]): Promise<string> {
+    const running = run("git", args, { cwd: this.#root });
+    running.child.stdin?.end(input);
+    const { stdout } = await running;
+    return stdout;
+  }
 }
 
 function exitCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
+}
+
+/** What a failed git command printed on stdout. */
+function stdoutOf(error: unknown): string {
+  const stdout: unknown =
+    error instanceof Error ? Reflect.get(error, "stdout") : undefined;
+  return typeof stdout === "string" ? stdout : "";
 }
