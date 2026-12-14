@@ -10,6 +10,8 @@ type FakeCommit = {
   /** Every file in the commit's tree: its path, with `/`, and its text. */
   readonly files: Readonly<Record<string, string>>;
   readonly message: string;
+  /** For a squash commit, what it was made from. */
+  readonly squash?: SquashCommit;
 };
 
 /**
@@ -85,7 +87,7 @@ export class FakeGit implements Git {
   readonly squashBranch = async (
     branch: string,
     onto: string,
-    { subject, summary }: SquashCommit,
+    squash: SquashCommit,
   ): Promise<BranchSquash> => {
     const worktree = this.#worktrees.get(onto);
     if (worktree !== undefined) return { kind: "checked-out", worktree };
@@ -95,7 +97,8 @@ export class FakeGit implements Git {
     const commit = this.#add({
       parents: [ontoTip],
       files: this.#commitOf(branchTip).files,
-      message: `${subject}\n\n${summary}`,
+      message: `${squash.subject}\n\n${squash.summary}`,
+      squash,
     });
     this.#tips.set(onto, commit);
     return { kind: "squashed", commit };

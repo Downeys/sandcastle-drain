@@ -3,6 +3,7 @@ import type { DrainEvent } from "../../domain/drain-event/drain-event.ts";
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
+import { squashCommitFor } from "../../domain/squash-commit-for/squash-commit-for.ts";
 import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
@@ -200,6 +201,7 @@ async function runStory(
   }
   const { sandbox } = opening;
   const heading = { id: story.id, title: story.title };
+  let outcome: StoryRunOutcome;
   try {
     onEvent({ kind: "step-started", story: heading, step: "implementer" });
     const call = await sandbox.runImplementer({
@@ -208,10 +210,34 @@ async function runStory(
       drainedStories,
     });
     onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
-    return afterImplementer(call);
+    outcome = afterImplementer(call);
   } finally {
     // Also when the implementer throws: the error stops the drain.
     await sandbox.close();
+  }
+  if (outcome.kind !== "drained") return outcome;
+
+  // A story is drained once its work has landed on the feature branch.
+  const squash = await git.squashBranch(
+    storyBranch,
+    featureBranch,
+    squashCommitFor(story, outcome),
+  );
+  switch (squash.kind) {
+    case "squashed":
+      return outcome;
+    case "diverged":
+      return needsHuman(
+        `its work didn't land: ${featureBranch} moved while it ran`,
+      );
+    case "checked-out":
+      return needsHuman(
+        `its work didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
+      );
+    default:
+      throw new Error(
+        `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
+      );
   }
 }
 

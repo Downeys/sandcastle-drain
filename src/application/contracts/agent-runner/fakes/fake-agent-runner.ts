@@ -13,6 +13,11 @@ type ScriptedStory =
   | {
       readonly kind: "opens";
       readonly implementer: AgentCallOutcome<ImplementerResult> | Error;
+      /**
+       * Runs while the implementer works, before it ends, as a person's work
+       * on the host might.
+       */
+      readonly whileRunning?: () => void;
     };
 
 /** One thing a test can see the fake do, in the order it happened. */
@@ -56,6 +61,7 @@ export class FakeAgentRunner implements AgentRunner {
       sandbox: {
         runImplementer: async (input) => {
           this.#calls.push({ kind: "implemented", story: story.id, input });
+          scripted.whileRunning?.();
           if (scripted.implementer instanceof Error) throw scripted.implementer;
           return scripted.implementer;
         },

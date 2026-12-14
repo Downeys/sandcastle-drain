@@ -104,8 +104,13 @@ test(
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
       "Accounting: 1 drained, 1 needs a human",
     ]);
-    const main = await repo.git("rev-parse", "main");
-    expect(await repo.git("rev-parse", "feature/accounting")).toBe(main);
+    // The drained story landed on the feature branch as one commit, with the
+    // tree of its story branch.
+    const landed = await repo.git("rev-list", "main..feature/accounting");
+    expect(landed).toHaveLength(40);
+    expect(await repo.git("rev-parse", "feature/accounting^{tree}")).toBe(
+      await repo.git("rev-parse", "story/accounting/ledger^{tree}"),
+    );
     expect(
       await repo.git("rev-list", "main..story/accounting/ledger"),
     ).toHaveLength(40);
@@ -116,7 +121,8 @@ test(
     expect(await repo.git("show", "story/accounting/ledger:notes.txt")).toBe(
       "Written on Windows.\r\nWith CRLF.",
     );
-    expect(await repo.git("rev-parse", "story/accounting/report")).toBe(main);
+    // The next story started from the story drained before it.
+    expect(await repo.git("rev-parse", "story/accounting/report")).toBe(landed);
 
     const reportPrompt = (await stub.invocations()).find(({ prompt }) =>
       prompt.includes(REPORT_TEXT),

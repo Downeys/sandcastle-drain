@@ -137,7 +137,8 @@ test("creates the feature branch from main", async () => {
 
   const result = await drain({ git, agentRunner: ledgerDrains() });
 
-  expect(git.tipOf("feature/accounting")).toBe(main);
+  // The story branch was cut from the feature branch as the drain made it.
+  expect(git.tipOf("story/accounting/ledger")).toBe(main);
   expect(result).toMatchObject({
     kind: "finished",
     feature: { slug: "accounting", title: "Accounting" },
@@ -151,7 +152,8 @@ test("keeps the feature branch when it exists", async () => {
 
   const result = await drain({ git, agentRunner: ledgerDrains() });
 
-  expect(git.tipOf("feature/accounting")).toBe(tip);
+  // The story branch was cut from the feature branch as the drain found it.
+  expect(git.tipOf("story/accounting/ledger")).toBe(tip);
   expect(result.kind).toBe("finished");
 });
 
@@ -252,7 +254,7 @@ test("names main when there's no main to merge into the feature branch", async (
   expect(agentRunner.calls).toEqual([]);
 });
 
-test("cuts each ready story's branch from the feature branch's tip, and opens its sandbox on it, in drain order", async () => {
+test("cuts each ready story's branch from the feature branch's tip, after the stories drained before it, and opens its sandbox on it, in drain order", async () => {
   const git = new FakeGit();
   const tip = git.commit("feature/accounting", { "ledger.txt": "1\n" });
   const agentRunner = new FakeAgentRunner({
@@ -272,11 +274,92 @@ test("cuts each ready story's branch from the feature branch's tip, and opens it
   });
 
   expect(git.tipOf("story/accounting/ledger")).toBe(tip);
-  expect(git.tipOf("story/accounting/report")).toBe(tip);
+  const reportTip = git.tipOf("story/accounting/report") ?? "";
+  expect(git.commitOf(reportTip)).toMatchObject({
+    parents: [tip],
+    squash: { story: "ledger" },
+  });
   expect(agentRunner.calls.filter((call) => call.kind === "opened")).toEqual([
     { kind: "opened", story: "ledger", branch: "story/accounting/ledger" },
     { kind: "opened", story: "report", branch: "story/accounting/report" },
   ]);
+});
+
+test("lands a drained story on the feature branch as one squash commit, and nothing of a story that needs a human", async () => {
+  const git = new FakeGit();
+  const main = git.tipOf("main");
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(
+      done("Recorded every agent call.", "feat(ledger): record calls"),
+    ),
+    report: opens(asks("Which currency should totals use?")),
+  });
+
+  await drain({
+    tracker: new FakeTracker([
+      feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
+    ]),
+    git,
+    agentRunner,
+  });
+
+  const tip = git.tipOf("feature/accounting") ?? "";
+  expect(git.commitOf(tip)).toMatchObject({
+    parents: [main],
+    squash: {
+      story: "ledger",
+      subject: "feat(ledger): record calls",
+      summary: "Recorded every agent call.",
+    },
+  });
+});
+
+test("a story whose feature branch moved while it ran needs a human, and lands nothing", async () => {
+  const git = new FakeGit();
+  let moved: string | undefined;
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call."), () => {
+      moved = git.commit("feature/accounting", { "hotfix.txt": "1\n" });
+    }),
+  });
+
+  const result = await drain({ git, agentRunner });
+
+  expect(git.tipOf("feature/accounting")).toBe(moved);
+  expect(result).toMatchObject({
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason: "its work didn't land: feature/accounting moved while it ran",
+        },
+      },
+    ],
+  });
+});
+
+test("a story whose feature branch was checked out while it ran needs a human, who learns where", async () => {
+  const git = new FakeGit();
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call."), () => {
+      git.checkOut("feature/accounting", "/work/accounting");
+    }),
+  });
+
+  const result = await drain({ git, agentRunner });
+
+  expect(git.tipOf("feature/accounting")).toBe(git.tipOf("main"));
+  expect(result).toMatchObject({
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "its work didn't land: feature/accounting is checked out in /work/accounting",
+        },
+      },
+    ],
+  });
 });
 
 test("drains a story whose implementer is done, and carries on past one that needs a human", async () => {
@@ -558,16 +641,34 @@ function ledgerDrains(): FakeAgentRunner {
   });
 }
 
-/** A story whose sandbox opens and whose implementer ends this way. */
-function opens(implementer: AgentCallOutcome<ImplementerResult> | Error) {
-  return { kind: "opens", implementer } as const;
+/**
+ * A story whose sandbox opens and whose implementer ends this way, after
+ * `whileRunning` runs.
+ */
+function opens(
+  implementer: AgentCallOutcome<ImplementerResult> | Error,
+  whileRunning?: () => void,
+) {
+  return {
+    kind: "opens",
+    implementer,
+    ...(whileRunning === undefined ? {} : { whileRunning }),
+  } as const;
 }
 
 /** An implementer that is done, with one commit. */
-function done(summary: string): AgentCallOutcome<ImplementerResult> {
+function done(
+  summary: string,
+  subject?: string,
+): AgentCallOutcome<ImplementerResult> {
   return {
     kind: "returned",
-    result: { outcome: { kind: "done" }, criteria: [], summary },
+    result: {
+      outcome: { kind: "done" },
+      criteria: [],
+      summary,
+      ...(subject === undefined ? {} : { subject }),
+    },
     commits: 1,
   };
 }
