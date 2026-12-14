@@ -277,9 +277,9 @@ async function agentCall(
     }
   }
   if (outcome.kind !== "out-of-step") {
-    const mismatch = await treeMismatch(open);
-    if (mismatch !== undefined) {
-      outcome = { kind: "out-of-step", reason: mismatch };
+    const difference = await treeCheck(open);
+    if (difference !== undefined) {
+      outcome = { kind: "out-of-step", reason: difference };
     }
   }
   if (outcome.kind === "out-of-step") {
@@ -320,10 +320,10 @@ function syncFailure(error: Error): string {
 }
 
 /**
- * How the story branch on the host differs from `HEAD` in the sandbox, if
- * their trees differ or the branch is gone.
+ * The tree check (ADR 0003): how the story branch on the host differs from
+ * `HEAD` in the sandbox, if their trees differ or the branch is gone.
  */
-async function treeMismatch(open: OpenSandbox): Promise<string | undefined> {
+async function treeCheck(open: OpenSandbox): Promise<string | undefined> {
   const host = await hostTree(open.root, open.branch);
   if (host === undefined) return "the story branch is gone from the host";
   const sandbox = await mustExec(
