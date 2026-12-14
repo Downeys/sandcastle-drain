@@ -8,6 +8,7 @@ import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runn
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { drainFeature } from "./drain-feature.ts";
+import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 
 test("says drain has no sandbox yet, with the feature's ready stories in drain order and no others", async () => {
   const tracker = new FakeTracker([
@@ -352,6 +353,85 @@ test("closes a story's sandbox when its implementer throws, and stops the drain 
   ]);
 });
 
+test("reports each story run and step as it starts and ends", async () => {
+  const ledgerDone = done("Recorded every agent call.");
+  const events: DrainFeatureEvent[] = [];
+
+  await drain(
+    {
+      tracker: new FakeTracker([
+        feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
+      ]),
+      git: new FakeGit({ main: "c0", "story/accounting/report": "c7" }),
+      agentRunner: new FakeAgentRunner({ ledger: opens(ledgerDone) }),
+    },
+    (event) => events.push(event),
+  );
+
+  const ledger = { id: "ledger", title: "Story ledger" };
+  const report = { id: "report", title: "Story report" };
+  expect(events).toEqual([
+    {
+      kind: "drain-started",
+      feature: { slug: "accounting", title: "Accounting" },
+      featureBranch: "feature/accounting",
+      featureBranchCutFrom: "main",
+      stories: [ledger, report],
+    },
+    {
+      kind: "story-run-started",
+      story: ledger,
+      storyBranch: "story/accounting/ledger",
+    },
+    { kind: "step-started", story: ledger, step: "implementer" },
+    {
+      kind: "step-ended",
+      story: ledger,
+      step: "implementer",
+      call: ledgerDone,
+    },
+    {
+      kind: "story-run-ended",
+      story: ledger,
+      storyBranch: "story/accounting/ledger",
+      outcome: { kind: "drained", summary: "Recorded every agent call." },
+    },
+    {
+      kind: "story-run-started",
+      story: report,
+      storyBranch: "story/accounting/report",
+    },
+    {
+      kind: "story-run-ended",
+      story: report,
+      storyBranch: "story/accounting/report",
+      outcome: {
+        kind: "needs-human",
+        reason: "its story branch, story/accounting/report, already exists",
+      },
+    },
+  ]);
+});
+
+test("reports a feature branch that exists as not cut", async () => {
+  const events: DrainFeatureEvent[] = [];
+
+  await drain(
+    {
+      git: new FakeGit({ main: "c0", "feature/accounting": "c1" }),
+      agentRunner: ledgerDrains(),
+    },
+    (event) => events.push(event),
+  );
+
+  expect(events[0]).toEqual({
+    kind: "drain-started",
+    feature: { slug: "accounting", title: "Accounting" },
+    featureBranch: "feature/accounting",
+    stories: [{ id: "ledger", title: "Story ledger" }],
+  });
+});
+
 /** An agent runner on which the ledger story drains. */
 function ledgerDrains(): FakeAgentRunner {
   return new FakeAgentRunner({
@@ -392,13 +472,18 @@ function asks(question: string): AgentCallOutcome<ImplementerResult> {
  */
 function drain(
   deps: Partial<Parameters<typeof drainFeature>[1]>,
+  onEvent: (event: DrainFeatureEvent) => void = () => {},
 ): ReturnType<typeof drainFeature> {
-  return drainFeature("accounting", {
-    tracker: new FakeTracker([feature([story(1, "ledger", "ready")])]),
-    git: new FakeGit({ main: "c0" }),
-    agentRunner: undefined,
-    ...deps,
-  });
+  return drainFeature(
+    "accounting",
+    {
+      tracker: new FakeTracker([feature([story(1, "ledger", "ready")])]),
+      git: new FakeGit({ main: "c0" }),
+      agentRunner: undefined,
+      ...deps,
+    },
+    onEvent,
+  );
 }
 
 function feature(stories: readonly Story[]): Feature {

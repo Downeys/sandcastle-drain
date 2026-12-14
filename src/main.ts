@@ -13,7 +13,7 @@ const git = new HostGit({ root: process.cwd() });
 process.exitCode = await runCli(process.argv.slice(2), {
   // drain's sandbox arrives in stage 3.
   drainFeature: (feature) =>
-    drainFeature(feature, { tracker, git, agentRunner: undefined }),
+    drainFeature(feature, { tracker, git, agentRunner: undefined }, () => {}),
   stdout: process.stdout,
   stderr: process.stderr,
 });

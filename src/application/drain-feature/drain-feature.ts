@@ -9,12 +9,15 @@ import type { ImplementerInput } from "../contracts/agent-runner/types/implement
 import type { Git } from "../contracts/git/git.ts";
 import type { Tracker } from "../contracts/tracker/tracker.ts";
 import type { Problem } from "../types/problem.ts";
+import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 
 /**
  * Drains a feature (GLOSSARY.md): checks it, cuts its feature branch from
  * main if it has none, and gives each ready story, in drain order, a story run.
  * Without an agent runner it stops before git, since drain has no sandbox.
+ *
+ * It hands each event to `onEvent` as it happens, and doesn't wait on it.
  */
 export async function drainFeature(
   slug: string,
@@ -27,6 +30,7 @@ export async function drainFeature(
     readonly git: Git;
     readonly agentRunner: AgentRunner | undefined;
   },
+  onEvent: (event: DrainFeatureEvent) => void,
 ): Promise<DrainFeatureResult> {
   const read = await tracker.readFeature(slug);
   if (read.kind === "unreadable") {
@@ -66,22 +70,35 @@ export async function drainFeature(
     };
   }
 
+  onEvent({
+    kind: "drain-started",
+    feature: heading,
+    featureBranch,
+    ...(cut.kind === "created" ? { featureBranchCutFrom: "main" } : {}),
+    stories: ready.map(({ id, title }) => ({ id, title })),
+  });
+
   const storyRuns = [];
   const drainedStories: { title: string; summary: string }[] = [];
   for (const story of ready) {
     const storyBranch = `story/${slug}/${story.id}`;
+    const storyHeading = { id: story.id, title: story.title };
+    onEvent({ kind: "story-run-started", story: storyHeading, storyBranch });
     const outcome = await runStory(story, storyBranch, {
       feature,
       featureBranch,
       drainedStories: [...drainedStories],
       git,
       agentRunner,
+      onEvent,
     });
-    storyRuns.push({
-      story: { id: story.id, title: story.title },
+    onEvent({
+      kind: "story-run-ended",
+      story: storyHeading,
       storyBranch,
       outcome,
     });
+    storyRuns.push({ story: storyHeading, storyBranch, outcome });
     if (outcome.kind === "drained") {
       drainedStories.push({ title: story.title, summary: outcome.summary });
     }
@@ -99,12 +116,14 @@ async function runStory(
     drainedStories,
     git,
     agentRunner,
+    onEvent,
   }: {
     readonly feature: Feature;
     readonly featureBranch: string;
     readonly drainedStories: ImplementerInput["drainedStories"];
     readonly git: Git;
     readonly agentRunner: AgentRunner;
+    readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<StoryRunOutcome> {
   const cut = await git.createBranch(storyBranch, featureBranch);
@@ -132,12 +151,15 @@ async function runStory(
     return needsHuman(`its sandbox didn't open: ${opening.reason}`);
   }
   const { sandbox } = opening;
+  const heading = { id: story.id, title: story.title };
   try {
+    onEvent({ kind: "step-started", story: heading, step: "implementer" });
     const call = await sandbox.runImplementer({
       feature: { title: feature.title, description: feature.description },
       story,
       drainedStories,
     });
+    onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
     return afterImplementer(call);
   } finally {
     // Also when the implementer throws: the error stops the drain.

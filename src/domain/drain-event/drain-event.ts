@@ -1,0 +1,44 @@
+import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
+import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
+import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
+import type { Step } from "./types/step.ts";
+
+type StoryHeading = { readonly id: string; readonly title: string };
+
+/**
+ * What happened in a drain, as it happens (ADR 0002). Subscribers such as the
+ * progress display get each event as plain data, and the drain doesn't wait
+ * on them.
+ */
+export type DrainEvent =
+  | {
+      readonly kind: "drain-started";
+      readonly feature: { readonly slug: string; readonly title: string };
+      readonly featureBranch: string;
+      /** The branch the feature branch was cut from, if this drain cut it. */
+      readonly featureBranchCutFrom?: string;
+      /** The ready stories, in drain order. */
+      readonly stories: readonly StoryHeading[];
+    }
+  | {
+      readonly kind: "story-run-started";
+      readonly story: StoryHeading;
+      readonly storyBranch: string;
+    }
+  | {
+      readonly kind: "step-started";
+      readonly story: StoryHeading;
+      readonly step: Step;
+    }
+  | {
+      readonly kind: "step-ended";
+      readonly story: StoryHeading;
+      readonly step: Step;
+      readonly call: AgentCallOutcome<ImplementerResult>;
+    }
+  | {
+      readonly kind: "story-run-ended";
+      readonly story: StoryHeading;
+      readonly storyBranch: string;
+      readonly outcome: StoryRunOutcome;
+    };
