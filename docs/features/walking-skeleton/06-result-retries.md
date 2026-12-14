@@ -17,7 +17,7 @@ An agent sometimes ends without its result block, or with JSON that's invalid or
 ## Seams under test
 
 - **The use case**, with a fake `AgentRunner`: catches how retries are counted and which reason the story ends with; misses the retry prompt's wording.
-- **The `AgentRunner` port's contract suite**, with the stub: catches the wording sent back and the session the retry resumes.
+- **The `AgentRunner` contract's suite**, with the stub: catches the wording sent back and the session the retry resumes.
 
 ## Notes
 

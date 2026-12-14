@@ -26,7 +26,7 @@ A story is green only when the target repo's own checks pass ([ADR 0004](../../a
 ## Seams under test
 
 - **Domain: the fix loop's stop rule and the failure fingerprint**, as unit tests with sample check output: catches each stop condition, and what the fingerprint ignores.
-- **The `CheckRunner` port's contract suite**, run against its fake and against the adapter that runs checks in the sandbox: catches exit codes, captured output and setup failures.
+- **The `CheckRunner` contract's suite**, run against its fake and against the adapter that runs checks in the sandbox: catches exit codes, captured output and setup failures.
 - **The use case**, with fakes: catches a story still red after five fixer runs, and a loop that stops early on a repeated fingerprint.
 - **The end-to-end test**: catches the loop on real checks in the test sandbox.
 

@@ -26,7 +26,7 @@ Once a story's checks pass, its applicable lenses review its changes in parallel
 ## Seams under test
 
 - **Domain: triage and which lenses apply**, as table-driven unit tests: catches a category routed the wrong way, the rule for design findings, and the UI globs.
-- **The `AgentRunner` port's contract suite**, for a lens call in its lens copy: catches a lens whose writes or commits reach the story; misses Docker specifics.
+- **The `AgentRunner` contract's suite**, for a lens call in its lens copy: catches a lens whose writes or commits reach the story; misses Docker specifics.
 - **The end-to-end test**: catches parallel agent calls that collide in the sandbox.
 
 ## Notes

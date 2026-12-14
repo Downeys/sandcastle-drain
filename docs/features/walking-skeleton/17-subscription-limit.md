@@ -10,7 +10,7 @@ A long drain uses a lot of the subscription, and stage 4's drains of drain itsel
 
 - drain recognizes a limit hit: in place of a reply, an assistant event carries `"error": "rate_limit"`, and the agent call exits 1.
 - drain takes the reset time from the latest `rate_limit_event`'s `resetsAt`, in Unix seconds, for the window that ran out: five-hour or seven-day. It never reads the time from the message text, which has no date.
-- drain shows that it's waiting, and until when. It waits through the clock port, then retries the interrupted agent call, resuming its session.
+- drain shows that it's waiting, and until when. It waits through the clock contract, then retries the interrupted agent call, resuming its session.
 - A limit hit doesn't make the story need a human.
 - The ledger records the interrupted agent call with the outcome `rate_limit`, and the retry as an agent call of its own.
 - In the end-to-end test, the stub's implementer hits the limit with a reset a moment away. drain waits and retries, and the story drains.

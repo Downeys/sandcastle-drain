@@ -9,10 +9,10 @@ paths:
 Tests prove behaviour through each layer's public interface.
 
 - **Domain**: plain unit tests of the entities and policies.
-- **Application**: use-case tests that substitute a fake for every port.
-  - A fake is a small in-memory implementation in `src/application/ports/fakes/`.
+- **Application**: use-case tests that substitute a fake for every contract.
+  - A fake is a small in-memory implementation in its contract's `fakes/` folder, such as `src/application/contracts/tracker/fakes/`.
   - Hand in fakes for our own code; mock libraries only at the edge.
-- **Contract tests**: each port has one shared suite in `test/contracts/`. The suite runs there against the port's fake and against every real adapter, so the fakes stay true to the adapters. The suites live outside `src/` because they import vitest.
+- **Contract tests**: each contract has one shared suite in `test/contracts/<contract>/`. The suite runs there against the contract's fake and against every real adapter, so the fakes stay true to the adapters. The suites live outside `src/` because they import vitest.
 - **End-to-end**: one test drains a small feature in a scratch repo through real sandcastle.
   - A stub `claude` replays a script of stream events and commits.
   - The stub is the only `claude` a test reaches. Model calls happen in real drains and spikes.

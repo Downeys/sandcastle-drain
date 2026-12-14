@@ -36,8 +36,8 @@ The first half of the tracer bullet. `drain run <feature>` gives each ready stor
 ## Seams under test
 
 - **The end-to-end test**, from `drain run` through real sandcastle and host git with the stub: catches wiring, sync and git mistakes on all three systems; misses the rarer branches of each decision, which the seams below cover.
-- **The use case that drains a feature**, with a fake for every port: catches the pipeline's decisions, such as which outcomes leave a story drained, and that the drain carries on; misses the adapters.
-- **The `AgentRunner` port's contract suite**, run against its fake and against `SandcastleAgentRunner` with the stub: catches the result's parsing and the shape of the call's outcome, and keeps the fake honest; misses decisions above the port.
+- **The use case that drains a feature**, with a fake for every contract: catches the pipeline's decisions, such as which outcomes leave a story drained, and that the drain carries on; misses the adapters.
+- **The `AgentRunner` contract's suite**, run against its fake and against `SandcastleAgentRunner` with the stub: catches the result's parsing and the shape of the call's outcome, and keeps the fake honest; misses decisions above the contract.
 - **Domain: from an implementer's result to the story's outcome**, as unit tests: catches cases such as `done` without a commit.
 
 ## Notes

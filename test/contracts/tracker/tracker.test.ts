@@ -1,4 +1,4 @@
-// The Tracker port's contract (.claude/rules/testing.md): every tracker reads
+// The Tracker contract's suite (.claude/rules/testing.md): every tracker reads
 // the same feature the same way.
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";

@@ -17,7 +17,7 @@ sandcastle syncs a story's commits to the host after each agent call, and [ADR 0
 
 ## Seams under test
 
-- **The `AgentRunner` port's contract suite**, against `SandcastleAgentRunner` with the stub and the test provider: catches the wrapper's quoting, the patch's contents, and a host that doesn't match the sandbox, forced by a conflicting change in the host's story worktree; misses Docker specifics, which stage 3 covers.
+- **The `AgentRunner` contract's suite**, against `SandcastleAgentRunner` with the stub and the test provider: catches the wrapper's quoting, the patch's contents, and a host that doesn't match the sandbox, forced by a conflicting change in the host's story worktree; misses Docker specifics, which stage 3 covers.
 - **The end-to-end test**: catches leftovers that reach the feature branch.
 
 ## Notes
