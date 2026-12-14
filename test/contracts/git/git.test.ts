@@ -110,6 +110,13 @@ const implementations: readonly Implementation[] = [
   },
 ];
 
+/** The squash commit of the ledger story, whose summary has two paragraphs. */
+const LEDGER_SQUASH = {
+  story: "ledger",
+  subject: "feat(ledger): record every agent call",
+  summary: "Recorded every agent call.\n\nIts lines are JSON.",
+};
+
 /** The squash commit of the report story, as a drain would make it. */
 const REPORT_SQUASH = {
   story: "report",
@@ -328,6 +335,46 @@ describe.each(implementations)(
       expect(squash).toEqual({ kind: "checked-out", worktree });
       expect(await tipOf("feature/accounting")).toBe(feature);
     });
+
+    test("lists the stories landed on a branch since its base, oldest first, with their summaries", async () => {
+      const { git, commit } = await arrange();
+      await git.createBranch("feature/accounting", "main");
+      await git.createBranch("story/accounting/ledger", "feature/accounting");
+      await commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+      await git.squashBranch(
+        "story/accounting/ledger",
+        "feature/accounting",
+        LEDGER_SQUASH,
+      );
+      // A person's own commit, and a merge of main, name no story.
+      await commit("feature/accounting", { "hotfix.txt": "1\n" });
+      await commit("main", { "setup.txt": "1\n" });
+      await git.mergeBranch("main", "feature/accounting");
+      await git.createBranch("story/accounting/report", "feature/accounting");
+      await commit("story/accounting/report", { "report.txt": "1\n" });
+      await git.squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      const landed = await git.landedStories("feature/accounting", "main");
+
+      expect(landed).toEqual([
+        {
+          story: "ledger",
+          summary: "Recorded every agent call.\n\nIts lines are JSON.",
+        },
+        { story: "report", summary: "Summed up the ledger per story." },
+      ]);
+    });
+
+    test("lists no story on a branch that has none of its own", async () => {
+      const { git } = await arrange();
+      await git.createBranch("feature/accounting", "main");
+
+      expect(await git.landedStories("feature/accounting", "main")).toEqual([]);
+    });
   },
   GIT_TIMEOUT,
 );
@@ -467,6 +514,22 @@ describe(
         committer: "Scratch Repo <scratch@example.invalid>",
       });
       expect(await signer(repo, "feature/accounting")).toBeUndefined();
+    });
+
+    test("lists the stories landed on a signed branch when the user's git config shows signatures in logs", async () => {
+      const repo = await repoWithStoryToSquash();
+      await signCommits(repo);
+      await repo.git("config", "log.showSignature", "true");
+      const git = new HostGit({ root: repo.path });
+      await git.squashBranch(
+        "story/accounting/report",
+        "feature/accounting",
+        REPORT_SQUASH,
+      );
+
+      expect(await git.landedStories("feature/accounting", "main")).toEqual([
+        { story: "report", summary: "Summed up the ledger per story." },
+      ]);
     });
 
     test("counts the branch checked out in the repo's own folder as checked out", async () => {

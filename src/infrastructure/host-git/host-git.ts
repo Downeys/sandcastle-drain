@@ -4,6 +4,7 @@ import type { Git } from "../../application/contracts/git/git.ts";
 import type { BranchCreation } from "../../application/contracts/git/types/branch-creation.ts";
 import type { BranchMerge } from "../../application/contracts/git/types/branch-merge.ts";
 import type { BranchSquash } from "../../application/contracts/git/types/branch-squash.ts";
+import type { LandedStory } from "../../application/contracts/git/types/landed-story.ts";
 import type { SquashCommit } from "../../domain/squash-commit/squash-commit.ts";
 
 const run = promisify(execFile);
@@ -82,6 +83,34 @@ export class HostGit implements Git {
     );
     await this.#move(ontoRef, commit, ontoTip, `land ${story}`);
     return { kind: "squashed", commit };
+  };
+
+  readonly landedStories = async (
+    branch: string,
+    base: string,
+  ): Promise<readonly LandedStory[]> => {
+    // One record per commit on the branch's own line, oldest first: the story
+    // trailer's value, then the raw message. A user who sets
+    // log.showSignature would get signature checks in the output without
+    // --no-show-signature.
+    const log = await this.#git(
+      "log",
+      "--no-show-signature",
+      "--first-parent",
+      "--no-merges",
+      "--reverse",
+      "-z",
+      `--format=%(trailers:key=${STORY_TRAILER},valueonly)%x1f%B`,
+      `refs/heads/${base}..refs/heads/${branch}`,
+      "--",
+    );
+    return log
+      .split("\0")
+      .map((record) => record.split("\x1f"))
+      .flatMap(([trailer = "", message = ""]) => {
+        const [story = ""] = trailer.split("\n");
+        return story === "" ? [] : [{ story, summary: summaryOf(message) }];
+      });
   };
 
   /**
@@ -246,6 +275,19 @@ export class HostGit implements Git {
 
 function exitCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
+}
+
+/**
+ * The summary in a squash commit's message: the paragraphs between the
+ * subject and the trailer.
+ */
+function summaryOf(message: string): string {
+  const text = message.trimEnd();
+  const afterSubject = text.indexOf("\n\n");
+  const beforeTrailer = text.lastIndexOf("\n\n");
+  return afterSubject === -1 || beforeTrailer <= afterSubject
+    ? ""
+    : text.slice(afterSubject + 2, beforeTrailer);
 }
 
 /** What a failed git command printed on stdout. */

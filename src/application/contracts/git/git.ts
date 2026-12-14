@@ -2,6 +2,7 @@ import type { SquashCommit } from "../../../domain/squash-commit/squash-commit.t
 import type { BranchCreation } from "./types/branch-creation.ts";
 import type { BranchMerge } from "./types/branch-merge.ts";
 import type { BranchSquash } from "./types/branch-squash.ts";
+import type { LandedStory } from "./types/landed-story.ts";
 
 /** The target repo's git, on the host (ADR 0002's git gateway). */
 export type Git = {
@@ -28,4 +29,12 @@ export type Git = {
     onto: string,
     commit: SquashCommit,
   ) => Promise<BranchSquash>;
+  /**
+   * The stories whose squash commits are on the local branch `branch` and
+   * not on the local branch `base`, oldest first. Both must exist.
+   */
+  readonly landedStories: (
+    branch: string,
+    base: string,
+  ) => Promise<readonly LandedStory[]>;
 };

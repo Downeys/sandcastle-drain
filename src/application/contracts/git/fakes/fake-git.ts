@@ -3,6 +3,7 @@ import type { Git } from "../git.ts";
 import type { BranchCreation } from "../types/branch-creation.ts";
 import type { BranchMerge } from "../types/branch-merge.ts";
 import type { BranchSquash } from "../types/branch-squash.ts";
+import type { LandedStory } from "../types/landed-story.ts";
 
 /** A commit as the fake holds it. */
 type FakeCommit = {
@@ -102,6 +103,25 @@ export class FakeGit implements Git {
     });
     this.#tips.set(onto, commit);
     return { kind: "squashed", commit };
+  };
+
+  readonly landedStories = async (
+    branch: string,
+    base: string,
+  ): Promise<readonly LandedStory[]> => {
+    // Down the branch's own line of commits, as `git log --first-parent`
+    // walks it, until a commit the base holds too.
+    const onBase = this.#ancestors(this.#tipOf(base));
+    const landed: LandedStory[] = [];
+    let next: string | undefined = this.#tipOf(branch);
+    while (next !== undefined && !onBase.has(next)) {
+      const { parents, squash } = this.#commitOf(next);
+      if (squash !== undefined) {
+        landed.push({ story: squash.story, summary: squash.summary });
+      }
+      next = parents[0];
+    }
+    return landed.toReversed();
   };
 
   /**
