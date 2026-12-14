@@ -35,6 +35,10 @@ test(
       "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
       "02-report.md": story("Sum up a drain", REPORT_TEXT),
     });
+    // A file stored with CRLF, which the ledger's implementer edits.
+    await commitOn(repo, "main", {
+      "totals.csv": "story,tokens\r\nledger,0\r\n",
+    });
     await pushToOrigin(repo);
     // A person's work in progress, which the drain mustn't touch.
     await writeFile(path.join(repo.path, "staged.txt"), "Staged.\n");
@@ -52,6 +56,7 @@ test(
               files: {
                 "ledger.txt": "one line per agent call\n",
                 "notes.txt": "Written on Windows.\r\nWith CRLF.\r\n",
+                "totals.csv": "story,tokens\r\nledger,120\r\n",
               },
             },
           ],
@@ -133,6 +138,10 @@ test(
     ).toBe(`${LEDGER_SUBJECT}\0${LEDGER_SUMMARY}\n\nDrain-Story: ledger`);
     expect(await repo.git("show", "feature/accounting:notes.txt")).toBe(
       "Written on Windows.\r\nWith CRLF.",
+    );
+    // An edit to a file stored with CRLF kept its CRs.
+    expect(await repo.git("show", "feature/accounting:totals.csv")).toBe(
+      "story,tokens\r\nledger,120",
     );
     expect(
       await repo.git("rev-list", "main..story/accounting/ledger"),
