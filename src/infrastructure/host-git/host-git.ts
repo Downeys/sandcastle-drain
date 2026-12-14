@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import type { Git } from "../../application/contracts/git/git.ts";
 import type { BranchCreation } from "../../application/contracts/git/types/branch-creation.ts";
 import type { BranchMerge } from "../../application/contracts/git/types/branch-merge.ts";
+import type { BranchRename } from "../../application/contracts/git/types/branch-rename.ts";
 import type { BranchSquash } from "../../application/contracts/git/types/branch-squash.ts";
 import type { LandedStory } from "../../application/contracts/git/types/landed-story.ts";
 import type { SquashCommit } from "../../domain/squash-commit/squash-commit.ts";
@@ -63,6 +64,18 @@ export class HostGit implements Git {
     );
     await this.#move(intoRef, commit, intoTip, `merge ${from}`);
     return { kind: "merged" };
+  };
+
+  readonly renameBranch = async (
+    branch: string,
+    to: string,
+  ): Promise<BranchRename> => {
+    const worktree = await this.#worktreeOf(branch);
+    if (worktree !== undefined) return { kind: "checked-out", worktree };
+    if (await this.#hasBranch(to)) return { kind: "exists" };
+    // `branch -m` moves the branch's reflog with it, and runs no hook.
+    await this.#git("branch", "-m", branch, to);
+    return { kind: "renamed" };
   };
 
   readonly squashBranch = async (

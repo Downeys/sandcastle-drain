@@ -2,6 +2,7 @@ import type { SquashCommit } from "../../../../domain/squash-commit/squash-commi
 import type { Git } from "../git.ts";
 import type { BranchCreation } from "../types/branch-creation.ts";
 import type { BranchMerge } from "../types/branch-merge.ts";
+import type { BranchRename } from "../types/branch-rename.ts";
 import type { BranchSquash } from "../types/branch-squash.ts";
 import type { LandedStory } from "../types/landed-story.ts";
 
@@ -83,6 +84,18 @@ export class FakeGit implements Git {
       }),
     );
     return { kind: "merged" };
+  };
+
+  readonly renameBranch = async (
+    branch: string,
+    to: string,
+  ): Promise<BranchRename> => {
+    const worktree = this.#worktrees.get(branch);
+    if (worktree !== undefined) return { kind: "checked-out", worktree };
+    if (this.#tips.has(to)) return { kind: "exists" };
+    this.#tips.set(to, this.#tipOf(branch));
+    this.#tips.delete(branch);
+    return { kind: "renamed" };
   };
 
   readonly squashBranch = async (
