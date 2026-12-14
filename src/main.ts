@@ -3,7 +3,7 @@
 // to the use cases.
 import { drainFeature } from "./application/drain-feature/drain-feature.ts";
 import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
-import { runCli } from "./presentation/cli.ts";
+import { runCli } from "./presentation/cli/cli.ts";
 
 const tracker = new LocalTracker({ root: process.cwd() });
 

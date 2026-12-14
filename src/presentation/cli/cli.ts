@@ -1,15 +1,7 @@
 import { Command, CommanderError } from "commander";
-import type { DrainFeatureResult } from "../application/drain-feature/types/drain-feature-result.ts";
-import type { Problem } from "../application/types/problem.ts";
-
-type Output = { write(text: string): unknown };
-
-/** The use cases the command line calls, and where it writes. */
-export type CliContext = {
-  readonly drainFeature: (feature: string) => Promise<DrainFeatureResult>;
-  readonly stdout: Output;
-  readonly stderr: Output;
-};
+import type { DrainFeatureResult } from "../../application/drain-feature/types/drain-feature-result.ts";
+import type { Problem } from "../../application/types/problem.ts";
+import type { CliContext } from "./types/cli-context.ts";
 
 /** Runs drain's command line and returns its exit code. */
 export async function runCli(
