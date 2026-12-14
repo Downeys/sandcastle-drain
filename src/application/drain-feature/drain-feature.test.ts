@@ -1,0 +1,138 @@
+import { expect, test } from "vitest";
+import type { Feature } from "../../domain/feature/feature.ts";
+import type { Story } from "../../domain/story/story.ts";
+import type { StoryStatus } from "../../domain/story/types/story-status.ts";
+import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
+import { drainFeature } from "./drain-feature.ts";
+
+test("lists the feature's ready stories in drain order, and no others", async () => {
+  const tracker = new FakeTracker([
+    feature([
+      story(1, "report", "ready", ["ledger"]),
+      story(2, "ledger", "ready"),
+      story(3, "sketch", "draft"),
+      story(4, "budget", "in-progress"),
+      story(5, "setup", "drained"),
+      story(6, "limits", "needs-human"),
+    ]),
+  ]);
+
+  const result = await drainFeature("accounting", { tracker });
+
+  expect(result).toEqual({
+    kind: "planned",
+    feature: { slug: "accounting", title: "Accounting" },
+    stories: [
+      { id: "ledger", title: "Story ledger" },
+      { id: "report", title: "Story report" },
+    ],
+  });
+});
+
+test("orders a ready story after the stories it depends on, whatever their status", async () => {
+  const tracker = new FakeTracker([
+    feature([
+      story(1, "report", "ready", ["polish"]),
+      story(2, "ledger", "drained"),
+      story(3, "polish", "ready", ["ledger"]),
+    ]),
+  ]);
+
+  const result = await drainFeature("accounting", { tracker });
+
+  expect(result).toMatchObject({
+    kind: "planned",
+    stories: [{ id: "polish" }, { id: "report" }],
+  });
+});
+
+test("passes on what stops the tracker reading the feature", async () => {
+  const problems = [
+    { source: "accounting/feature.md", reason: "has no title" },
+    { source: "accounting/02-report.md", reason: "has no status" },
+  ];
+  const tracker = new FakeTracker([], { accounting: problems });
+
+  const result = await drainFeature("accounting", { tracker });
+
+  expect(result).toEqual({ kind: "invalid", problems });
+});
+
+test.each([
+  [
+    "stories that share an id",
+    [story(1, "ledger", "ready"), story(2, "ledger", "draft")],
+    {
+      source: "accounting/01-ledger.md, accounting/02-ledger.md",
+      reason: 'share the id "ledger"',
+    },
+  ],
+  [
+    "stories that share a number",
+    [story(3, "ledger", "ready"), story(3, "report", "ready")],
+    {
+      source: "accounting/03-ledger.md, accounting/03-report.md",
+      reason: "share the number 3",
+    },
+  ],
+  [
+    "a dependency that names no story",
+    [story(1, "report", "ready", ["ledgr"])],
+    {
+      source: "accounting/01-report.md",
+      reason: 'depends on "ledgr", which is no story in this feature',
+    },
+  ],
+  [
+    "a story that depends on itself",
+    [story(1, "ledger", "ready", ["ledger"])],
+    { source: "accounting/01-ledger.md", reason: "depends on itself" },
+  ],
+  [
+    "a cycle",
+    [
+      story(1, "ledger", "ready", ["report"]),
+      story(2, "report", "ready", ["polish"]),
+      story(3, "polish", "drained", ["ledger"]),
+    ],
+    {
+      source:
+        "accounting/01-ledger.md, accounting/02-report.md, accounting/03-polish.md",
+      reason:
+        "depend on each other in a cycle: ledger → report → polish → ledger",
+    },
+  ],
+])("names the stories and the reason for %s", async (_, stories, problem) => {
+  const tracker = new FakeTracker([feature(stories)]);
+
+  const result = await drainFeature("accounting", { tracker });
+
+  expect(result).toEqual({ kind: "invalid", problems: [problem] });
+});
+
+function feature(stories: readonly Story[]): Feature {
+  return {
+    slug: "accounting",
+    title: "Accounting",
+    description: "Keep count.",
+    stories,
+  };
+}
+
+function story(
+  number: number,
+  id: string,
+  status: StoryStatus,
+  dependencies: readonly string[] = [],
+): Story {
+  return {
+    id,
+    number,
+    title: `Story ${id}`,
+    status,
+    dependencies,
+    text: `## Acceptance criteria\n\n- ${id} works`,
+    acceptanceCriteria: [`${id} works`],
+    source: `accounting/${String(number).padStart(2, "0")}-${id}.md`,
+  };
+}

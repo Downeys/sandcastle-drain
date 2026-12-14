@@ -19,7 +19,7 @@ A person sees where each story stands in the story's own file, and sets it back 
 ## Seams under test
 
 - **Domain: which stories start and which are skipped**, as unit tests: catches indirect dependencies and states other than ready; misses the files.
-- **The `Tracker` port's contract suite**, with status writes: catches a write that changes more than the status line and the notes, and keeps the fake honest.
+- **The `Tracker` contract's suite**, with status writes: catches a write that changes more than the status line and the notes, and keeps the fake honest.
 - **The end-to-end test**: catches a status that's never written, and a skipped story that runs anyway.
 
 ## Notes

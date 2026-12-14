@@ -23,7 +23,7 @@ Every step has its own model, effort and limits ([ADR 0004](../../adr/0004-story
 ## Seams under test
 
 - **The config adapter**, on files in a temp folder: catches defaults, refusals and error messages.
-- **The `AgentRunner` port's contract suite**, reading the stub's invocation log: catches a flag or setting that isn't passed, or is passed wrong.
+- **The `AgentRunner` contract's suite**, reading the stub's invocation log: catches a flag or setting that isn't passed, or is passed wrong.
 - **Domain: from an early end to a story that needs a human**, as unit tests: catches each `terminal_reason`.
 
 ## Notes

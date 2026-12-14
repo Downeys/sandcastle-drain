@@ -1,5 +1,5 @@
 // The onion's dependency rule (ADR 0002), for dependency-cruiser.
-// test/boundary-check.test.ts checks every rule against a small onion.
+// test/boundary-check/boundary-check.test.ts checks every rule against a small onion.
 import { getAvailableTranspilers } from "dependency-cruiser";
 
 // Without a TypeScript it supports, dependency-cruiser skips every .ts file
@@ -17,7 +17,7 @@ const LAYERS =
   "^src/(domain|application|infrastructure|presentation)/|^src/main[.]ts$";
 const TESTS = "[.]test[.]ts$";
 const VITEST = "^node_modules/(vitest|@vitest)/";
-const FAKES = "^src/application/ports/fakes/";
+const FAKES = "^src/.+/fakes/";
 
 export default {
   forbidden: [

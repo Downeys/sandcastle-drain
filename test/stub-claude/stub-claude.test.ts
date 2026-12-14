@@ -2,14 +2,12 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { createScratchRepo } from "../support/scratch-repo.ts";
-import recorded from "./recorded-events.json" with { type: "json" };
-import type { Script } from "./script.ts";
-import {
-  installStubClaude,
-  STUB_CLAUDE_CLI,
-  type StubClaude,
-} from "./stub-claude.ts";
+import { createScratchRepo } from "../utils/scratch-repo.ts";
+import { STUB_CLAUDE_CLI } from "./constants/stub-claude-cli.ts";
+import recorded from "./fixtures/recorded-events.json" with { type: "json" };
+import { installStubClaude } from "./stub-claude.ts";
+import type { Script } from "./types/script.ts";
+import type { StubClaude } from "./types/stub-claude.ts";
 
 /** The command line sandcastle's claudeCode("claude-stub-5") builds, without the prompt. */
 const CLAUDE_ARGS = [

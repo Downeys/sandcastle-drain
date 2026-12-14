@@ -2,6 +2,7 @@
 // build (@ai-hero/sandcastle 0.19). Claude Code rejects a flag it doesn't know,
 // and so does the stub, so a test fails when drain passes one the stub doesn't
 // handle. A story that needs another flag adds it here.
+import type { ParsedFlags } from "../types/parsed-flags.ts";
 
 /** Flags that take no value. */
 const SWITCHES: ReadonlySet<string> = new Set([
@@ -22,15 +23,6 @@ const OPTIONS: ReadonlySet<string> = new Set([
   "--resume",
   "--settings",
 ]);
-
-export type Flags = {
-  readonly switches: ReadonlySet<string>;
-  readonly values: ReadonlyMap<string, string>;
-};
-
-export type ParsedFlags =
-  | { readonly kind: "flags"; readonly flags: Flags }
-  | { readonly kind: "wrong"; readonly reason: string };
 
 /**
  * Reads an agent call's command line. It must ask for printed stream-json,

@@ -1,0 +1,66 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect, test } from "vitest";
+import { tempFolder } from "../utils/temp-folder.ts";
+import { checkFileLayout } from "./file-layout.ts";
+
+// A small repo laid out as ADR 0009 lays out files, with one break of each kind.
+const sample: Record<string, string> = {
+  "src/main.ts": 'import { story } from "./domain/story/story.ts";\n',
+  "src/domain/story/story.ts": "export type Story = { readonly id: string };\n",
+  "src/domain/story/story.test.ts":
+    "export const a = 1;\nexport const b = 2;\n",
+  "src/domain/story/types/story-status.ts":
+    "export type StoryStatus = string;\n",
+  "src/domain/story/constants/story-statuses.ts": [
+    "/** The states a story moves through. */",
+    "export const STORY_STATUSES = [",
+    '  "ready",',
+    "] as const;",
+    "",
+  ].join("\n"),
+  "src/application/contracts/tracker/tracker.ts": "export type Tracker = {};\n",
+  "src/application/contracts/tracker/fakes/fake-tracker.ts":
+    "export class FakeTracker {}\n",
+  "test/utils/temp-folder.ts": "export async function tempFolder() {}\n",
+  "test/stub-claude/fixtures/recorded-events.json": "[]\n",
+
+  // The breaks.
+  "src/helper.ts": "export const helper = 1;\n",
+  "src/domain/loose.ts": "export const loose = 1;\n",
+  "src/application/contracts/clock.ts": "export type Clock = {};\n",
+  "test/loose.ts": "export const loose = 1;\n",
+  "src/domain/story/two-exports.ts":
+    "export type A = string;\nexport async function b() {}\n",
+  "src/domain/story/re-exports.ts": 'export * from "./story.ts";\n',
+  "src/domain/story/export-list.ts": "const a = 1;\nexport { a };\n",
+  "src/domain/story/default-export.ts": "export default 1;\n",
+  "src/domain/story/utils/nested/helper.ts": "export const helper = 1;\n",
+};
+
+test("the layout check names every file and folder that breaks ADR 0009's rules, and nothing else", async () => {
+  const root = await tempFolder("drain-file-layout-");
+  for (const [file, source] of Object.entries(sample)) {
+    const target = path.join(root, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, source);
+  }
+
+  expect(await checkFileLayout(root)).toEqual([
+    "src/application/contracts/clock.ts: is a file in a folder that holds only folders",
+    "src/domain/loose.ts: is a file in a folder that holds only folders",
+    "src/domain/story/default-export.ts: has a default export",
+    "src/domain/story/export-list.ts: exports through a list",
+    "src/domain/story/re-exports.ts: re-exports another file",
+    "src/domain/story/two-exports.ts: exports 2 names, where a file exports one",
+    "src/domain/story/utils/nested: is a folder in a kind folder, which holds only files",
+    "src/helper.ts: is a file in src/, which holds only main.ts and folders",
+    "test/loose.ts: is a file in a folder that holds only folders",
+  ]);
+});
+
+test("this repo follows ADR 0009's rules", async () => {
+  const repo = path.resolve(import.meta.dirname, "..", "..");
+
+  expect(await checkFileLayout(repo)).toEqual([]);
+});

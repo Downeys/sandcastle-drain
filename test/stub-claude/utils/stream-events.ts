@@ -1,24 +1,12 @@
 // Claude Code's stream-json events, as the stub `claude` prints them. Every
-// key of an event is one that Claude Code prints too (recorded-events.json).
+// key of an event is one that Claude Code prints too (fixtures/recorded-events.json).
 import { randomUUID } from "node:crypto";
-import type {
-  CompactMetadata,
-  RateLimitInfo,
-  ScriptedCall,
-  StreamStep,
-} from "./script.ts";
-
-/** One line of Claude Code's `--output-format stream-json`. */
-export type StreamEvent = Readonly<Record<string, unknown>>;
-
-/** What the stub knows about the agent call it is answering. */
-export type CallContext = {
-  readonly sessionId: string;
-  /** The `--model` the call was given. */
-  readonly model: string;
-  /** The call's working folder. */
-  readonly cwd: string;
-};
+import type { CallContext } from "../types/call-context.ts";
+import type { CompactMetadata } from "../types/compact-metadata.ts";
+import type { RateLimitInfo } from "../types/rate-limit-info.ts";
+import type { ScriptedCall } from "../types/scripted-call.ts";
+import type { StreamEvent } from "../types/stream-event.ts";
+import type { StreamStep } from "../types/stream-step.ts";
 
 /** The events the stub prints for a scripted call, in order. */
 export function streamEvents(

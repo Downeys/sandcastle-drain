@@ -1,6 +1,6 @@
 ---
 title: Read a feature's local stories
-status: ready
+status: drained
 dependencies: []
 ---
 
@@ -29,7 +29,7 @@ drain's first tracker is local stories: Markdown files with frontmatter in `docs
 ## Seams under test
 
 - **Domain: ordering stories by their dependencies**, as unit tests: catches ordering, tie-break and cycle mistakes; misses file parsing.
-- **The `Tracker` port's contract suite** in `test/contracts/`, run against its fake and against `LocalTracker` on files in a temp folder: catches parsing mistakes at the edge and the errors they should raise, and keeps the fake true to the adapter; misses the command line.
+- **The `Tracker` contract's suite** in `test/contracts/`, run against its fake and against `LocalTracker` on files in a temp folder: catches parsing mistakes at the edge and the errors they should raise, and keeps the fake true to the adapter; misses the command line.
 - **`drain run` as a process**, in a temp repo: catches argument parsing, the wiring in `src/main.ts`, exit codes and messages; misses the parsing details, which the contract suite covers.
 
 ## Notes

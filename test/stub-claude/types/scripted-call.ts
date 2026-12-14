@@ -1,0 +1,37 @@
+import type { ResultFields } from "./result-fields.ts";
+import type { ScriptedCommit } from "./scripted-commit.ts";
+import type { StreamStep } from "./stream-step.ts";
+
+/**
+ * One agent call the stub answers. A call is answered by the one scripted call
+ * whose text its prompt contains, and whose `matchesBefore` is the number of
+ * earlier calls whose prompts contain that text too. A call that none, or
+ * several, answer fails.
+ *
+ * Calls that run in parallel must differ by text. Otherwise which of them
+ * comes first depends on timing.
+ */
+export type ScriptedCall = {
+  /** Text that the prompt of the call this answers contains. */
+  readonly promptContains: string;
+  /** How many earlier calls' prompts contain the same text. Defaults to 0. */
+  readonly matchesBefore?: number;
+  /** The session id the call reports. Defaults to a new id, and `--resume` wins over both. */
+  readonly sessionId?: string;
+  /** The commits the call makes in its working folder, in order. */
+  readonly commits?: readonly ScriptedCommit[];
+  /**
+   * Files the call writes after its commits and leaves uncommitted, by POSIX
+   * path relative to the working folder: edits to tracked files, or new ones.
+   */
+  readonly uncommitted?: Readonly<Record<string, string>>;
+  /**
+   * The events between `system/init` and the `result`, in order. Defaults to
+   * one assistant text, the result's.
+   */
+  readonly stream?: readonly StreamStep[];
+  /** Fields of the call's `result` event, in Claude Code's names, over the defaults. */
+  readonly result?: ResultFields;
+  /** The call's exit code. Defaults to 1 if the result is an error, else 0, as Claude Code's. */
+  readonly exitCode?: number;
+};

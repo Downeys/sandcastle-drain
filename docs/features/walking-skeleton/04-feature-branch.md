@@ -23,7 +23,7 @@ The second half of the tracer bullet. A drained story lands on the feature branc
 
 ## Seams under test
 
-- **The git port's contract suite**, run against its fake and against host git on scratch repos: catches mistakes in creating and merging branches, reporting conflicts, squashing, and honouring the user's signing config; misses decisions above the port.
+- **The git contract's suite**, run against its fake and against host git on scratch repos: catches mistakes in creating and merging branches, reporting conflicts, squashing, and honouring the user's signing config; misses decisions above the contract.
 - **The end-to-end test**: catches a story that doesn't land, or lands where it shouldn't, on every system.
 
 ## Notes

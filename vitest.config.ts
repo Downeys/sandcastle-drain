@@ -17,7 +17,7 @@ export default defineConfig({
           exclude: [...configDefaults.exclude, dockerTests],
           // Not in the docker project: the Docker CLI finds its contexts
           // through the real home folder.
-          setupFiles: ["test/support/isolate-host.ts"],
+          setupFiles: ["test/config/isolate-host.ts"],
         },
       },
       {

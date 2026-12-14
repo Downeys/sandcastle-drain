@@ -7,14 +7,15 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseFlags, type Flags } from "./flags.ts";
-import {
-  invocationFile,
-  parseInvocation,
-  type Invocation,
-} from "./invocation.ts";
-import type { Script, ScriptedCall, ScriptedCommit } from "./script.ts";
-import { streamEvents } from "./stream-events.ts";
+import type { Flags } from "./types/flags.ts";
+import type { Invocation } from "./types/invocation.ts";
+import type { Script } from "./types/script.ts";
+import type { ScriptedCall } from "./types/scripted-call.ts";
+import type { ScriptedCommit } from "./types/scripted-commit.ts";
+import { invocationFile } from "./utils/invocation-file.ts";
+import { parseFlags } from "./utils/parse-flags.ts";
+import { parseInvocation } from "./utils/parse-invocation.ts";
+import { streamEvents } from "./utils/stream-events.ts";
 
 const [stubDir = "", ...args] = process.argv.slice(2);
 const log = path.join(stubDir, "invocations");

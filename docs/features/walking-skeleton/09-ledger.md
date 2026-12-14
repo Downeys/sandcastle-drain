@@ -19,8 +19,8 @@ To choose each step's model and effort, a person needs every agent call's time a
 
 ## Seams under test
 
-- **The ledger port's contract suite**, run against its fake and against the JSON Lines file: catches mistakes in the line format, and keeps the fake honest.
-- **From a stream to a ledger line**, through the `AgentRunner` port's contract suite with the stub: catches each field's source, the fallback and the compaction count included.
+- **The ledger contract's suite**, run against its fake and against the JSON Lines file: catches mistakes in the line format, and keeps the fake honest.
+- **From a stream to a ledger line**, through the `AgentRunner` contract's suite with the stub: catches each field's source, the fallback and the compaction count included.
 - **The use case**, with fakes: catches a retry or a failed agent call that gets no line.
 
 ## Notes

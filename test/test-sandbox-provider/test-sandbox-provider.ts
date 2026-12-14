@@ -11,18 +11,11 @@ import {
   createIsolatedSandboxProvider,
   type ExecResult,
   type IsolatedSandboxHandle,
-  type IsolatedSandboxProvider,
 } from "@ai-hero/sandcastle";
-import type { StubClaude } from "../stub-claude/stub-claude.ts";
-import { shellQuote } from "../support/shell-quote.ts";
-import { tempFolder } from "../support/temp-folder.ts";
-
-export type TestSandboxProvider = {
-  /** The drain's temp root: `home/`, `tmp/`, and a folder per story in `s/`. */
-  readonly root: string;
-  /** The sandbox provider for one story, to pass to sandcastle's `createSandbox`. */
-  forStory(story: string): IsolatedSandboxProvider;
-};
+import type { StubClaude } from "../stub-claude/types/stub-claude.ts";
+import { shellQuote } from "../utils/shell-quote.ts";
+import { tempFolder } from "../utils/temp-folder.ts";
+import type { TestSandboxProvider } from "./types/test-sandbox-provider.ts";
 
 /**
  * Makes a drain's temp root, whose sandboxes run commands with sh on the host.
