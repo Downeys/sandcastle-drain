@@ -26,5 +26,7 @@ To choose each step's model and effort, a person needs every agent call's time a
 ## Notes
 
 - `.sandcastle-drain/runs/` is already gitignored.
+- Since story 05, each drain has its id and its folder. `main.ts` names the drain by the UTC time it started, such as `2026-12-14T103205Z`, and the folder holds each story run's logs, in a folder per story. drain also adds `.sandcastle-drain/runs/` to the target repo's info/exclude.
+  - `RUNS_FOLDER` lives in the sandcastle agent runner's `constants/`. Move it up a level when the ledger needs it.
 - [ADR 0008](../../adr/0008-token-ledger-and-experiment-labels.md) reads the `result` event through sandcastle's `logging.onAgentStreamEvent`, which fires only with file logging (story 03's notes). If the ledger reads the stream through the wrapped `parseStreamLine` instead, this story's pull request updates ADR 0008 to match.
 - Pruning old transcripts comes in stage 4.

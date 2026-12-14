@@ -19,13 +19,15 @@ Agents run arbitrary commands, so they must never hold the credentials that push
   - **A check after every agent call.** A failed sync doesn't throw.
     - `run()` resolves with fewer commits, and the patches stay in the host worktree. `git am` stops at the first patch that fails, and sandcastle's next sync retries the same patches.
     - So after each agent call, drain compares the tree of the story branch on the host with the tree at HEAD in the sandbox.
-    - If they differ, the story needs a human.
+    - sandcastle syncs only after an agent call succeeds. After a failed call, drain first brings its commits back with a run of a command that does nothing ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), then compares.
+    - If they differ, the story needs a human. drain saves the sandbox's commits since it opened as a `git format-patch` series in the story run's logs, and the reason names that file. sandcastle's host worktree is left as sandcastle leaves it.
+    - A failed sync that sandcastle does report, with a `SyncError` or `SyncOutPathError`, counts as a difference too, rather than stopping the drain.
   - **A clean working tree after every agent call.** sandcastle also carries uncommitted and untracked files back, and applies them again after every later call, which breaks the story's next sync.
     - sandcastle has no hook between the agent's exit and the sync, so drain wraps each agent's command.
     - Once the agent exits, the wrapper saves anything left uncommitted as a patch for the story run's logs, then discards it.
     - Ignored files, such as `node_modules`, stay.
   - **What patches lose.** An empty commit is dropped. `git am` strips a leading `[…]` from a subject and ends a message body at a `---` line. drain's prompts ask for commit messages in the target repo's conventions, and say never to start a subject with `[` or put a `---` line in a body.
-  - **sandcastle's host worktrees** live in `.sandcastle/worktrees/` in the target repo, and nothing ignores that folder. drain adds `.sandcastle/` to the repo's `.git/info/exclude`.
+  - **sandcastle's host worktrees** live in `.sandcastle/worktrees/` in the target repo, and nothing ignores that folder. drain adds `.sandcastle/` to the repo's `.git/info/exclude`, and `.sandcastle-drain/runs/`, where it keeps each drain's logs.
 - **One container per drain.** The container starts with the drain, serves every story and the feature review, and is removed when the drain ends. If a crash leaves one behind, the next `run` removes it.
   - In spike 2, on a Windows host, one container served 41 stories in a row.
   - A warm story in a 900-file pnpm monorepo reached its implementer in under 9 seconds, against a target of 30.
@@ -75,6 +77,7 @@ Agents run arbitrary commands, so they must never hold the credentials that push
     - Spike 3 looked for the token in every command line on the host and in the container, in Docker's exec records, and in the sandbox's files, Claude's session files included. It found the token in none of them.
   - **Not at `docker run`.** Docker stores the value in the container's config, where `docker inspect` shows it, and every process in the container inherits it.
   - **How the provider knows the agent call.** sandcastle's `exec()` doesn't say which command is the agent call. drain's wrapper puts a marker line first in the agent's command, and the provider passes the token to the exec whose command starts with that line.
+    - The run that brings a failed call's commits back is no agent call, and has no marker, so it never gets the token.
   - **Nothing goes through an agent provider's `env`.**
     - sandcastle writes that `env` into the command as `export NAME='value'`, in front of the marker. The provider would then miss the agent call, and every value would show in a command line.
     - drain's wrapper sets an agent call's variables itself, after the marker.

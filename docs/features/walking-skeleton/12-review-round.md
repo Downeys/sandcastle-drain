@@ -33,4 +33,6 @@ Once a story's checks pass, its applicable lenses review its changes in parallel
 
 - Spike 5 found that lenses working in the story's own clone collide, and that denying the editing tools doesn't stop Bash from writing. Lens copies fix both ([ADR 0004](../../adr/0004-story-pipeline-and-loop-limits.md)).
 - Lenses get no clean-tree wrapper. drain's wrapper changes into the lens copy after the agent-call marker.
+  - Decide here whether a failed lens call needs the run that brings commits back (story 05).
+  - The clean-tree wrapper saves its patch at one path per clone, so wrapped calls running in parallel in one clone would race on it.
 - Starting points on the local `spike/parallel-lenses` branch: `lens-copy.ts`, and the lens schema in `lenses.ts`.

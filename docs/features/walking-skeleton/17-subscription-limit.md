@@ -23,6 +23,7 @@ A long drain uses a lot of the subscription, and stage 4's drains of drain itsel
 
 ## Notes
 
-- Commits made before the limit wait in the sandbox, and the retry's run brings them back ([ADR 0004](../../adr/0004-story-pipeline-and-loop-limits.md)).
+- Commits made before the limit come back right after the failed call, through story 05's run that does nothing ([ADR 0004](../../adr/0004-story-pipeline-and-loop-limits.md)).
+  - The retry's commit count must include them. Otherwise a retry that says `done` with no new commits would need a human.
 - The retry resumes the session with `--resume` in `claudeCode()`'s `extraArgs`, as story 06's retries do.
 - Spike 4 took the limit's event shapes from a real limit hit in drain 0.5.0. Its `limit-replay.ts`, on the local `spike/agent-call-settings` branch, prints them.
