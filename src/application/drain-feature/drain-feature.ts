@@ -132,13 +132,17 @@ async function runStory(
     return needsHuman(`its sandbox didn't open: ${opening.reason}`);
   }
   const { sandbox } = opening;
-  const call = await sandbox.runImplementer({
-    feature: { title: feature.title, description: feature.description },
-    story,
-    drainedStories,
-  });
-  await sandbox.close();
-  return afterImplementer(call);
+  try {
+    const call = await sandbox.runImplementer({
+      feature: { title: feature.title, description: feature.description },
+      story,
+      drainedStories,
+    });
+    return afterImplementer(call);
+  } finally {
+    // Also when the implementer throws: the error stops the drain.
+    await sandbox.close();
+  }
 }
 
 function needsHuman(reason: string): StoryRunOutcome {

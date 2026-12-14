@@ -318,6 +318,40 @@ test("tells each implementer its feature, its story, and the summaries of the st
   ]);
 });
 
+test("closes a story's sandbox after its implementer", async () => {
+  const agentRunner = ledgerDrains();
+
+  await drain({ agentRunner });
+
+  expect(agentRunner.calls.map(({ kind }) => kind)).toEqual([
+    "opened",
+    "implemented",
+    "closed",
+  ]);
+});
+
+test("closes a story's sandbox when its implementer throws, and stops the drain with the error", async () => {
+  const error = new Error("The sandbox's disk is full.");
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(error),
+    report: opens(done("Summed up a drain.")),
+  });
+
+  const draining = drain({
+    tracker: new FakeTracker([
+      feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
+    ]),
+    agentRunner,
+  });
+
+  await expect(draining).rejects.toBe(error);
+  expect(agentRunner.calls.map((call) => [call.kind, call.story])).toEqual([
+    ["opened", "ledger"],
+    ["implemented", "ledger"],
+    ["closed", "ledger"],
+  ]);
+});
+
 /** An agent runner on which the ledger story drains. */
 function ledgerDrains(): FakeAgentRunner {
   return new FakeAgentRunner({
