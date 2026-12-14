@@ -18,7 +18,9 @@ import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-r
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
+import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
 import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
+import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
 import type { StubClaude } from "../../stub-claude/types/stub-claude.ts";
 import { createTestSandboxProvider } from "../../test-sandbox-provider/test-sandbox-provider.ts";
 import type { TestSandboxProvider } from "../../test-sandbox-provider/types/test-sandbox-provider.ts";
@@ -33,11 +35,15 @@ type Scenario = {
   readonly implementer: {
     /** The text its reply ends with. */
     readonly reply: string;
+    /** Its stream's events, in place of the reply alone. */
+    readonly stream?: readonly StreamStep[];
     /** How many commits it makes. */
     readonly commits: number;
     readonly exitCode?: number;
     /** Whether its `result` event reports an error. */
     readonly isError?: boolean;
+    /** Its `result` event's fields, over the stub's defaults. */
+    readonly result?: ResultFields;
   };
   /**
    * Whether the story branch on the host has a change, once the sandbox
@@ -129,9 +135,14 @@ const implementations: readonly Implementation[] = [
             message: `feat(ledger): step ${index + 1}`,
             files: { [`ledger-${index + 1}.txt`]: `step ${index + 1}\n` },
           })),
-          stream: [{ text: implementer.reply }],
-          ...(implementer.isError === true
-            ? { result: { is_error: true } }
+          stream: implementer.stream ?? [{ text: implementer.reply }],
+          ...(implementer.isError === true || implementer.result !== undefined
+            ? {
+                result: {
+                  ...(implementer.isError === true ? { is_error: true } : {}),
+                  ...implementer.result,
+                },
+              }
             : {}),
           ...(implementer.exitCode === undefined
             ? {}
@@ -203,6 +214,21 @@ const done = {
   criteria: [criterion],
   summary: "Each agent call appends a line to ledger.txt.",
 };
+
+/** The `result` event of an agent call that reached its turn limit. */
+const TURN_LIMIT: ResultFields = {
+  subtype: "error_max_turns",
+  is_error: true,
+  terminal_reason: "max_turns",
+  result: "",
+};
+
+/** Claude Code's text when compaction keeps refilling the context. */
+const THRASHING =
+  "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.";
+
+/** Claude Code's text in place of a reply, once the subscription limit is reached. */
+const SESSION_LIMIT = "You've hit your session limit · resets 4:30am (UTC)";
 
 const scenarios: readonly Scenario[] = [
   {
@@ -379,6 +405,65 @@ const scenarios: readonly Scenario[] = [
       kind: "failed",
       reason: textContaining("API Error: 500 Internal server error"),
     },
+  },
+  {
+    name: "reaches its turn limit",
+    implementer: {
+      reply: "Still working on the ledger.",
+      commits: 1,
+      result: TURN_LIMIT,
+    },
+    outcome: { kind: "ended-early", terminalReason: "max_turns" },
+  },
+  {
+    name: "reaches its budget",
+    implementer: {
+      reply: "Still working on the ledger.",
+      commits: 1,
+      result: {
+        subtype: "error_max_budget_usd",
+        is_error: true,
+        terminal_reason: "budget_exhausted",
+        result: "",
+      },
+    },
+    outcome: { kind: "ended-early", terminalReason: "budget_exhausted" },
+  },
+  {
+    // Claude Code ends such a call with a `subtype` of `success` (ADR 0004).
+    name: "thrashes after compacting",
+    implementer: {
+      reply: "Reading part 3.",
+      stream: [{ compaction: {} }, { text: "Reading part 3." }],
+      commits: 1,
+      result: {
+        subtype: "success",
+        is_error: true,
+        terminal_reason: "rapid_refill_breaker",
+        result: THRASHING,
+      },
+    },
+    outcome: {
+      kind: "ended-early",
+      terminalReason: "rapid_refill_breaker",
+      detail: THRASHING,
+    },
+  },
+  {
+    // Story 17 waits for the reset. Until then it fails, as the stub's
+    // `terminal_reason` stays `completed`.
+    name: "hits the subscription limit",
+    implementer: {
+      reply: SESSION_LIMIT,
+      stream: [{ rateLimitError: SESSION_LIMIT }],
+      commits: 0,
+      result: { is_error: true, result: SESSION_LIMIT },
+    },
+    outcome: {
+      kind: "failed",
+      reason: `claude-code exited with code 1: ${SESSION_LIMIT}`,
+    },
+    expected: { kind: "failed", reason: textContaining(SESSION_LIMIT) },
   },
   {
     name: "leaves the host out of step",
@@ -919,6 +1004,46 @@ describe("SandcastleAgentRunner, after a failed agent call", () => {
         storyBranchChanges: "ledger.txt",
         claudeRuns: 1,
         agentCalls: 1,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+describe("SandcastleAgentRunner, after an early end", () => {
+  test(
+    "the call's commits reach the story branch on the host before the sandbox closes",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [LEDGER_COMMIT],
+          stream: [{ text: "Still working on the ledger." }],
+          result: TURN_LIMIT,
+        },
+      ]);
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let call: AgentCallOutcome<ImplementerResult>;
+      let storyBranchChanges: string;
+      try {
+        call = await opening.sandbox.runImplementer(input, SETTINGS);
+        storyBranchChanges = await repo.git(
+          "diff",
+          "--name-only",
+          "main",
+          STORY_BRANCH,
+        );
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect({ call, storyBranchChanges }).toEqual({
+        call: { kind: "ended-early", terminalReason: "max_turns" },
+        storyBranchChanges: "ledger.txt",
       });
     },
     SANDBOX_TIMEOUT,
