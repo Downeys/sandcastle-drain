@@ -1,11 +1,14 @@
 import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
+import { DEFAULT_CONFIG } from "../../domain/config/constants/default-config.ts";
 import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
+import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
+import { FakeConfigSource } from "../contracts/config-source/fakes/fake-config-source.ts";
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { drainFeature } from "./drain-feature.ts";
@@ -130,6 +133,109 @@ test.each([
   const result = await drain({ tracker });
 
   expect(result).toEqual({ kind: "invalid", problems: [problem] });
+});
+
+/** A problem with the config, as a config source names it. */
+const CONFIG_PROBLEM = {
+  source: ".sandcastle-drain/config.yaml",
+  reason:
+    'steps.security.effort is "extreme", which isn\'t one of low, medium, high, xhigh, max',
+};
+
+test("stops before git, any status write or any sandbox, naming the config's problems, when the config can't be read", async () => {
+  const ledger = story(1, "ledger", "ready");
+  const tracker = new FakeTracker([feature([ledger])]);
+  const git = new FakeGit();
+  const agentRunner = ledgerDrains();
+
+  const result = await drain({
+    config: new FakeConfigSource({
+      kind: "unreadable",
+      problems: [CONFIG_PROBLEM],
+    }),
+    tracker,
+    git,
+    agentRunner,
+  });
+
+  expect(result).toEqual({ kind: "invalid", problems: [CONFIG_PROBLEM] });
+  expect(git.tipOf("feature/accounting")).toBeUndefined();
+  expect(tracker.statusOf(ledger.source)).toBe("ready");
+  expect(agentRunner.calls).toEqual([]);
+});
+
+test.each([
+  [
+    "a feature the tracker can't read",
+    new FakeTracker([], {
+      accounting: [{ source: "accounting/feature.md", reason: "has no title" }],
+    }),
+    { source: "accounting/feature.md", reason: "has no title" },
+  ],
+  [
+    "stories that can't be ordered",
+    new FakeTracker([feature([story(1, "ledger", "ready", ["ledger"])])]),
+    { source: "accounting/01-ledger.md", reason: "depends on itself" },
+  ],
+])(
+  "names the config's problems ahead of those of %s",
+  async (_, tracker, problem) => {
+    const result = await drain({
+      config: new FakeConfigSource({
+        kind: "unreadable",
+        problems: [CONFIG_PROBLEM],
+      }),
+      tracker,
+    });
+
+    expect(result).toEqual({
+      kind: "invalid",
+      problems: [CONFIG_PROBLEM, problem],
+    });
+  },
+);
+
+test("runs the implementer's agent call, and each of its result retries, with the implementer's step settings from the config, and reports them as the step starts", async () => {
+  const settings: StepSettings = {
+    model: "claude-sonnet-5-5",
+    effort: "max",
+    maxTurns: 40,
+    maxBudgetUsd: 2.5,
+    compactAt: 250_000,
+  };
+  const config = new FakeConfigSource({
+    kind: "read",
+    config: { steps: { ...DEFAULT_CONFIG.steps, implementer: settings } },
+  });
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      kind: "opens",
+      implementer: noResult({ kind: "missing" }),
+      retries: [
+        noResult({ kind: "missing" }),
+        done("Recorded every agent call."),
+      ],
+    },
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  await drain({ config, agentRunner }, (event) => events.push(event));
+
+  expect(
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "implemented" || call.kind === "retried"
+        ? [call.settings]
+        : [],
+    ),
+  ).toEqual([settings, settings, settings]);
+  expect(events.filter((event) => event.kind === "step-started")).toEqual([
+    {
+      kind: "step-started",
+      story: { id: "ledger", title: "Story ledger" },
+      step: "implementer",
+      settings,
+    },
+  ]);
 });
 
 test("creates the feature branch from main", async () => {
@@ -913,6 +1019,7 @@ test("retries an implementer's missing result in its session, and drains the sto
     kind: "retried",
     story: "ledger",
     retry: { session: SESSION, problem: { kind: "missing" }, retriesLeft: 1 },
+    settings: DEFAULT_CONFIG.steps.implementer,
   });
   expect(result).toMatchObject({
     storyRuns: [
@@ -1070,7 +1177,12 @@ test("reports each result retry as it starts, and the step's end with the commit
         event.kind === "step-ended",
     ),
   ).toEqual([
-    { kind: "step-started", story: ledger, step: "implementer" },
+    {
+      kind: "step-started",
+      story: ledger,
+      step: "implementer",
+      settings: DEFAULT_CONFIG.steps.implementer,
+    },
     {
       kind: "result-retry-started",
       story: ledger,
@@ -1124,7 +1236,12 @@ test("reports each story run and step as it starts and ends, and an earlier stor
       story: ledger,
       storyBranch: "story/accounting/ledger",
     },
-    { kind: "step-started", story: ledger, step: "implementer" },
+    {
+      kind: "step-started",
+      story: ledger,
+      step: "implementer",
+      settings: DEFAULT_CONFIG.steps.implementer,
+    },
     {
       kind: "step-ended",
       story: ledger,
@@ -1148,7 +1265,12 @@ test("reports each story run and step as it starts and ends, and an earlier stor
       storyBranch: "story/accounting/report",
       keptAs: "story/accounting/report-attempt-1",
     },
-    { kind: "step-started", story: report, step: "implementer" },
+    {
+      kind: "step-started",
+      story: report,
+      step: "implementer",
+      settings: DEFAULT_CONFIG.steps.implementer,
+    },
     {
       kind: "step-ended",
       story: report,
@@ -1305,8 +1427,9 @@ function asks(question: string): AgentCallOutcome<ImplementerResult> {
 }
 
 /**
- * Drains the accounting feature. Unless the test gives its own, the tracker
- * holds one ready story, git holds main, and drain has no sandbox.
+ * Drains the accounting feature. Unless the test gives its own, the config
+ * sets nothing, the tracker holds one ready story, git holds main, and drain
+ * has no sandbox.
  */
 function drain(
   deps: Partial<Parameters<typeof drainFeature>[1]>,
@@ -1315,6 +1438,7 @@ function drain(
   return drainFeature(
     "accounting",
     {
+      config: new FakeConfigSource(),
       tracker: new FakeTracker([feature([story(1, "ledger", "ready")])]),
       git: new FakeGit(),
       agentRunner: undefined,

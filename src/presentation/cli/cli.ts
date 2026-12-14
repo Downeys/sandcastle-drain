@@ -115,8 +115,12 @@ function eventText(event: DrainFeatureEvent): string {
       return lines([
         `${event.story.id}: kept its earlier story branch as ${event.keptAs}`,
       ]);
-    case "step-started":
-      return lines([`${event.story.id}: ${event.step} started`]);
+    case "step-started": {
+      const { model, effort } = event.settings;
+      return lines([
+        `${event.story.id}: ${event.step} started (${model}, effort ${effort})`,
+      ]);
+    }
     case "result-retry-started":
       return lines([
         `${event.story.id}: ${event.step} returned no valid result, retry ${event.retry} of ${event.retries}`,

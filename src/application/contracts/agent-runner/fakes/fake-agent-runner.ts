@@ -1,5 +1,6 @@
 import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
+import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
 import type { AgentRunner } from "../agent-runner.ts";
 import type { ImplementerInput } from "../types/implementer-input.ts";
 import type { ResultRetry } from "../types/result-retry.ts";
@@ -33,11 +34,13 @@ type FakeAgentRunnerCall =
       readonly kind: "implemented";
       readonly story: string;
       readonly input: ImplementerInput;
+      readonly settings: StepSettings;
     }
   | {
       readonly kind: "retried";
       readonly story: string;
       readonly retry: ResultRetry;
+      readonly settings: StepSettings;
     }
   | { readonly kind: "closed"; readonly story: string };
 
@@ -76,12 +79,22 @@ export class FakeAgentRunner implements AgentRunner {
     return {
       kind: "opened",
       sandbox: {
-        runImplementer: async (input) => {
-          this.#calls.push({ kind: "implemented", story: story.id, input });
+        runImplementer: async (input, settings) => {
+          this.#calls.push({
+            kind: "implemented",
+            story: story.id,
+            input,
+            settings,
+          });
           return replay(scripted.implementer);
         },
-        retryImplementer: async (retry) => {
-          this.#calls.push({ kind: "retried", story: story.id, retry });
+        retryImplementer: async (retry, settings) => {
+          this.#calls.push({
+            kind: "retried",
+            story: story.id,
+            retry,
+            settings,
+          });
           const next = retries.shift();
           if (next === undefined) {
             throw new Error(

@@ -7,19 +7,55 @@ type SkipReason = Extract<
   DrainFeatureEvent,
   { kind: "story-skipped" }
 >["reason"];
+type StepSettings = Extract<
+  DrainFeatureEvent,
+  { kind: "step-started" }
+>["settings"];
 type StoryRunOutcome = Extract<
   DrainFeatureEvent,
   { kind: "story-run-ended" }
 >["outcome"];
 
 const LEDGER = { id: "ledger", title: "Record every agent call" };
+/** The implementer's step settings when the config sets none. */
+const SETTINGS: StepSettings = {
+  model: "claude-opus-5-5",
+  effort: "xhigh",
+  compactAt: 200_000,
+};
 const STORY_BRANCH = "story/accounting/ledger";
 const REASON =
   "the implementer's work isn't all on the host: the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox";
 
+test("says which model and effort a step starts with", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "step-started",
+      story: LEDGER,
+      step: "implementer",
+      settings: {
+        model: "claude-sonnet-5-5",
+        effort: "max",
+        maxTurns: 40,
+        maxBudgetUsd: 2.5,
+        compactAt: 250_000,
+      },
+    },
+  ]);
+
+  expect(stdout[0]).toBe(
+    "ledger: implementer started (claude-sonnet-5-5, effort max)",
+  );
+});
+
 test("says when drain retries an implementer's result, and how many retries a step gets", async () => {
   const events: readonly DrainFeatureEvent[] = [
-    { kind: "step-started", story: LEDGER, step: "implementer" },
+    {
+      kind: "step-started",
+      story: LEDGER,
+      step: "implementer",
+      settings: SETTINGS,
+    },
     {
       kind: "result-retry-started",
       story: LEDGER,
@@ -55,7 +91,7 @@ test("says when drain retries an implementer's result, and how many retries a st
   });
 
   expect(stdout.join("").split("\n").slice(0, 3)).toEqual([
-    "ledger: implementer started",
+    "ledger: implementer started (claude-opus-5-5, effort xhigh)",
     "ledger: implementer returned no valid result, retry 1 of 2",
     "ledger: implementer returned done, with 1 commit",
   ]);
@@ -63,7 +99,12 @@ test("says when drain retries an implementer's result, and how many retries a st
 
 test("says when a story's implementer ended out of step with the host, and why the story needs a human", async () => {
   const events: readonly DrainFeatureEvent[] = [
-    { kind: "step-started", story: LEDGER, step: "implementer" },
+    {
+      kind: "step-started",
+      story: LEDGER,
+      step: "implementer",
+      settings: SETTINGS,
+    },
     {
       kind: "step-ended",
       story: LEDGER,
@@ -113,7 +154,7 @@ test("says when a story's implementer ended out of step with the host, and why t
   }).toEqual({
     exitCode: 0,
     stdout: [
-      "ledger: implementer started",
+      "ledger: implementer started (claude-opus-5-5, effort xhigh)",
       "ledger: implementer ended out of step with the host",
       `ledger: needs a human: ${REASON} (see ${STORY_BRANCH})`,
       "Accounting: 0 drained, 1 needs a human, on feature/accounting",

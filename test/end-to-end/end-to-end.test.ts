@@ -134,12 +134,12 @@ test(
       "  report  Sum up a drain",
       "  total   Total each story's tokens",
       "ledger: started on story/accounting/ledger",
-      "ledger: implementer started",
+      "ledger: implementer started (claude-opus-5-5, effort xhigh)",
       "ledger: implementer returned no valid result, retry 1 of 2",
       "ledger: implementer returned done, with 1 commit",
       "ledger: drained",
       "report: started on story/accounting/report",
-      "report: implementer started",
+      "report: implementer started (claude-opus-5-5, effort xhigh)",
       "report: implementer returned needs-human",
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
       "total: skipped: it depends on report, which needs a human",
@@ -266,6 +266,51 @@ test(
     expect(await storyFiles(repo)).toEqual(filesAfterFirst);
     expect(await stub.invocations()).toHaveLength(calls);
     expect(await untouched(repo)).toEqual(before);
+  },
+  DRAIN_TIMEOUT,
+);
+
+test(
+  "stops before any story, naming each key and its problem, when config.yaml is invalid",
+  async () => {
+    const stories = {
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    };
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      ...stories,
+    });
+    await commitOn(repo, "main", {
+      ".sandcastle-drain/config.yaml": [
+        "steps:",
+        "  implementer:",
+        "    compactAt: 50000",
+        "  security:",
+        "    effort: extreme",
+        "",
+      ].join("\n"),
+    });
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect(run).toEqual({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        "drain can't run accounting:\n" +
+        "  .sandcastle-drain/config.yaml: steps.implementer.compactAt is 50000, but Claude Code ignores a compactAt under 100000 tokens\n" +
+        '  .sandcastle-drain/config.yaml: steps.security.effort is "extreme", which isn\'t one of low, medium, high, xhigh, max\n',
+    });
+    expect(await repo.git("branch", "--list", "feature/*")).toBe("");
+    expect(await repo.git("branch", "--list", "story/*")).toBe("");
+    expect(await storyFiles(repo)).toEqual(stories);
+    expect(await stub.invocations()).toEqual([]);
   },
   DRAIN_TIMEOUT,
 );
@@ -526,7 +571,7 @@ async function repoWithFeature(
 
 /**
  * Commits files on a branch, cut from main if it's missing, and checks main
- * out again. Returns the commit.
+ * out again. A file's name is its POSIX path in the repo. Returns the commit.
  */
 async function commitOn(
   repo: ScratchRepo,
@@ -540,7 +585,9 @@ async function commitOn(
     ...(exists ? [branch] : ["--create", branch, "main"]),
   );
   for (const [name, text] of Object.entries(files)) {
-    await writeFile(path.join(repo.path, name), text);
+    const file = path.join(repo.path, ...name.split("/"));
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
   }
   await repo.git("add", "--", ...Object.keys(files));
   await repo.git("commit", "--quiet", "--message", `Change ${branch}`);

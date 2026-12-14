@@ -9,6 +9,7 @@ import { RUNS_FOLDER } from "./infrastructure/sandcastle-agent-runner/constants/
 import { SandcastleAgentRunner } from "./infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import type { SandboxProviderFactory } from "./infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
 import { gitConfigEntries } from "./infrastructure/sandcastle-agent-runner/utils/git-config-entries.ts";
+import { YamlConfigSource } from "./infrastructure/yaml-config-source/yaml-config-source.ts";
 import { runCli } from "./presentation/cli/cli.ts";
 
 /**
@@ -29,6 +30,7 @@ export async function main(
   );
 
   const root = process.cwd();
+  const config = new YamlConfigSource({ root });
   const tracker = new LocalTracker({ root, now: () => new Date() });
   const git = new HostGit({ root });
   const agentRunner =
@@ -42,7 +44,7 @@ export async function main(
 
   return runCli(argv, {
     drainFeature: (feature, onEvent) =>
-      drainFeature(feature, { tracker, git, agentRunner }, onEvent),
+      drainFeature(feature, { config, tracker, git, agentRunner }, onEvent),
     stdout: process.stdout,
     stderr: process.stderr,
   });

@@ -10,6 +10,7 @@ import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
+import type { StepSettings } from "../../../src/domain/step-settings/step-settings.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
@@ -87,6 +88,13 @@ const LEDGER_STORY = "Record every agent call in the ledger";
 
 /** The session the ledger story's implementer reports. */
 const LEDGER_SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000001";
+
+/** The implementer's step settings, unless a test gives its own. */
+const SETTINGS: StepSettings = {
+  model: "claude-stub-5",
+  effort: "high",
+  compactAt: 200_000,
+};
 
 const implementations: readonly Implementation[] = [
   {
@@ -750,7 +758,7 @@ describe("SandcastleAgentRunner, after each agent call", () => {
       if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
       let ignoredStayed: boolean;
       try {
-        await opening.sandbox.runImplementer(input);
+        await opening.sandbox.runImplementer(input, SETTINGS);
         ignoredStayed = existsSync(
           path.join(sandboxProvider.root, "s", "ledger", "repo", IGNORED),
         );
@@ -836,8 +844,8 @@ describe("SandcastleAgentRunner, after each agent call", () => {
       if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
       let second: AgentCallOutcome<ImplementerResult>;
       try {
-        await opening.sandbox.runImplementer(input);
-        second = await opening.sandbox.runImplementer(input);
+        await opening.sandbox.runImplementer(input, SETTINGS);
+        second = await opening.sandbox.runImplementer(input, SETTINGS);
       } finally {
         await opening.sandbox.close();
       }
@@ -887,7 +895,7 @@ describe("SandcastleAgentRunner, after a failed agent call", () => {
       let call: AgentCallOutcome<ImplementerResult>;
       let storyBranchChanges: string;
       try {
-        call = await opening.sandbox.runImplementer(input);
+        call = await opening.sandbox.runImplementer(input, SETTINGS);
         storyBranchChanges = await repo.git(
           "diff",
           "--name-only",
@@ -1188,6 +1196,7 @@ const IGNORED = "node_modules/pkg/index.js";
 async function implementOnce(
   runner: AgentRunner,
   implementerInput: ImplementerInput,
+  settings: StepSettings = SETTINGS,
 ): Promise<AgentCallOutcome<ImplementerResult>> {
   const opening = await runner.openSandbox({
     id: "ledger",
@@ -1195,7 +1204,7 @@ async function implementOnce(
   });
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
-    return await opening.sandbox.runImplementer(implementerInput);
+    return await opening.sandbox.runImplementer(implementerInput, settings);
   } finally {
     await opening.sandbox.close();
   }
@@ -1208,6 +1217,7 @@ async function implementOnce(
 async function implementAndRetry(
   runner: AgentRunner,
   retriesLeft: number,
+  settings: StepSettings = SETTINGS,
 ): Promise<{
   first: Extract<AgentCallOutcome<ImplementerResult>, { kind: "no-result" }>;
   retry: AgentCallOutcome<ImplementerResult>;
@@ -1218,13 +1228,12 @@ async function implementAndRetry(
   });
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
-    const first = await opening.sandbox.runImplementer(input);
+    const first = await opening.sandbox.runImplementer(input, settings);
     if (first.kind !== "no-result") throw new Error(JSON.stringify(first));
-    const retry = await opening.sandbox.retryImplementer({
-      session: first.session,
-      problem: first.problem,
-      retriesLeft,
-    });
+    const retry = await opening.sandbox.retryImplementer(
+      { session: first.session, problem: first.problem, retriesLeft },
+      settings,
+    );
     return { first, retry };
   } finally {
     await opening.sandbox.close();
