@@ -226,6 +226,8 @@ function callText(
     }
     case "failed":
       return "failed";
+    case "ended-early":
+      return `ended early (${call.terminalReason})`;
     case "no-result":
       return "returned no valid result";
     case "out-of-step":

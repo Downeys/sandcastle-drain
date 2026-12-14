@@ -118,6 +118,10 @@ _Avoid_: agent run, turn
 The model, effort, turn limit, budget and compaction window that every agent call of one step runs with.
 _Avoid_: agent options, step config
 
+**Early end**:
+An agent call that Claude Code stopped before its agent finished, such as at its step's turn limit or budget. Its story needs a human.
+_Avoid_: timeout, abort
+
 **Session**:
 An agent's conversation with its model, kept in its story's Claude folder, which a later agent call can resume.
 _Avoid_: conversation, thread, chat

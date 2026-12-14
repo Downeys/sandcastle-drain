@@ -496,6 +496,33 @@ test("a story whose feature branch was checked out while it ran needs a human, w
   });
 });
 
+test("a story whose implementer's agent call ended early needs a human, who learns why in its drain note, and the story that depends on it is skipped", async () => {
+  const ledger = story(1, "ledger", "ready");
+  const report = story(2, "report", "ready", ["ledger"]);
+  const tracker = new FakeTracker([feature([ledger, report])]);
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens({ kind: "ended-early", terminalReason: "max_turns" }),
+  });
+
+  const result = await drain({ tracker, agentRunner });
+
+  const reason =
+    "the implementer's agent call ended early (max_turns): it reached its maxTurns limit";
+  expect(result).toMatchObject({
+    storyRuns: [
+      { story: { id: "ledger" }, outcome: { kind: "needs-human", reason } },
+    ],
+    skipped: [{ story: { id: "report" } }],
+  });
+  expect(statusesOf(tracker, [ledger, report])).toEqual([
+    "needs-human",
+    "ready",
+  ]);
+  expect(tracker.notesOf(ledger.source)).toEqual([
+    `Needs a human: ${reason} (see story/accounting/ledger)`,
+  ]);
+});
+
 test("drains a story whose implementer is done, and carries on past one that needs a human", async () => {
   const agentRunner = new FakeAgentRunner({
     ledger: opens(asks("Which currency should totals use?")),

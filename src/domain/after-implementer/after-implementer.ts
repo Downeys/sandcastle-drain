@@ -16,6 +16,11 @@ export function afterImplementer(
   if (call.kind === "failed") {
     return needsHuman(`the implementer's agent call failed: ${call.reason}`);
   }
+  if (call.kind === "ended-early") {
+    return needsHuman(
+      `the implementer's agent call ended early (${call.terminalReason})${whyEndedEarly(call)}`,
+    );
+  }
   if (call.kind === "no-result") return needsHuman(problemText(call.problem));
   if (call.kind === "out-of-step") {
     return needsHuman(
@@ -63,6 +68,23 @@ function problemText(problem: ResultProblem): string {
       throw new Error(
         `A result problem of an unknown kind: ${JSON.stringify(problem satisfies never)}`,
       );
+  }
+}
+
+/** What an early end's reason means for its step, after a colon. */
+function whyEndedEarly({
+  terminalReason,
+  detail,
+}: Extract<AgentCallOutcome<unknown>, { kind: "ended-early" }>): string {
+  switch (terminalReason) {
+    case "max_turns":
+      return ": it reached its maxTurns limit";
+    case "budget_exhausted":
+      return ": it reached its maxBudgetUsd limit";
+    case "rapid_refill_breaker":
+      return ": its context refilled right after each compaction, so its compactAt may be too small for its tool output";
+    default:
+      return detail === undefined ? "" : `: ${detail}`;
   }
 }
 

@@ -13,6 +13,18 @@ export type AgentCallOutcome<R> =
     }
   /** The call exited non-zero, reported an error, or went silent. */
   | { readonly kind: "failed"; readonly reason: string }
+  /**
+   * An early end (GLOSSARY.md): Claude Code stopped the call before its agent
+   * finished, such as at its step's turn limit or budget. Its commits reach
+   * the story branch on the host as a failed call's do.
+   */
+  | {
+      readonly kind: "ended-early";
+      /** Why, as the call's `result` event gives it, such as `max_turns`. */
+      readonly terminalReason: string;
+      /** The `result` event's text, on one line, if it has any. */
+      readonly detail?: string;
+    }
   | {
       readonly kind: "no-result";
       readonly problem: ResultProblem;

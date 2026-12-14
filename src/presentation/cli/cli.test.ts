@@ -164,6 +164,19 @@ test("says when a story's implementer ended out of step with the host, and why t
   });
 });
 
+test("says when a step's agent call ended early, and why", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "implementer",
+      call: { kind: "ended-early", terminalReason: "max_turns" },
+    },
+  ]);
+
+  expect(stdout[0]).toBe("ledger: implementer ended early (max_turns)");
+});
+
 const TOTAL = { id: "total", title: "Total each story's tokens" };
 const REPORT = { id: "report", title: "Sum up a drain" };
 const BUDGET = { id: "budget", title: "Set a budget" };
