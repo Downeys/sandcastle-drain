@@ -1,6 +1,6 @@
 // The Git contract's suite (.claude/rules/testing.md): every git cuts
 // branches the same way.
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { FakeGit } from "../../../src/application/contracts/git/fakes/fake-git.ts";
@@ -9,9 +9,18 @@ import { HostGit } from "../../../src/infrastructure/host-git/host-git.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
 
-/** A repo as a test arranges it, and a way to see where its branches point. */
+/** A repo as a test arranges it, and ways to see its history. */
 type Arranged = {
   readonly git: Git;
+  /**
+   * Commits these files, by their paths with `/`, on top of a branch, after
+   * cutting the branch from the base branch if it's missing. Returns the
+   * commit.
+   */
+  readonly commit: (
+    branch: string,
+    files: Readonly<Record<string, string>>,
+  ) => Promise<string>;
   /** The commit a branch points at, or undefined if there's no such branch. */
   readonly tipOf: (branch: string) => Promise<string | undefined>;
 };
@@ -19,36 +28,32 @@ type Arranged = {
 type Implementation = {
   readonly name: string;
   /**
-   * A repo with these branches. Each branch after the first is one commit
-   * ahead of the first, so no two branches point at the same commit.
+   * A repo whose base branch, `main` unless the test names another, holds one
+   * commit.
    */
-  readonly arrange: (
-    branches: readonly [string, ...string[]],
-  ) => Promise<Arranged>;
+  readonly arrange: (base?: string) => Promise<Arranged>;
 };
 
 const implementations: readonly Implementation[] = [
   {
     name: "FakeGit",
-    arrange: async (branches) => {
-      const git = new FakeGit(
-        Object.fromEntries(
-          branches.map((branch, index) => [branch, `c${index}`]),
-        ),
-      );
-      return { git, tipOf: async (branch) => git.tipOf(branch) };
+    arrange: async (base) => {
+      const git = new FakeGit(base === undefined ? {} : { base });
+      return {
+        git,
+        commit: async (branch, files) => git.commit(branch, files),
+        tipOf: async (branch) => git.tipOf(branch),
+      };
     },
   },
   {
     name: "HostGit",
-    arrange: async ([first, ...others]) => {
+    arrange: async (base = "main") => {
       const repo = await createScratchRepo();
-      if (first !== "main") await repo.git("branch", "-m", "main", first);
-      for (const [index, branch] of others.entries()) {
-        await repo.git("branch", branch, await commitOnTop(repo, index));
-      }
+      if (base !== "main") await repo.git("branch", "-m", "main", base);
       return {
         git: new HostGit({ root: repo.path }),
+        commit: (branch, files) => commitFiles(repo, base, branch, files),
         tipOf: (branch) => branchTip(repo, branch),
       };
     },
@@ -57,7 +62,7 @@ const implementations: readonly Implementation[] = [
 
 describe.each(implementations)("$name", ({ arrange }) => {
   test("cuts a new branch from the tip of another", async () => {
-    const { git, tipOf } = await arrange(["main"]);
+    const { git, tipOf } = await arrange();
 
     const creation = await git.createBranch("feature/accounting", "main");
 
@@ -66,8 +71,8 @@ describe.each(implementations)("$name", ({ arrange }) => {
   });
 
   test("leaves a branch that exists as it is", async () => {
-    const { git, tipOf } = await arrange(["main", "feature/accounting"]);
-    const before = await tipOf("feature/accounting");
+    const { git, commit, tipOf } = await arrange();
+    const before = await commit("feature/accounting", { "ledger.txt": "1\n" });
 
     const creation = await git.createBranch("feature/accounting", "main");
 
@@ -76,7 +81,7 @@ describe.each(implementations)("$name", ({ arrange }) => {
   });
 
   test("cuts nothing from a branch that isn't there", async () => {
-    const { git, tipOf } = await arrange(["trunk"]);
+    const { git, tipOf } = await arrange("trunk");
 
     const creation = await git.createBranch("feature/accounting", "main");
 
@@ -85,7 +90,8 @@ describe.each(implementations)("$name", ({ arrange }) => {
   });
 
   test("cuts a branch whose name has slashes from another such branch", async () => {
-    const { git, tipOf } = await arrange(["main", "feature/accounting"]);
+    const { git, commit, tipOf } = await arrange();
+    await commit("feature/accounting", { "ledger.txt": "1\n" });
 
     const creation = await git.createBranch(
       "story/accounting/ledger",
@@ -148,16 +154,37 @@ describe("HostGit, at the edge", () => {
   });
 });
 
-/** A new commit on top of the first, the index-th, which no branch holds yet. */
-async function commitOnTop(repo: ScratchRepo, index: number): Promise<string> {
-  return repo.git(
-    "commit-tree",
-    "HEAD^{tree}",
-    "-p",
-    "HEAD",
-    "-m",
-    `commit ${index + 1}`,
+/**
+ * Commits files on a branch through the scratch repo's working tree, then
+ * checks the base branch out again.
+ */
+async function commitFiles(
+  repo: ScratchRepo,
+  base: string,
+  branch: string,
+  files: Readonly<Record<string, string>>,
+): Promise<string> {
+  const exists = (await branchTip(repo, branch)) !== undefined;
+  await repo.git(
+    "switch",
+    "--quiet",
+    ...(exists ? [branch] : ["--create", branch, base]),
   );
+  for (const [file, text] of Object.entries(files)) {
+    const target = path.join(repo.path, ...file.split("/"));
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, text);
+  }
+  await repo.git("add", "--", ...Object.keys(files));
+  await repo.git(
+    "commit",
+    "--quiet",
+    "--message",
+    `Change ${Object.keys(files).join(", ")}`,
+  );
+  const tip = await repo.git("rev-parse", "HEAD");
+  await repo.git("switch", "--quiet", base);
+  return tip;
 }
 
 async function branchTip(
