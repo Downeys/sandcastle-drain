@@ -168,6 +168,26 @@ test(
 );
 
 test(
+  "a sandbox hands each command it runs to onExec, as it was given",
+  async () => {
+    const commands: string[] = [];
+    const { sandbox } = await openStorySandbox(
+      { calls: [] },
+      { onExec: (command) => commands.push(command) },
+    );
+
+    await sandbox.exec("printf 'it''s'");
+    await sandbox.exec("printf two\nprintf three");
+
+    expect(commands.slice(-2)).toEqual([
+      "printf 'it''s'",
+      "printf two\nprintf three",
+    ]);
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
   "a sandbox command reports its own exit code, output and errors",
   async () => {
     const { sandbox } = await openStorySandbox({ calls: [] });
@@ -346,7 +366,10 @@ const isInside = (folder: string, target: string | undefined): boolean => {
 };
 
 /** Opens a sandbox on a new story branch of a scratch repo, with the stub as its `claude`. */
-async function openStorySandbox(script: Script): Promise<{
+async function openStorySandbox(
+  script: Script,
+  { onExec }: { readonly onExec?: (command: string) => void } = {},
+): Promise<{
   repo: ScratchRepo;
   stub: StubClaude;
   provider: TestSandboxProvider;
@@ -357,6 +380,7 @@ async function openStorySandbox(script: Script): Promise<{
   const provider = await createTestSandboxProvider({
     root: await tempFolder("drain-root-"),
     stubBinDir: stub.binDir,
+    ...(onExec === undefined ? {} : { onExec }),
   });
 
   const sandbox = await createSandbox({

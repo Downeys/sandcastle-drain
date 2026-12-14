@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
   claudeCode,
   createSandbox,
+  type AgentProvider,
   type Sandbox,
   type SandboxRunResult,
 } from "@ai-hero/sandcastle";
@@ -12,20 +13,65 @@ import type { AgentRunner } from "../../application/contracts/agent-runner/agent
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { Step } from "../../domain/drain-event/types/step.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
+import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
+import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
+import { RUNS_FOLDER } from "./constants/runs-folder.ts";
 import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts";
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
+import { asAgentCall } from "./utils/as-agent-call.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
+import { withCleanTree } from "./utils/with-clean-tree.ts";
 
 // Story 08 makes each step's model a setting.
 const IMPLEMENTER_MODEL = "claude-opus-5-5";
 
-/** sandcastle's folder in the target repo, as info/exclude names it. */
-const SANDCASTLE_FOLDER = ".sandcastle/";
+/**
+ * The folders in the target repo that drain's sandboxes write to, as
+ * info/exclude names them: sandcastle's, and drain's logs.
+ */
+const EXCLUDED_FOLDERS = [".sandcastle/", `${RUNS_FOLDER}/`];
 
 /** The most of an error's message that a failed agent call's reason keeps. */
 const REASON_LENGTH = 300;
+
+/**
+ * Prints the patch that drain's clean-tree wrapper saved in the sandbox, in
+ * base64, and removes it. Providers decode a command's output as UTF-8, and
+ * base64 keeps a patch's bytes exact. Plain `base64`, since macOS's has no
+ * `-w`, and Node skips the line breaks.
+ */
+const COLLECT_LEFTOVERS = `drain_patch="$(git rev-parse --absolute-git-dir)/${LEFTOVERS_FILE}" || exit 1
+if [ -f "$drain_patch" ]; then base64 < "$drain_patch" && rm -f "$drain_patch"; fi`;
+
+/** sandcastle's errors for a sync to the host that failed. */
+const SYNC_ERRORS = ["SyncError", "SyncOutPathError"];
+
+/** How many characters of a tree's id a reason gives. */
+const SHORT_ID = 7;
+
+/** A story's open sandbox, and what the runner keeps about it. */
+type OpenSandbox = {
+  readonly sandbox: Sandbox;
+  /** The target repo. */
+  readonly root: string;
+  /** The story branch. */
+  readonly branch: string;
+  /** The commit at `HEAD` in the sandbox when it opened. */
+  readonly openingHead: string;
+  /** The story run's logs folder. */
+  readonly logs: string;
+  /** How many agent calls the sandbox has run so far. */
+  calls: number;
+};
+
+/** What an agent call came to, before drain reads its result. */
+type AgentCall =
+  | { readonly kind: "ran"; readonly run: SandboxRunResult }
+  | { readonly kind: "failed"; readonly reason: string }
+  | { readonly kind: "out-of-step"; readonly reason: string };
 
 /**
  * Runs a story's agents through sandcastle (ADR 0001), each story in a
@@ -35,24 +81,32 @@ const REASON_LENGTH = 300;
 export class SandcastleAgentRunner implements AgentRunner {
   readonly #root: string;
   readonly #sandboxProvider: SandboxProviderFactory;
+  readonly #logs: string;
   #excluded: Promise<void> | undefined;
 
   constructor({
     root,
     sandboxProvider,
+    logs,
   }: {
     readonly root: string;
     readonly sandboxProvider: SandboxProviderFactory;
+    /**
+     * The drain's logs folder, which holds a folder for each story run's
+     * logs. It's made when a log is first written.
+     */
+    readonly logs: string;
   }) {
     this.#root = root;
     this.#sandboxProvider = sandboxProvider;
+    this.#logs = logs;
   }
 
   readonly openSandbox = async (story: {
     readonly id: string;
     readonly branch: string;
   }): Promise<SandboxOpening> => {
-    this.#excluded ??= excludeSandcastleFolder(this.#root);
+    this.#excluded ??= excludeFolders(this.#root, EXCLUDED_FOLDERS);
     await this.#excluded;
     let sandbox: Sandbox;
     try {
@@ -72,10 +126,26 @@ export class SandcastleAgentRunner implements AgentRunner {
       }
       throw error;
     }
+    let openingHead: string;
+    try {
+      openingHead = await headOf(sandbox);
+    } catch (error) {
+      // A sandbox that can't read its HEAD is broken.
+      await sandbox.close();
+      throw error;
+    }
+    const open: OpenSandbox = {
+      sandbox,
+      root: this.#root,
+      branch: story.branch,
+      openingHead,
+      logs: path.join(this.#logs, story.id),
+      calls: 0,
+    };
     return {
       kind: "opened",
       sandbox: {
-        runImplementer: (input) => runImplementer(sandbox, input),
+        runImplementer: (input) => runImplementer(open, input),
         close: async () => {
           await sandbox.close();
         },
@@ -85,11 +155,15 @@ export class SandcastleAgentRunner implements AgentRunner {
 }
 
 /**
- * Adds `.sandcastle/` to the target repo's info/exclude, unless it's there
- * (ADR 0003). sandcastle keeps its worktrees, logs and patches in that
- * folder, and keeps a worktree whose status isn't clean when it closes.
+ * Adds each folder to the target repo's info/exclude, unless it's there
+ * (ADR 0003), so the repo's status stays clean. sandcastle keeps its
+ * worktrees, logs and patches in `.sandcastle/`, and keeps a worktree whose
+ * status isn't clean when it closes. drain keeps its logs in its runs folder.
  */
-async function excludeSandcastleFolder(root: string): Promise<void> {
+async function excludeFolders(
+  root: string,
+  folders: readonly string[],
+): Promise<void> {
   const { stdout } = await promisify(execFile)(
     "git",
     ["rev-parse", "--git-path", "info/exclude"],
@@ -103,33 +177,30 @@ async function excludeSandcastleFolder(root: string): Promise<void> {
     }
     throw error;
   });
-  if (text.split("\n").some((line) => line.trim() === SANDCASTLE_FOLDER)) {
-    return;
-  }
+  const lines = new Set(text.split("\n").map((line) => line.trim()));
+  const missing = folders.filter((folder) => !lines.has(folder));
+  if (missing.length === 0) return;
   const newline = text === "" || text.endsWith("\n") ? "" : "\n";
-  await appendFile(file, `${newline}${SANDCASTLE_FOLDER}\n`);
+  await appendFile(
+    file,
+    `${newline}${missing.map((folder) => `${folder}\n`).join("")}`,
+  );
 }
 
 async function runImplementer(
-  sandbox: Sandbox,
+  open: OpenSandbox,
   input: ImplementerInput,
 ): Promise<AgentCallOutcome<ImplementerResult>> {
   // An inline prompt reaches the agent as it is. A prompt file would have
   // sandcastle fill {{KEY}}s and run !`commands` in the story's text.
   const prompt = await implementerPrompt(input);
-  let run: SandboxRunResult;
-  try {
-    run = await sandbox.run({
-      agent: claudeCode(IMPLEMENTER_MODEL),
-      prompt,
-      name: "implementer",
-    });
-  } catch (error) {
-    if (isTagged(error, ["AgentError", "AgentIdleTimeoutError"])) {
-      return { kind: "failed", reason: oneLine(error.message) };
-    }
-    throw error;
-  }
+  const call = await agentCall(open, {
+    agent: asAgentCall(withCleanTree(claudeCode(IMPLEMENTER_MODEL))),
+    prompt,
+    step: "implementer",
+  });
+  if (call.kind !== "ran") return call;
+  const { run } = call;
 
   const parsed = parseTagged(
     run.stdout,
@@ -156,6 +227,234 @@ async function runImplementer(
         `A tagged result of an unknown kind: ${JSON.stringify(parsed satisfies never)}`,
       );
   }
+}
+
+/**
+ * Runs one agent call in the story's sandbox, and checks that the story
+ * branch on the host then holds what the sandbox holds (ADR 0003). The agent
+ * must be wrapped in `withCleanTree`.
+ *
+ * 1. What the agent left uncommitted goes in the story run's logs, as
+ *    `<n>-<step>.uncommitted.patch`.
+ * 2. sandcastle brings commits back only after a call succeeds, so after a
+ *    call that fails, a run that does nothing brings them back.
+ * 3. The tree of the story branch on the host must match the tree at `HEAD`
+ *    in the sandbox. sandcastle's sync can fail without an error.
+ * 4. If the host is out of step, the sandbox's commits since it opened go in
+ *    the logs as `<n>-<step>.sandbox-commits.patch`, and the reason names
+ *    that file. Out of step wins over the call's own outcome.
+ */
+async function agentCall(
+  open: OpenSandbox,
+  {
+    agent,
+    prompt,
+    step,
+  }: {
+    readonly agent: AgentProvider;
+    readonly prompt: string;
+    readonly step: Step;
+  },
+): Promise<AgentCall> {
+  open.calls += 1;
+  const call = `${open.calls}-${step}`;
+  let outcome: AgentCall;
+  try {
+    outcome = {
+      kind: "ran",
+      run: await open.sandbox.run({ agent, prompt, name: step }),
+    };
+  } catch (error) {
+    if (isTagged(error, ["AgentError", "AgentIdleTimeoutError"])) {
+      outcome = { kind: "failed", reason: oneLine(error.message) };
+    } else if (isTagged(error, SYNC_ERRORS)) {
+      outcome = { kind: "out-of-step", reason: syncFailure(error) };
+    } else {
+      throw error;
+    }
+  }
+  // Right away, before a later run can overwrite the patch.
+  await collectLeftovers(open, `${call}.uncommitted.patch`);
+  if (outcome.kind === "failed") {
+    const failure = await bringBack(open);
+    // Files changed after the failed call's own clean-up, such as by a
+    // process it left running, are saved apart.
+    await collectLeftovers(open, `${call}.bring-back.uncommitted.patch`);
+    if (failure !== undefined) {
+      outcome = { kind: "out-of-step", reason: failure };
+    }
+  }
+  if (outcome.kind !== "out-of-step") {
+    const difference = await treeCheck(open);
+    if (difference !== undefined) {
+      outcome = { kind: "out-of-step", reason: difference };
+    }
+  }
+  if (outcome.kind === "out-of-step") {
+    const saved = await saveSandboxCommits(
+      open,
+      `${call}.sandbox-commits.patch`,
+    );
+    return { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` };
+  }
+  return outcome;
+}
+
+/**
+ * Brings a failed call's commits back with a run that does nothing, and
+ * returns why the host is out of step if that run fails.
+ */
+async function bringBack(open: OpenSandbox): Promise<string | undefined> {
+  try {
+    await open.sandbox.run({
+      agent: withCleanTree(BRING_BACK_AGENT),
+      prompt: "",
+      name: "bring-back",
+    });
+    return undefined;
+  } catch (error) {
+    if (isTagged(error, SYNC_ERRORS)) return syncFailure(error);
+    // Its clean-up failed, so sandcastle didn't sync.
+    if (isTagged(error, ["AgentError"])) {
+      return `the run that brings commits back failed: ${oneLine(error.message)}`;
+    }
+    throw error;
+  }
+}
+
+/** A failed sync of sandcastle's, by its error's first line. */
+function syncFailure(error: Error): string {
+  return `sandcastle's sync failed: ${oneLine(error.message.split("\n", 1)[0] ?? "")}`;
+}
+
+/**
+ * The tree check (ADR 0003): how the story branch on the host differs from
+ * `HEAD` in the sandbox, if their trees differ or the branch is gone.
+ */
+async function treeCheck(open: OpenSandbox): Promise<string | undefined> {
+  const host = await hostTree(open.root, open.branch);
+  if (host === undefined) return "the story branch is gone from the host";
+  const sandbox = await mustExec(
+    open.sandbox,
+    "git rev-parse --verify 'HEAD^{tree}'",
+    "read the tree at HEAD",
+  );
+  const sandboxTree = sandbox.trim();
+  if (host === sandboxTree) return undefined;
+  return `the story branch's tree is ${host.slice(0, SHORT_ID)} on the host and ${sandboxTree.slice(0, SHORT_ID)} in the sandbox`;
+}
+
+/** The tree of a branch on the host, or undefined if there's no such branch. */
+async function hostTree(
+  root: string,
+  branch: string,
+): Promise<string | undefined> {
+  try {
+    const { stdout } = await promisify(execFile)(
+      "git",
+      ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{tree}`],
+      { cwd: root },
+    );
+    return stdout.trim();
+  } catch (error) {
+    // --verify --quiet exits 1, and says nothing, for a ref that's missing.
+    if (error instanceof Error && "code" in error && error.code === 1) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Saves the sandbox's commits since it opened, as a `git format-patch`
+ * series in this file in the story run's logs. Returns a sentence that names
+ * the file relative to the target repo, or says there were no commits.
+ */
+async function saveSandboxCommits(
+  open: OpenSandbox,
+  file: string,
+): Promise<string> {
+  const series = Buffer.from(
+    await mustExec(
+      open.sandbox,
+      saveCommitsCommand(open.openingHead),
+      "save the commits",
+    ),
+    "base64",
+  );
+  if (series.length === 0) return "The sandbox made no commits since it opened";
+  await mkdir(open.logs, { recursive: true });
+  const saved = path.join(open.logs, file);
+  await writeFile(saved, series);
+  return `The sandbox's commits since it opened are in ${path.relative(open.root, saved)}`;
+}
+
+/**
+ * Prints the sandbox's commits since `from`, as a `git format-patch` series,
+ * in base64. The series goes to a file in the git dir first, since a pipe
+ * would hide format-patch's exit status.
+ */
+function saveCommitsCommand(from: string): string {
+  return `drain_git_dir="$(git rev-parse --absolute-git-dir)" || exit 1
+drain_series="$drain_git_dir/drain-sandbox-commits.patch"
+if ! git format-patch --stdout ${from}..HEAD > "$drain_series"; then rm -f "$drain_series"; exit 1; fi
+base64 < "$drain_series"
+drain_status=$?
+rm -f "$drain_series"
+exit "$drain_status"`;
+}
+
+/** The commit at `HEAD` in a sandbox that just opened. */
+async function headOf(sandbox: Sandbox): Promise<string> {
+  const head = (
+    await mustExec(sandbox, "git rev-parse HEAD", "read HEAD")
+  ).trim();
+  if (!/^[0-9a-f]{40,64}$/u.test(head)) {
+    throw new Error(
+      `drain read a HEAD that's no commit id in its sandbox: ${head}`,
+    );
+  }
+  return head;
+}
+
+/**
+ * A sandbox command's output. Throws if the command fails, since the sandbox
+ * is then broken.
+ */
+async function mustExec(
+  sandbox: Sandbox,
+  command: string,
+  purpose: string,
+): Promise<string> {
+  const { stdout, stderr, exitCode } = await sandbox.exec(command);
+  if (exitCode !== 0) {
+    throw new Error(
+      `drain couldn't ${purpose} in its sandbox: ${oneLine(stderr)}`,
+    );
+  }
+  return stdout;
+}
+
+/**
+ * Moves the patch that drain's clean-tree wrapper saved in the sandbox to
+ * this file in the story run's logs, if the agent left anything uncommitted.
+ * Throws if the sandbox can't hand it over.
+ */
+async function collectLeftovers(
+  open: OpenSandbox,
+  file: string,
+): Promise<void> {
+  const patch = Buffer.from(
+    await mustExec(
+      open.sandbox,
+      COLLECT_LEFTOVERS,
+      "collect what an agent left uncommitted",
+    ),
+    "base64",
+  );
+  if (patch.length === 0) return;
+  await mkdir(open.logs, { recursive: true });
+  await writeFile(path.join(open.logs, file), patch);
 }
 
 /**

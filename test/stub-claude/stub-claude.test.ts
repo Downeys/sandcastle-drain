@@ -457,6 +457,31 @@ test("a call leaves its uncommitted files behind, tracked edits and new files al
   });
 });
 
+test("a call leaves a file given in base64 with exactly those bytes, such as Latin-1 text", async () => {
+  const repo = await createScratchRepo();
+  // "café\n" in Latin-1, which isn't valid UTF-8.
+  const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+
+  await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Implement the story",
+          uncommitted: {
+            "notes/latin1.txt": { base64: latin1.toString("base64") },
+          },
+        },
+      ],
+    },
+    prompt: "Implement the story.",
+    cwd: repo.path,
+  });
+
+  expect(await readFile(path.join(repo.path, "notes", "latin1.txt"))).toEqual(
+    latin1,
+  );
+});
+
 test("calls that run in parallel each get the answer for their own text", async () => {
   const lenses = ["completeness", "conventions", "security", "UI/UX"];
   const stub = await installStubClaude({

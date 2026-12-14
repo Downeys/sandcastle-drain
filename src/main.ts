@@ -2,8 +2,10 @@
 // drain's composition root (ADR 0002): it builds the adapters and hands them
 // to the use cases.
 import { drainFeature } from "./application/drain-feature/drain-feature.ts";
+import path from "node:path";
 import { HostGit } from "./infrastructure/host-git/host-git.ts";
 import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
+import { RUNS_FOLDER } from "./infrastructure/sandcastle-agent-runner/constants/runs-folder.ts";
 import { SandcastleAgentRunner } from "./infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import type { SandboxProviderFactory } from "./infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
 import { gitConfigEntries } from "./infrastructure/sandcastle-agent-runner/utils/git-config-entries.ts";
@@ -32,7 +34,11 @@ export async function main(
   const agentRunner =
     sandboxProvider === undefined
       ? undefined
-      : new SandcastleAgentRunner({ root, sandboxProvider });
+      : new SandcastleAgentRunner({
+          root,
+          sandboxProvider,
+          logs: path.join(root, RUNS_FOLDER, drainId(new Date())),
+        });
 
   return runCli(argv, {
     drainFeature: (feature, onEvent) =>
@@ -40,6 +46,18 @@ export async function main(
     stdout: process.stdout,
     stderr: process.stderr,
   });
+}
+
+/**
+ * A drain's id: the UTC time it started, to the second, such as
+ * `2026-12-14T103205Z`, without the colons that Windows doesn't allow in a
+ * folder's name.
+ */
+function drainId(started: Date): string {
+  return started
+    .toISOString()
+    .replace(/\.\d+Z$/u, "Z")
+    .replaceAll(":", "");
 }
 
 if (import.meta.main) {

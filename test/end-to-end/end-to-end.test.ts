@@ -2,7 +2,7 @@
 // feature in a scratch repo through real sandcastle and host git, with the
 // stub `claude` and the test sandbox provider. Each story of the walking
 // skeleton extends it.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vitest";
@@ -35,6 +35,10 @@ test(
       "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
       "02-report.md": story("Sum up a drain", REPORT_TEXT),
     });
+    // A file stored with CRLF, which the ledger's implementer edits.
+    await commitOn(repo, "main", {
+      "totals.csv": "story,tokens\r\nledger,0\r\n",
+    });
     await pushToOrigin(repo);
     // A person's work in progress, which the drain mustn't touch.
     await writeFile(path.join(repo.path, "staged.txt"), "Staged.\n");
@@ -52,9 +56,13 @@ test(
               files: {
                 "ledger.txt": "one line per agent call\n",
                 "notes.txt": "Written on Windows.\r\nWith CRLF.\r\n",
+                "totals.csv": "story,tokens\r\nledger,120\r\n",
               },
             },
           ],
+          // Work the implementer didn't commit, which drain keeps in the
+          // story run's logs and off the feature branch.
+          uncommitted: { "scratch.txt": "Scratch work.\n" },
           stream: [
             {
               text: result({
@@ -131,6 +139,10 @@ test(
     expect(await repo.git("show", "feature/accounting:notes.txt")).toBe(
       "Written on Windows.\r\nWith CRLF.",
     );
+    // An edit to a file stored with CRLF kept its CRs.
+    expect(await repo.git("show", "feature/accounting:totals.csv")).toBe(
+      "story,tokens\r\nledger,120",
+    );
     expect(
       await repo.git("rev-list", "main..story/accounting/ledger"),
     ).toHaveLength(40);
@@ -149,7 +161,35 @@ test(
     )?.prompt;
     expect(reportPrompt).toContain(LEDGER_SUMMARY);
 
+    // The story run's logs hold what the implementer left uncommitted, in
+    // the drain's folder, named for the time it started.
+    const runs = path.join(repo.path, ".sandcastle-drain", "runs");
+    const drains = await readdir(runs);
+    expect(drains).toEqual([
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
+    ]);
+    const leftovers = await readFile(
+      path.join(
+        runs,
+        drains[0] ?? "",
+        "ledger",
+        "1-implementer.uncommitted.patch",
+      ),
+      "utf8",
+    );
+    expect(leftovers).toContain("diff --git a/scratch.txt b/scratch.txt");
+    expect(leftovers).toContain("+Scratch work.");
+    expect(
+      await repo.git(
+        "ls-tree",
+        "--name-only",
+        "feature/accounting",
+        "scratch.txt",
+      ),
+    ).toBe("");
+
     expect(await excluded(repo)).toContain(".sandcastle/");
+    expect(await excluded(repo)).toContain(".sandcastle-drain/runs/");
     expect(await repo.git("worktree", "list", "--porcelain")).not.toContain(
       ".sandcastle",
     );

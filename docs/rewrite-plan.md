@@ -64,6 +64,11 @@ The stage's stories are in [`docs/features/walking-skeleton/`](features/walking-
 
 Swap in real Claude, the Docker provider and the credential self-test. Then drain a tiny feature in a throwaway TypeScript repo.
 
+Two things story 05 leaves to this stage:
+
+- sandcastle doesn't stop the agent's process after an idle timeout. drain's Docker provider must stop it before the clean-up of the run that brings the commits back.
+- When its `git am` fails, sandcastle prints a recovery message to stderr with its own instructions, which don't fit drain. Decide what a real drain shows instead.
+
 Decide how signing works with sandcastle's sync. `git am` honours `commit.gpgSign`, so for a user who signs, every commit sandcastle brings back is signed on the host, and a key with a passphrase could ask for it in the middle of a drain.
 
 ## Stage 4: dogfood

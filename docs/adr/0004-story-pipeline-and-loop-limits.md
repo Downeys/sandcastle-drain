@@ -62,9 +62,9 @@ After the last story, the **feature review** runs once over the whole feature (`
 - A story run's state is saved after every step. After an interrupted drain, the next drain skips drained stories and resumes the interrupted story run at its last completed step.
 - A story that needs a human isn't resumed. Once a person sets it back to ready, it gets a new story run ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 - `--restart <story>` discards a story's branch and state.
-- **A failed agent call keeps its commits in the sandbox.** sandcastle brings commits back only after an agent call succeeds. The commits wait in the story's folder until the story's next `Sandbox.run()`.
-  - So drain skips the tree check after a failed agent call ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)), and checks after the next run.
-  - If no step follows, drain brings the commits back with one more run, of a command that does nothing, before the story's folder is deleted.
+- **A failed agent call's commits come back right away.** sandcastle brings commits back only after an agent call succeeds, and closing a sandbox brings nothing back.
+  - So right after a failed agent call, drain brings its commits back with one more run, of a command that does nothing.
+  - Then it runs the tree check, as after every agent call ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)). The check is never skipped.
 - **When the subscription limit is reached,** drain waits for the reset and retries the interrupted step.
   - In place of a reply, Claude Code writes an assistant message with `"error": "rate_limit"` and text such as "You've hit your session limit · resets 4:30am (UTC)". The agent call then exits 1.
   - The reset time comes from the `rate_limit_event` that every agent call emits: `resetsAt`, in Unix seconds, for the five-hour and the seven-day window. The text's time has no date.

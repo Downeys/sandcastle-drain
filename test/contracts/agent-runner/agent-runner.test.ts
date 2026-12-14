@@ -1,19 +1,23 @@
 // The AgentRunner contract's suite (.claude/rules/testing.md): every agent
 // runner turns the same implementer's reply into the same outcome.
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { claudeCode, createSandbox } from "@ai-hero/sandcastle";
+import { describe, expect, onTestFinished, test } from "vitest";
 import type { AgentRunner } from "../../../src/application/contracts/agent-runner/agent-runner.ts";
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
+import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
-import type { SandboxProviderFactory } from "../../../src/infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
+import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
 import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
 import type { StubClaude } from "../../stub-claude/types/stub-claude.ts";
 import { createTestSandboxProvider } from "../../test-sandbox-provider/test-sandbox-provider.ts";
+import type { TestSandboxProvider } from "../../test-sandbox-provider/types/test-sandbox-provider.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
@@ -31,6 +35,11 @@ type Scenario = {
     /** Whether its `result` event reports an error. */
     readonly isError?: boolean;
   };
+  /**
+   * Whether the story branch on the host has a change, once the sandbox
+   * opens, that stops the implementer's first commit from reaching it.
+   */
+  readonly hostConflicts?: boolean;
   /** What a runner that runs no implementer gives in its place. */
   readonly outcome: AgentCallOutcome<ImplementerResult>;
   /** The outcome every runner gives, where it may differ in its details. */
@@ -59,8 +68,8 @@ const implementations: readonly Implementation[] = [
   },
   {
     name: "SandcastleAgentRunner",
-    arrange: async ({ implementer }) => {
-      const { runner } = await sandcastleRunner([
+    arrange: async ({ implementer, hostConflicts }) => {
+      const { runner, repo } = await sandcastleRunner([
         {
           promptContains: LEDGER_STORY,
           commits: Array.from({ length: implementer.commits }, (_, index) => ({
@@ -76,7 +85,9 @@ const implementations: readonly Implementation[] = [
             : { exitCode: implementer.exitCode }),
         },
       ]);
-      return runner;
+      return hostConflicts === true
+        ? withHostChange(runner, repo, "untracked")
+        : runner;
     },
   },
 ];
@@ -256,6 +267,24 @@ const scenarios: readonly Scenario[] = [
       reason: textContaining("API Error: 500 Internal server error"),
     },
   },
+  {
+    name: "leaves the host out of step",
+    implementer: {
+      reply: tagged({
+        outcome: "done",
+        criteria: [criterion],
+        summary: "Each agent call appends a line to ledger-1.txt.",
+      }),
+      commits: 1,
+    },
+    hostConflicts: true,
+    outcome: {
+      kind: "out-of-step",
+      reason:
+        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox. The sandbox's commits since it opened are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
+    },
+    expected: { kind: "out-of-step", reason: anyText },
+  },
 ];
 
 // Windows runs every sandbox command through Git for Windows' sh, which is slow to start.
@@ -370,6 +399,25 @@ describe("SandcastleAgentRunner, at the edge", () => {
   );
 
   test(
+    "the implementer's agent call is the one command that starts with drain's marker line",
+    async () => {
+      const commands: string[] = [];
+      const { runner } = await sandcastleRunner(
+        [{ promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] }],
+        { onExec: (command) => commands.push(command) },
+      );
+
+      await implementOnce(runner, input);
+
+      expect({
+        runClaude: commands.filter(runsClaude).map(isAgentCall),
+        marked: commands.filter(isAgentCall).length,
+      }).toEqual({ runClaude: [true], marked: 1 });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
     "a result after the implementer's earlier messages is read",
     async () => {
       const { runner } = await sandcastleRunner([
@@ -400,23 +448,296 @@ describe("SandcastleAgentRunner, at the edge", () => {
   );
 });
 
+describe("SandcastleAgentRunner, after each agent call", () => {
+  test(
+    "what the implementer leaves uncommitted is saved as a patch in the story run's logs, then discarded, and ignored files stay",
+    async () => {
+      const { runner, repo, sandboxProvider, logs } = await sandcastleRunner(
+        [
+          {
+            promptContains: LEDGER_STORY,
+            commits: [LEDGER_COMMIT],
+            uncommitted: { ...LEFTOVERS, [IGNORED]: "module.exports = 1;\n" },
+            stream: [{ text: tagged(done) }],
+          },
+        ],
+        { committed: { ".gitignore": "node_modules/\n" } },
+      );
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let ignoredStayed: boolean;
+      try {
+        await opening.sandbox.runImplementer(input);
+        ignoredStayed = existsSync(
+          path.join(sandboxProvider.root, "s", "ledger", "repo", IGNORED),
+        );
+      } finally {
+        await opening.sandbox.close();
+      }
+      const worktreeKept = (
+        await repo.git("worktree", "list", "--porcelain")
+      ).includes(".sandcastle");
+      const storyBranchChanges = await repo.git(
+        "diff",
+        "--name-only",
+        "main",
+        STORY_BRANCH,
+      );
+
+      // The patch puts the leftovers back, byte for byte, on the story branch.
+      const tree = path.join(await tempFolder("drain-apply-"), "tree");
+      await repo.git(
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        tree,
+        STORY_BRANCH,
+      );
+      await repo.git(
+        "-C",
+        tree,
+        "apply",
+        path.join(logs, "ledger", "1-implementer.uncommitted.patch"),
+      );
+      expect({
+        ignoredStayed,
+        worktreeKept,
+        storyBranchChanges,
+        applied: await base64Files(tree, Object.keys(LEFTOVERS)),
+        ignoredApplied: existsSync(path.join(tree, IGNORED)),
+      }).toEqual({
+        ignoredStayed: true,
+        worktreeKept: false,
+        storyBranchChanges: "ledger.txt",
+        applied: Object.fromEntries(
+          Object.entries(LEFTOVERS).map(([file, content]) => [
+            file,
+            typeof content === "string"
+              ? Buffer.from(content).toString("base64")
+              : content.base64,
+          ]),
+        ),
+        ignoredApplied: false,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a second agent call in the sandbox brings its commit home, after the first left work uncommitted",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [LEDGER_COMMIT],
+          uncommitted: LEFTOVERS,
+          stream: [{ text: tagged(done) }],
+        },
+        {
+          promptContains: LEDGER_STORY,
+          matchesBefore: 1,
+          commits: [
+            {
+              message: "feat(ledger): sum the ledger",
+              files: { "total.txt": "one total\n" },
+            },
+          ],
+          stream: [{ text: tagged(done) }],
+        },
+      ]);
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let second: AgentCallOutcome<ImplementerResult>;
+      try {
+        await opening.sandbox.runImplementer(input);
+        second = await opening.sandbox.runImplementer(input);
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect({
+        second: second.kind === "returned" && second.commits,
+        storyBranchChanges: await repo.git(
+          "diff",
+          "--name-only",
+          "main",
+          STORY_BRANCH,
+        ),
+        worktreeKept: (
+          await repo.git("worktree", "list", "--porcelain")
+        ).includes(".sandcastle"),
+      }).toEqual({
+        second: 1,
+        storyBranchChanges: "ledger.txt\ntotal.txt",
+        worktreeKept: false,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+describe("SandcastleAgentRunner, after a failed agent call", () => {
+  test(
+    "the call's commits reach the story branch on the host before the sandbox closes, with no other agent call",
+    async () => {
+      const commands: string[] = [];
+      const { runner, repo, stub } = await sandcastleRunner(
+        [
+          {
+            promptContains: LEDGER_STORY,
+            commits: [LEDGER_COMMIT],
+            stream: [{ text: "Interrupted." }],
+            exitCode: 1,
+          },
+        ],
+        { onExec: (command) => commands.push(command) },
+      );
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let call: AgentCallOutcome<ImplementerResult>;
+      let storyBranchChanges: string;
+      try {
+        call = await opening.sandbox.runImplementer(input);
+        storyBranchChanges = await repo.git(
+          "diff",
+          "--name-only",
+          "main",
+          STORY_BRANCH,
+        );
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect({
+        call: call.kind,
+        storyBranchChanges,
+        claudeRuns: (await stub.invocations()).length,
+        agentCalls: commands.filter(isAgentCall).length,
+      }).toEqual({
+        call: "failed",
+        storyBranchChanges: "ledger.txt",
+        claudeRuns: 1,
+        agentCalls: 1,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+describe("SandcastleAgentRunner, when the host is out of step", () => {
+  test(
+    "the sandbox's commits are saved as a patch series in the story run's logs, which the reason names",
+    async () => {
+      const { runner, repo, logs } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [STEP_1],
+          stream: [{ text: tagged(done) }],
+        },
+      ]);
+
+      const call = await implementOnce(
+        withHostChange(runner, repo, "untracked"),
+        input,
+      );
+
+      const series = path.join(
+        logs,
+        "ledger",
+        "1-implementer.sandbox-commits.patch",
+      );
+      expect(call).toEqual({
+        kind: "out-of-step",
+        reason: textContaining(path.relative(repo.path, series)),
+      });
+      const text = await readFile(series, "utf8");
+      expect(text).toContain(STEP_1.message);
+      expect(text).toContain("diff --git a/ledger-1.txt b/ledger-1.txt");
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a failed call whose commits can't be brought back leaves the host out of step",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [STEP_1],
+          stream: [{ text: "Interrupted." }],
+          exitCode: 1,
+        },
+      ]);
+
+      const call = await implementOnce(
+        withHostChange(runner, repo, "untracked"),
+        input,
+      );
+
+      expect(call).toEqual({ kind: "out-of-step", reason: anyText });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a commit on the story branch on the host that the sandbox never saw leaves the host out of step, and stops nothing",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [STEP_1],
+          stream: [{ text: tagged(done) }],
+        },
+      ]);
+
+      // sandcastle's sync then fails with an error of its own.
+      const call = await implementOnce(
+        withHostChange(runner, repo, "committed"),
+        input,
+      );
+
+      expect(call).toEqual({ kind: "out-of-step", reason: anyText });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 describe("SandcastleAgentRunner, in the target repo", () => {
   test.each([
-    ["has no info/exclude", undefined, ".sandcastle/\n"],
+    [
+      "has no info/exclude",
+      undefined,
+      ".sandcastle/\n.sandcastle-drain/runs/\n",
+    ],
     [
       "ends its info/exclude without a newline",
       "# mine\n*.log",
-      "# mine\n*.log\n.sandcastle/\n",
+      "# mine\n*.log\n.sandcastle/\n.sandcastle-drain/runs/\n",
     ],
     [
       "excludes .sandcastle/ already, on a CRLF line with spaces",
       "# mine\r\n  .sandcastle/ \r\n",
-      "# mine\r\n  .sandcastle/ \r\n",
+      "# mine\r\n  .sandcastle/ \r\n.sandcastle-drain/runs/\n",
+    ],
+    [
+      "excludes both already, on CRLF lines with spaces",
+      "  .sandcastle-drain/runs/ \r\n# mine\r\n  .sandcastle/ \r\n",
+      "  .sandcastle-drain/runs/ \r\n# mine\r\n  .sandcastle/ \r\n",
     ],
   ])(
-    "adds .sandcastle/ to info/exclude once, after what's there, when the repo %s",
+    "adds .sandcastle/ and .sandcastle-drain/runs/ to info/exclude once, after what's there, when the repo %s",
     async (_, before, after) => {
-      const { repo, stub, sandboxProvider } = await sandcastleRunner([]);
+      const { repo, stub, sandboxProvider, logs } = await sandcastleRunner([]);
       const exclude = await excludeFile(repo);
       if (before === undefined) {
         await rm(path.dirname(exclude), { recursive: true, force: true });
@@ -426,7 +747,8 @@ describe("SandcastleAgentRunner, in the target repo", () => {
 
       // Two drains, each with a runner of its own.
       const runners = [1, 2].map(
-        () => new SandcastleAgentRunner({ root: repo.path, sandboxProvider }),
+        () =>
+          new SandcastleAgentRunner({ root: repo.path, sandboxProvider, logs }),
       );
       for (const runner of runners) {
         const opening = await runner.openSandbox({
@@ -496,6 +818,92 @@ describe("SandcastleAgentRunner, when a sandbox won't open", () => {
   );
 });
 
+describe("drain's agent-call wrapper, through sandcastle", () => {
+  test(
+    "an agent call's variables reach the agent as they were given",
+    async () => {
+      // No value starts with / or looks like C:/, which MSYS on Windows
+      // rewrites on the way to node.exe.
+      const variables = {
+        DRAIN_QUOTES: `it's "quoted" 'twice'`,
+        DRAIN_DOLLARS: "$HOME, ${HOME} and $(echo no)",
+        DRAIN_BACKTICKS: "`echo no`",
+        DRAIN_BACKSLASH: String.raw`back\slash\n`,
+        DRAIN_SPACES: " two  spaces ",
+        DRAIN_NEWLINE: "one\ntwo\n",
+        DRAIN_EMPTY: "",
+      };
+      const repo = await createScratchRepo();
+      const stub = await installStubClaude({
+        calls: [{ promptContains: "Implement the story" }],
+      });
+      const sandboxProvider = await createTestSandboxProvider({
+        root: await tempFolder("drain-root-"),
+        stubBinDir: stub.binDir,
+      });
+      const sandbox = await createSandbox({
+        branch: STORY_BRANCH,
+        baseBranch: "main",
+        cwd: repo.path,
+        sandbox: sandboxProvider.forStory("ledger"),
+      });
+      // Registered after the temp folders, so it runs before they are removed.
+      onTestFinished(async () => {
+        await sandbox.close();
+      });
+
+      await sandbox.run({
+        agent: asAgentCall(claudeCode("claude-stub-5"), variables),
+        prompt: "Implement the story.",
+        logging: {
+          type: "file",
+          path: path.join(sandboxProvider.root, "sandcastle.log"),
+        },
+      });
+
+      const [invocation] = await stub.invocations();
+      const env: Readonly<Record<string, string>> = invocation?.env ?? {};
+      expect(
+        Object.fromEntries(
+          Object.keys(variables).map((name) => [name, env[name]]),
+        ),
+      ).toEqual(variables);
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+/** The commit the ledger story's implementer makes, in most tests. */
+const LEDGER_COMMIT = {
+  message: "feat(ledger): record every agent call",
+  files: { "ledger.txt": "one line per agent call\n" },
+};
+
+/** The first commit the shared suite's implementer makes. */
+const STEP_1 = {
+  message: "feat(ledger): step 1",
+  files: { "ledger-1.txt": "step 1\n" },
+};
+
+/**
+ * What an implementer leaves uncommitted: an edit to a tracked file, with
+ * CRLF, a new text file, a binary file with NULs, and Latin-1 text.
+ */
+const LEFTOVERS = {
+  "README.md": "# Scratch repo\r\nEdited, with CRLF.\r\n",
+  "notes/todo.txt": "Left behind.\n",
+  "data/blob.bin": {
+    base64: Buffer.from([0x00, 0x01, 0xfe, 0xff, 0x00]).toString("base64"),
+  },
+  // "café\n" in Latin-1, which isn't valid UTF-8.
+  "notes/latin1.txt": {
+    base64: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]).toString("base64"),
+  },
+} as const;
+
+/** A file that the target repo's .gitignore ignores, in tests that commit one. */
+const IGNORED = "node_modules/pkg/index.js";
+
 const done = {
   outcome: "done",
   criteria: [criterion],
@@ -523,25 +931,102 @@ async function implementOnce(
  * A SandcastleAgentRunner on a scratch repo that has the ledger story's
  * branch, whose sandboxes run on the host with a stub `claude`.
  */
-async function sandcastleRunner(calls: readonly ScriptedCall[]): Promise<{
+async function sandcastleRunner(
+  calls: readonly ScriptedCall[],
+  {
+    onExec,
+    committed = {},
+  }: {
+    readonly onExec?: (command: string) => void;
+    /** Files committed on main before the story branch is cut from it. */
+    readonly committed?: Readonly<Record<string, string>>;
+  } = {},
+): Promise<{
   runner: SandcastleAgentRunner;
   repo: ScratchRepo;
   stub: StubClaude;
-  sandboxProvider: SandboxProviderFactory;
+  sandboxProvider: TestSandboxProvider;
+  /** The drain's logs folder, in the repo as a real drain's is. */
+  logs: string;
 }> {
   const repo = await createScratchRepo();
+  const files = Object.entries(committed);
+  for (const [file, content] of files) {
+    await writeFile(path.join(repo.path, file), content);
+  }
+  if (files.length > 0) {
+    await repo.git("add", "--", ...files.map(([file]) => file));
+    await repo.git("commit", "--quiet", "--message", "chore: arrange main");
+  }
   await repo.git("branch", STORY_BRANCH, "main");
   const stub = await installStubClaude({ calls });
   const sandboxProvider = await createTestSandboxProvider({
     root: await tempFolder("drain-root-"),
     stubBinDir: stub.binDir,
+    ...(onExec === undefined ? {} : { onExec }),
   });
+  const logs = path.join(repo.path, ".sandcastle-drain", "runs", "test-drain");
   return {
-    runner: new SandcastleAgentRunner({ root: repo.path, sandboxProvider }),
+    runner: new SandcastleAgentRunner({
+      root: repo.path,
+      sandboxProvider,
+      logs,
+    }),
     repo,
     stub,
     sandboxProvider,
+    logs,
   };
+}
+
+/**
+ * A runner whose sandboxes open with a change in sandcastle's host worktree
+ * of the story branch: an untracked `ledger-1.txt` unlike the implementer's,
+ * so that `git am` can't apply the implementer's first commit, or that file
+ * committed, which the sandbox never sees.
+ */
+function withHostChange(
+  runner: AgentRunner,
+  repo: ScratchRepo,
+  change: "untracked" | "committed",
+): AgentRunner {
+  return {
+    openSandbox: async (story) => {
+      const opening = await runner.openSandbox(story);
+      if (opening.kind !== "opened") return opening;
+      const worktree = await worktreeOf(repo, story.branch);
+      await writeFile(path.join(worktree, "ledger-1.txt"), "The host's own.\n");
+      if (change === "committed") {
+        await repo.git("-C", worktree, "add", "ledger-1.txt");
+        await repo.git(
+          "-C",
+          worktree,
+          "commit",
+          "--quiet",
+          "--message",
+          "chore: change the story branch on the host",
+        );
+      }
+      return opening;
+    },
+  };
+}
+
+/** The folder of the worktree that has the branch checked out. */
+async function worktreeOf(repo: ScratchRepo, branch: string): Promise<string> {
+  const worktrees = (await repo.git("worktree", "list", "--porcelain")).split(
+    /\r?\n\r?\n/u,
+  );
+  const lines = worktrees
+    .map((worktree) => worktree.split(/\r?\n/u))
+    .find((each) => each.includes(`branch refs/heads/${branch}`));
+  const folder = lines
+    ?.find((line) => line.startsWith("worktree "))
+    ?.slice("worktree ".length);
+  if (folder === undefined) {
+    throw new Error(`No worktree has ${branch} checked out.`);
+  }
+  return folder;
 }
 
 /** The repo's info/exclude, whose folder exists. */
@@ -554,11 +1039,36 @@ async function excludeFile(repo: ScratchRepo): Promise<string> {
   return file;
 }
 
+/** Each file's bytes in base64, by its POSIX path in the folder. */
+async function base64Files(
+  folder: string,
+  files: readonly string[],
+): Promise<Record<string, string>> {
+  return Object.fromEntries(
+    await Promise.all(
+      files.map(async (file): Promise<[string, string]> => [
+        file,
+        (await readFile(path.join(folder, file))).toString("base64"),
+      ]),
+    ),
+  );
+}
+
 /** The prompt of the one agent call the stub answered. */
 async function onlyPrompt(stub: StubClaude): Promise<string> {
   const invocations = await stub.invocations();
   expect(invocations).toHaveLength(1);
   return invocations[0]?.prompt ?? "";
+}
+
+/** Whether a sandbox command runs `claude`, on any of its lines. */
+function runsClaude(command: string): boolean {
+  return /(?:^|\n)\(?claude /.test(command);
+}
+
+/** Whether a sandbox command starts with drain's agent-call marker line. */
+function isAgentCall(command: string): boolean {
+  return command.startsWith(`${AGENT_CALL_MARKER}\n`);
 }
 
 /** An implementer's reply that ends with this result. */

@@ -171,11 +171,16 @@ async function makeCommit(commit: ScriptedCommit): Promise<void> {
 
 /** Writes each file byte for byte, so line endings stay as scripted. */
 async function writeFiles(
-  files: Readonly<Record<string, string>>,
+  files: Readonly<Record<string, string | { readonly base64: string }>>,
 ): Promise<void> {
   for (const [file, content] of Object.entries(files)) {
     await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, content);
+    await writeFile(
+      file,
+      typeof content === "string"
+        ? content
+        : Buffer.from(content.base64, "base64"),
+    );
   }
 }
 

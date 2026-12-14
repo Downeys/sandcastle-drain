@@ -110,6 +110,10 @@ _Avoid_: output, response, report
 The isolated place where a story run's agents and checks work on their own copy of the story branch, out of reach of the host's credentials. Each story run has one of its own, and only commits come back out of it.
 _Avoid_: container (the one container can hold several sandboxes), worktree, VM
 
+**Out of step**:
+The state of a story's sandbox when, after an agent call, the story branch on the host doesn't hold what the sandbox holds. The story then needs a human.
+_Avoid_: out of sync, diverged, mismatch
+
 ### Checks
 
 **Check**:

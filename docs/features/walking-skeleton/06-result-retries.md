@@ -21,5 +21,6 @@ An agent sometimes ends without its result block, or with JSON that's invalid or
 
 ## Notes
 
+- Each retry runs through the sandcastle agent runner's `agentCall()`, as every agent call does since story 05. So it gets its own number in the story run's logs, its own patch of what it left uncommitted, and its own tree check.
 - Pass `--resume` through `claudeCode()`'s `extraArgs`, not through sandcastle's `resumeSession`. Before it resumes a session, sandcastle looks for the session's file on the host, and an isolated provider never puts it there. Spike 4 found that the flag alone works, because Claude finds the session in the story's Claude folder.
 - Spike 4's `feedback`, in `structured-output.ts` on the local `spike/agent-call-settings` branch, holds sandcastle's retry wording word for word.

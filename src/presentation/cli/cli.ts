@@ -160,6 +160,8 @@ function callText(
       return "failed";
     case "no-result":
       return "returned no valid result";
+    case "out-of-step":
+      return "ended out of step with the host";
     default:
       throw new Error(
         `An agent call of an unknown kind: ${JSON.stringify(call satisfies never)}`,

@@ -17,6 +17,11 @@ export function afterImplementer(
     return needsHuman(`the implementer's agent call failed: ${call.reason}`);
   }
   if (call.kind === "no-result") return needsHuman(problemText(call.problem));
+  if (call.kind === "out-of-step") {
+    return needsHuman(
+      `the implementer's work isn't all on the host: ${call.reason}`,
+    );
+  }
   const { result, commits } = call;
   switch (result.outcome.kind) {
     case "done":
