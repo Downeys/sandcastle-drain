@@ -1,4 +1,6 @@
 import { afterImplementer } from "../../domain/after-implementer/after-implementer.ts";
+import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
 import type { DrainEvent } from "../../domain/drain-event/drain-event.ts";
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
@@ -8,11 +10,15 @@ import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-o
 import type { Story } from "../../domain/story/story.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
+import type { ResultRetry } from "../contracts/agent-runner/types/result-retry.ts";
 import type { Git } from "../contracts/git/git.ts";
 import type { Tracker } from "../contracts/tracker/tracker.ts";
 import type { Problem } from "../types/problem.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
+
+/** How many result retries a step's agent call gets (ADR 0004). */
+const RESULT_RETRIES = 2;
 
 /**
  * Drains a feature (GLOSSARY.md): checks it, cuts its feature branch from
@@ -208,11 +214,25 @@ async function runStory(
   let outcome: StoryRunOutcome;
   try {
     onEvent({ kind: "step-started", story: heading, step: "implementer" });
-    const call = await sandbox.runImplementer({
-      feature: { title: feature.title, description: feature.description },
-      story,
-      drainedStories,
-    });
+    const call = await withResultRetries(
+      () =>
+        sandbox.runImplementer({
+          feature: { title: feature.title, description: feature.description },
+          story,
+          drainedStories,
+        }),
+      (retry) => sandbox.retryImplementer(retry),
+      (retry, problem) => {
+        onEvent({
+          kind: "result-retry-started",
+          story: heading,
+          step: "implementer",
+          retry,
+          retries: RESULT_RETRIES,
+          problem,
+        });
+      },
+    );
     onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
     outcome = afterImplementer(call);
   } finally {
@@ -243,6 +263,45 @@ async function runStory(
         `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
       );
   }
+}
+
+/**
+ * Runs an agent call that ends with a structured result, then a result retry
+ * (GLOSSARY.md) for each result that's missing or invalid, up to
+ * `RESULT_RETRIES` of them (ADR 0004). Each retry resumes the session of the
+ * call before it, and `onRetry` hears of it first. Returns the last call's
+ * outcome, with the commits of all the calls.
+ */
+async function withResultRetries<R>(
+  first: () => Promise<AgentCallOutcome<R>>,
+  retry: (retry: ResultRetry) => Promise<AgentCallOutcome<R>>,
+  onRetry: (retry: number, problem: ResultProblem) => void,
+): Promise<AgentCallOutcome<R>> {
+  let call = await first();
+  let commits = commitsOf(call);
+  for (
+    let number = 1;
+    call.kind === "no-result" && number <= RESULT_RETRIES;
+    number += 1
+  ) {
+    onRetry(number, call.problem);
+    call = await retry({
+      session: call.session,
+      problem: call.problem,
+      retriesLeft: RESULT_RETRIES - number,
+    });
+    commits += commitsOf(call);
+  }
+  return call.kind === "returned" || call.kind === "no-result"
+    ? { ...call, commits }
+    : call;
+}
+
+/** The commits of an agent call that reached the story branch on the host. */
+function commitsOf(call: AgentCallOutcome<unknown>): number {
+  return call.kind === "returned" || call.kind === "no-result"
+    ? call.commits
+    : 0;
 }
 
 function needsHuman(reason: string): StoryRunOutcome {

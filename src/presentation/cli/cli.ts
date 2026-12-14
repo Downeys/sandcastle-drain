@@ -102,6 +102,10 @@ function eventText(event: DrainFeatureEvent): string {
       return lines([`${event.story.id}: started on ${event.storyBranch}`]);
     case "step-started":
       return lines([`${event.story.id}: ${event.step} started`]);
+    case "result-retry-started":
+      return lines([
+        `${event.story.id}: ${event.step} returned no valid result, retry ${event.retry} of ${event.retries}`,
+      ]);
     case "step-ended":
       return lines([
         `${event.story.id}: ${event.step} ${callText(event.call)}`,
