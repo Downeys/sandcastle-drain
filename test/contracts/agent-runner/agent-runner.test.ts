@@ -6,6 +6,14 @@ import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
+import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
+import { installStubClaude } from "../../stub-claude/stub-claude.ts";
+import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
+import type { StubClaude } from "../../stub-claude/types/stub-claude.ts";
+import { createTestSandboxProvider } from "../../test-sandbox-provider/test-sandbox-provider.ts";
+import type { ScratchRepo } from "../../types/scratch-repo.ts";
+import { createScratchRepo } from "../../utils/scratch-repo.ts";
+import { tempFolder } from "../../utils/temp-folder.ts";
 
 /** An implementer's agent call, as a test arranges it. */
 type Scenario = {
@@ -35,15 +43,40 @@ type Implementation = {
   readonly arrange: (scenario: Scenario) => Promise<AgentRunner>;
 };
 
+const STORY_BRANCH = "story/accounting/ledger";
+
+/** Text of the ledger story's that its implementer's prompt holds. */
+const LEDGER_STORY = "Record every agent call in the ledger";
+
 const implementations: readonly Implementation[] = [
   {
     name: "FakeAgentRunner",
     arrange: async ({ outcome }) =>
       new FakeAgentRunner({ ledger: { kind: "opens", implementer: outcome } }),
   },
+  {
+    name: "SandcastleAgentRunner",
+    arrange: async ({ implementer }) => {
+      const { runner } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: Array.from({ length: implementer.commits }, (_, index) => ({
+            message: `feat(ledger): step ${index + 1}`,
+            files: { [`ledger-${index + 1}.txt`]: `step ${index + 1}\n` },
+          })),
+          stream: [{ text: implementer.reply }],
+          ...(implementer.isError === true
+            ? { result: { is_error: true } }
+            : {}),
+          ...(implementer.exitCode === undefined
+            ? {}
+            : { exitCode: implementer.exitCode }),
+        },
+      ]);
+      return runner;
+    },
+  },
 ];
-
-const STORY_BRANCH = "story/accounting/ledger";
 
 const input: ImplementerInput = {
   feature: {
@@ -53,7 +86,7 @@ const input: ImplementerInput = {
   story: {
     id: "ledger",
     number: 1,
-    title: "Record every agent call in the ledger",
+    title: LEDGER_STORY,
     status: "ready",
     dependencies: [],
     text: "Every agent call's time and tokens go in the ledger.\n\n## Acceptance criteria\n\n- Each agent call appends one line to the ledger.",
@@ -222,25 +255,200 @@ const scenarios: readonly Scenario[] = [
   },
 ];
 
+// Windows runs every sandbox command through Git for Windows' sh, which is slow to start.
+const SANDBOX_TIMEOUT = 60_000;
+
 describe.each(implementations)("$name", ({ arrange }) => {
   test.each(scenarios)(
     "an implementer that $name",
     async (scenario) => {
       const runner = await arrange(scenario);
 
-      const opening = await runner.openSandbox({
-        id: "ledger",
-        branch: STORY_BRANCH,
-      });
-      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
-      const call = await opening.sandbox.runImplementer(input);
-      await opening.sandbox.close();
+      const call = await implementOnce(runner, input);
 
       expect(call).toEqual(scenario.expected ?? scenario.outcome);
     },
-    60_000,
+    SANDBOX_TIMEOUT,
   );
 });
+
+describe("SandcastleAgentRunner, at the edge", () => {
+  test(
+    "the implementer's commits reach the story branch on the host",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [
+            {
+              message: "feat(ledger): record every agent call",
+              files: { "ledger.txt": "one line per agent call\n" },
+            },
+          ],
+          stream: [{ text: tagged(done) }],
+        },
+      ]);
+
+      const call = await implementOnce(runner, input);
+
+      expect(call).toMatchObject({ kind: "returned", commits: 1 });
+      expect(await repo.git("log", "-1", "--format=%s", STORY_BRANCH)).toBe(
+        "feat(ledger): record every agent call",
+      );
+      expect(await repo.git("show", `${STORY_BRANCH}:ledger.txt`)).toBe(
+        "one line per agent call",
+      );
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the implementer's prompt holds its feature, its story with the criteria, the stories drained before it, and how to work",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementOnce(runner, {
+        ...input,
+        drainedStories: [
+          {
+            title: "Set up the accounting folder",
+            summary: "Added src/accounting/ with an empty index.",
+          },
+        ],
+      });
+
+      const prompt = await onlyPrompt(stub);
+      for (const text of [
+        "Accounting",
+        "drain keeps count of the time and tokens a drain uses.",
+        LEDGER_STORY,
+        "Every agent call's time and tokens go in the ledger.",
+        "- Each agent call appends one line to the ledger.",
+        "Set up the accounting folder",
+        "Added src/accounting/ with an empty index.",
+        "test-first",
+        "never start a subject with `[`",
+        "never put a `---` line in a message body",
+        "Don't switch branches, and don't push.",
+        "<implementer-result>",
+      ]) {
+        expect(prompt).toContain(text);
+      }
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the story's text reaches the implementer as written, placeholders and commands included",
+    async () => {
+      const text = [
+        "Show {{storyTitle}} and {{KEY}} in the report.",
+        "",
+        "Then run !`echo hi` by hand.",
+        "",
+        "## Acceptance criteria",
+        "",
+        "- It shows $1 and $&.",
+      ].join("\n");
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementOnce(runner, {
+        ...input,
+        story: { ...input.story, text },
+      });
+
+      expect(await onlyPrompt(stub)).toContain(`\n${text}\n`);
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a result after the implementer's earlier messages is read",
+    async () => {
+      const { runner } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [
+            {
+              message: "feat(ledger): record every agent call",
+              files: { "ledger.txt": "one line per agent call\n" },
+            },
+          ],
+          stream: [
+            { text: "I'll write the test first, and end with my result." },
+            { text: "The <implementer-result> block comes last." },
+            { text: `The tests pass.\n\n${tagged(done)}` },
+          ],
+        },
+      ]);
+
+      const call = await implementOnce(runner, input);
+
+      expect(call).toMatchObject({
+        kind: "returned",
+        result: { summary: "Each agent call appends a line to ledger.txt." },
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+const done = {
+  outcome: "done",
+  criteria: [criterion],
+  summary: "Each agent call appends a line to ledger.txt.",
+};
+
+/** Opens the ledger story's sandbox, runs its implementer once, and closes it. */
+async function implementOnce(
+  runner: AgentRunner,
+  implementerInput: ImplementerInput,
+): Promise<AgentCallOutcome<ImplementerResult>> {
+  const opening = await runner.openSandbox({
+    id: "ledger",
+    branch: STORY_BRANCH,
+  });
+  if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+  try {
+    return await opening.sandbox.runImplementer(implementerInput);
+  } finally {
+    await opening.sandbox.close();
+  }
+}
+
+/**
+ * A SandcastleAgentRunner on a scratch repo that has the ledger story's
+ * branch, whose sandboxes run on the host with a stub `claude`.
+ */
+async function sandcastleRunner(calls: readonly ScriptedCall[]): Promise<{
+  runner: SandcastleAgentRunner;
+  repo: ScratchRepo;
+  stub: StubClaude;
+}> {
+  const repo = await createScratchRepo();
+  await repo.git("branch", STORY_BRANCH, "main");
+  const stub = await installStubClaude({ calls });
+  const sandboxProvider = await createTestSandboxProvider({
+    root: await tempFolder("drain-root-"),
+    stubBinDir: stub.binDir,
+  });
+  return {
+    runner: new SandcastleAgentRunner({ root: repo.path, sandboxProvider }),
+    repo,
+    stub,
+  };
+}
+
+/** The prompt of the one agent call the stub answered. */
+async function onlyPrompt(stub: StubClaude): Promise<string> {
+  const invocations = await stub.invocations();
+  expect(invocations).toHaveLength(1);
+  return invocations[0]?.prompt ?? "";
+}
 
 /** An implementer's reply that ends with this result. */
 function tagged(json: unknown): string {
