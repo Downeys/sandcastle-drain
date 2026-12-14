@@ -6,7 +6,7 @@ import { runCli } from "./cli.ts";
 const LEDGER = { id: "ledger", title: "Record every agent call" };
 const STORY_BRANCH = "story/accounting/ledger";
 const REASON =
-  "the implementer's work isn't all on the host: the story branch's tree is 3f2a1c9, and the sandbox's is 8b7e6d5";
+  "the implementer's work isn't all on the host: the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox";
 
 test("says when a story's implementer ended out of step with the host, and why the story needs a human", async () => {
   const events: readonly DrainFeatureEvent[] = [
@@ -15,7 +15,11 @@ test("says when a story's implementer ended out of step with the host, and why t
       kind: "step-ended",
       story: LEDGER,
       step: "implementer",
-      call: { kind: "out-of-step", reason: "the trees differ" },
+      call: {
+        kind: "out-of-step",
+        reason:
+          "the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox",
+      },
     },
     {
       kind: "story-run-ended",
