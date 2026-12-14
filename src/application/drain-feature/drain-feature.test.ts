@@ -229,6 +229,55 @@ test("drains a story whose implementer is done, and carries on past one that nee
   });
 });
 
+test("a story whose story branch exists needs a human, and its branch is left as it was", async () => {
+  const git = new FakeGit({
+    main: "c0",
+    "story/accounting/ledger": "c7",
+  });
+  const agentRunner = ledgerDrains();
+
+  const result = await drain({ git, agentRunner });
+
+  expect(git.tipOf("story/accounting/ledger")).toBe("c7");
+  expect(agentRunner.calls).toEqual([]);
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason: "its story branch, story/accounting/ledger, already exists",
+        },
+      },
+    ],
+  });
+});
+
+test("a story whose sandbox doesn't open needs a human, who gets the reason", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      kind: "unavailable",
+      reason: "story/accounting/ledger is checked out in another worktree",
+    },
+  });
+
+  const result = await drain({ agentRunner });
+
+  expect(agentRunner.calls).toEqual([]);
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "its sandbox didn't open: story/accounting/ledger is checked out in another worktree",
+        },
+      },
+    ],
+  });
+});
+
 /** An agent runner on which the ledger story drains. */
 function ledgerDrains(): FakeAgentRunner {
   return new FakeAgentRunner({

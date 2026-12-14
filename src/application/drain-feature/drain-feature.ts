@@ -99,13 +99,29 @@ async function runStory(
     readonly agentRunner: AgentRunner;
   },
 ): Promise<StoryRunOutcome> {
-  await git.createBranch(storyBranch, featureBranch);
+  const cut = await git.createBranch(storyBranch, featureBranch);
+  switch (cut.kind) {
+    case "created":
+      break;
+    case "exists":
+      return needsHuman(`its story branch, ${storyBranch}, already exists`);
+    case "missing-base":
+      // The drain cut or found the feature branch moments ago.
+      throw new Error(
+        `${featureBranch} is gone, so ${storyBranch} can't be cut from it.`,
+      );
+    default:
+      throw new Error(
+        `A branch creation of an unknown kind: ${JSON.stringify(cut satisfies never)}`,
+      );
+  }
+
   const opening = await agentRunner.openSandbox({
     id: story.id,
     branch: storyBranch,
   });
   if (opening.kind === "unavailable") {
-    throw new Error(`The sandbox for ${story.id} didn't open.`);
+    return needsHuman(`its sandbox didn't open: ${opening.reason}`);
   }
   const { sandbox } = opening;
   const call = await sandbox.runImplementer({
@@ -115,6 +131,10 @@ async function runStory(
   });
   await sandbox.close();
   return afterImplementer(call);
+}
+
+function needsHuman(reason: string): StoryRunOutcome {
+  return { kind: "needs-human", reason };
 }
 
 /** An order problem, as the stories it names and what's wrong with them. */
