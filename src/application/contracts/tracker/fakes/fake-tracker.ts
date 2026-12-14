@@ -11,7 +11,7 @@ import type { StatusWrite } from "../types/status-write.ts";
  * A tracker that holds its features in memory. It keeps each story's status
  * and drain notes by the story's source, so a later read shows what was
  * written. A test plays a person with `setStatus` and `remove`, and looks
- * with `notesOf`.
+ * with `statusOf` and `notesOf`.
  */
 export class FakeTracker implements Tracker {
   readonly #features: ReadonlyMap<string, Feature>;
@@ -82,6 +82,10 @@ export class FakeTracker implements Tracker {
   readonly remove = (source: string): void => {
     this.#statuses.delete(source);
   };
+
+  /** A story's status now, or undefined if there's no such story. */
+  readonly statusOf = (source: string): StoryStatus | undefined =>
+    this.#statuses.get(source);
 
   /** The drain notes written to a story, oldest first. */
   readonly notesOf = (source: string): readonly string[] =>

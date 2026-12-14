@@ -459,16 +459,23 @@ async function pushToOrigin(repo: ScratchRepo): Promise<void> {
 
 /**
  * What a drain must leave as it was: origin's refs, main, the branch checked
- * out, the index, and the working tree's changes and untracked files.
+ * out, the index, and the working tree's changes and untracked files, except
+ * in the story files, where drain writes each story's status.
  */
 async function untouched(repo: ScratchRepo) {
+  const notStories = ["--", ".", ":(exclude)docs/features"];
   return {
     origin: await repo.git("ls-remote", "origin"),
     main: await repo.git("rev-parse", "main"),
     head: await repo.git("symbolic-ref", "HEAD"),
     index: await repo.git("ls-files", "--stage"),
-    status: await repo.git("status", "--porcelain", "--untracked-files=all"),
-    changes: await repo.git("diff"),
+    status: await repo.git(
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      ...notStories,
+    ),
+    changes: await repo.git("diff", ...notStories),
   };
 }
 

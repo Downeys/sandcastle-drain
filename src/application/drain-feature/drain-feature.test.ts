@@ -422,6 +422,261 @@ test("drains a story whose implementer is done, and carries on past one that nee
         outcome: { kind: "drained", summary: "Summed up a drain." },
       },
     ],
+    skipped: [],
+  });
+});
+
+test("sets a story in progress before its story run starts, then to how it ended, with a drain note that says why", async () => {
+  const ledger = story(1, "ledger", "ready");
+  const report = story(2, "report", "ready");
+  const tracker = new FakeTracker([feature([ledger, report])]);
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call.")),
+    report: opens(asks("Which currency should totals use?")),
+  });
+  const whenEachStarted: (StoryStatus | undefined)[][] = [];
+
+  await drain({ tracker, agentRunner }, (event) => {
+    if (event.kind === "story-run-started") {
+      whenEachStarted.push(statusesOf(tracker, [ledger, report]));
+    }
+  });
+
+  expect(whenEachStarted).toEqual([
+    ["in-progress", "ready"],
+    ["drained", "in-progress"],
+  ]);
+  expect(statusesOf(tracker, [ledger, report])).toEqual([
+    "drained",
+    "needs-human",
+  ]);
+  expect(tracker.notesOf(ledger.source)).toEqual([
+    "Drained onto feature/accounting.",
+  ]);
+  expect(tracker.notesOf(report.source)).toEqual([
+    "Needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
+  ]);
+});
+
+test("skips a story that depends on one that needs a human in this drain, leaves it as it was, and carries on with the rest", async () => {
+  const ledger = story(1, "ledger", "ready");
+  const total = story(2, "total", "ready", ["ledger"]);
+  const budget = story(3, "budget", "ready");
+  const tracker = new FakeTracker([feature([ledger, total, budget])]);
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(asks("Which currency should totals use?")),
+    budget: opens(done("Set a budget per feature.")),
+  });
+  const git = new FakeGit();
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain({ tracker, git, agentRunner }, (event) =>
+    events.push(event),
+  );
+
+  const waiting = {
+    kind: "waiting",
+    on: [
+      { story: { id: "ledger", title: "Story ledger" }, status: "needs-human" },
+    ],
+  };
+  expect(events.filter((event) => event.kind === "story-skipped")).toEqual([
+    {
+      kind: "story-skipped",
+      story: { id: "total", title: "Story total" },
+      reason: waiting,
+    },
+  ]);
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [{ story: { id: "ledger" } }, { story: { id: "budget" } }],
+    skipped: [
+      { story: { id: "total", title: "Story total" }, reason: waiting },
+    ],
+  });
+  expect(
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "opened" ? [call.story] : [],
+    ),
+  ).toEqual(["ledger", "budget"]);
+  expect(git.tipOf("story/accounting/total")).toBeUndefined();
+  expect(tracker.statusOf(total.source)).toBe("ready");
+  expect(tracker.notesOf(total.source)).toEqual([]);
+});
+
+test("skips a story that waits through a dependency skipped earlier in the drain, naming only the story that holds both back", async () => {
+  const ledger = story(1, "ledger", "ready");
+  const report = story(2, "report", "ready", ["ledger"]);
+  const total = story(3, "total", "ready", ["report"]);
+
+  const result = await drain({
+    tracker: new FakeTracker([feature([ledger, report, total])]),
+    agentRunner: new FakeAgentRunner({
+      ledger: opens(asks("Which currency should totals use?")),
+    }),
+  });
+
+  const onLedger = {
+    kind: "waiting",
+    on: [
+      { story: { id: "ledger", title: "Story ledger" }, status: "needs-human" },
+    ],
+  };
+  expect(result).toMatchObject({
+    skipped: [
+      { story: { id: "report" }, reason: onLedger },
+      { story: { id: "total" }, reason: onLedger },
+    ],
+  });
+});
+
+test("skips every ready story already waiting when the drain starts, and still finishes", async () => {
+  const total = story(3, "total", "ready", ["ledger", "budget"]);
+  const tracker = new FakeTracker([
+    feature([
+      story(1, "ledger", "needs-human"),
+      story(2, "budget", "draft"),
+      total,
+    ]),
+  ]);
+  const agentRunner = new FakeAgentRunner({});
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain({ tracker, agentRunner }, (event) =>
+    events.push(event),
+  );
+
+  const reason = {
+    kind: "waiting",
+    on: [
+      { story: { id: "ledger", title: "Story ledger" }, status: "needs-human" },
+      { story: { id: "budget", title: "Story budget" }, status: "draft" },
+    ],
+  };
+  expect(events.map(({ kind }) => kind)).toEqual([
+    "drain-started",
+    "story-skipped",
+  ]);
+  expect(result).toEqual({
+    kind: "finished",
+    feature: { slug: "accounting", title: "Accounting" },
+    featureBranch: "feature/accounting",
+    storyRuns: [],
+    skipped: [{ story: { id: "total", title: "Story total" }, reason }],
+  });
+  expect(agentRunner.calls).toEqual([]);
+  expect(tracker.statusOf(total.source)).toBe("ready");
+});
+
+test("skips a story whose status changed during the drain, and its dependents wait on the status it changed to", async () => {
+  const report = story(2, "report", "ready");
+  const tracker = new FakeTracker([
+    feature([
+      story(1, "ledger", "ready"),
+      report,
+      story(3, "total", "ready", ["report"]),
+    ]),
+  ]);
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call."), () => {
+      tracker.setStatus(report.source, "draft");
+    }),
+  });
+
+  const result = await drain({ tracker, agentRunner });
+
+  expect(result).toMatchObject({
+    skipped: [
+      {
+        story: { id: "report" },
+        reason: { kind: "status-changed", status: "draft" },
+      },
+      {
+        story: { id: "total" },
+        reason: {
+          kind: "waiting",
+          on: [{ story: { id: "report" }, status: "draft" }],
+        },
+      },
+    ],
+  });
+  expect(tracker.statusOf(report.source)).toBe("draft");
+});
+
+test("skips a story whose status can't be written, and its dependents wait on it, still ready", async () => {
+  const report = story(2, "report", "ready");
+  const tracker = new FakeTracker([
+    feature([
+      story(1, "ledger", "ready"),
+      report,
+      story(3, "total", "ready", ["report"]),
+    ]),
+  ]);
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call."), () => {
+      tracker.remove(report.source);
+    }),
+  });
+
+  const result = await drain({ tracker, agentRunner });
+
+  expect(result).toMatchObject({
+    storyRuns: [{ story: { id: "ledger" } }],
+    skipped: [
+      {
+        story: { id: "report" },
+        reason: {
+          kind: "status-unwritable",
+          reason: "accounting/02-report.md: there's no such story",
+        },
+      },
+      {
+        story: { id: "total" },
+        reason: {
+          kind: "waiting",
+          on: [{ story: { id: "report" }, status: "ready" }],
+        },
+      },
+    ],
+  });
+});
+
+test("says when a story's status wasn't set to how its run ended, and carries on", async () => {
+  const ledger = story(1, "ledger", "ready");
+  const tracker = new FakeTracker([
+    feature([ledger, story(2, "report", "ready", ["ledger"])]),
+  ]);
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call."), () => {
+      tracker.setStatus(ledger.source, "draft");
+    }),
+    report: opens(done("Summed up a drain.")),
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain({ tracker, agentRunner }, (event) =>
+    events.push(event),
+  );
+
+  expect(events.filter((event) => event.kind === "status-not-written")).toEqual(
+    [
+      {
+        kind: "status-not-written",
+        story: { id: "ledger", title: "Story ledger" },
+        status: "drained",
+        reason: "it changed to draft during the drain",
+      },
+    ],
+  );
+  expect(tracker.statusOf(ledger.source)).toBe("draft");
+  expect(tracker.notesOf(ledger.source)).toEqual([]);
+  // The ledger drained, so the report, which depends on it, ran.
+  expect(result).toMatchObject({
+    storyRuns: [
+      { story: { id: "ledger" }, outcome: { kind: "drained" } },
+      { story: { id: "report" }, outcome: { kind: "drained" } },
+    ],
+    skipped: [],
   });
 });
 
@@ -581,6 +836,20 @@ test("closes a story's sandbox when its implementer throws, and stops the drain 
     ["implemented", "ledger"],
     ["closed", "ledger"],
   ]);
+});
+
+test("leaves a story in progress, without a drain note, when its implementer throws", async () => {
+  const ledger = story(1, "ledger", "ready");
+  const tracker = new FakeTracker([feature([ledger])]);
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(new Error("The sandbox's disk is full.")),
+  });
+
+  await expect(drain({ tracker, agentRunner })).rejects.toThrow(
+    "The sandbox's disk is full.",
+  );
+  expect(tracker.statusOf(ledger.source)).toBe("in-progress");
+  expect(tracker.notesOf(ledger.source)).toEqual([]);
 });
 
 test("retries an implementer's missing result in its session, and drains the story with the commits of every agent call", async () => {
@@ -997,6 +1266,14 @@ function drain(
     },
     onEvent,
   );
+}
+
+/** The status of each story in the tracker now. */
+function statusesOf(
+  tracker: FakeTracker,
+  stories: readonly Story[],
+): (StoryStatus | undefined)[] {
+  return stories.map(({ source }) => tracker.statusOf(source));
 }
 
 function feature(stories: readonly Story[]): Feature {
