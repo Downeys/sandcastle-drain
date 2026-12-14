@@ -11,6 +11,7 @@ const KINDS: ReadonlySet<string> = new Set([
   "config",
   "fakes",
   "fixtures",
+  "prompts",
 ]);
 
 /** The layer folders, the grouping folders and test/: they hold only folders. */
