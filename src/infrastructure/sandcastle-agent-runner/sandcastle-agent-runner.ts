@@ -126,11 +126,19 @@ export class SandcastleAgentRunner implements AgentRunner {
       }
       throw error;
     }
+    let openingHead: string;
+    try {
+      openingHead = await headOf(sandbox);
+    } catch (error) {
+      // A sandbox that can't read its HEAD is broken.
+      await sandbox.close();
+      throw error;
+    }
     const open: OpenSandbox = {
       sandbox,
       root: this.#root,
       branch: story.branch,
-      openingHead: await headOf(sandbox),
+      openingHead,
       logs: path.join(this.#logs, story.id),
       calls: 0,
     };
@@ -329,7 +337,7 @@ async function treeCheck(open: OpenSandbox): Promise<string | undefined> {
   const sandbox = await mustExec(
     open.sandbox,
     "git rev-parse --verify 'HEAD^{tree}'",
-    "read the tree at HEAD in the sandbox",
+    "read the tree at HEAD",
   );
   const sandboxTree = sandbox.trim();
   if (host === sandboxTree) return undefined;
@@ -370,7 +378,7 @@ async function saveSandboxCommits(
     await mustExec(
       open.sandbox,
       saveCommitsCommand(open.openingHead),
-      "save its commits",
+      "save the commits",
     ),
     "base64",
   );
@@ -399,7 +407,7 @@ exit "$drain_status"`;
 /** The commit at `HEAD` in a sandbox that just opened. */
 async function headOf(sandbox: Sandbox): Promise<string> {
   const head = (
-    await mustExec(sandbox, "git rev-parse HEAD", "read its HEAD")
+    await mustExec(sandbox, "git rev-parse HEAD", "read HEAD")
   ).trim();
   if (!/^[0-9a-f]{40,64}$/u.test(head)) {
     throw new Error(
