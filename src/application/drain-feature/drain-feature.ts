@@ -6,8 +6,9 @@ import type { Problem } from "../types/problem.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 
 /**
- * Drains a feature (GLOSSARY.md). So far it checks the feature and lists the
- * ready stories it would drain, in drain order.
+ * Drains a feature (GLOSSARY.md). So far it checks the feature and finds the
+ * ready stories it would drain, in drain order, which drain has no sandbox
+ * to run yet.
  */
 export async function drainFeature(
   slug: string,
@@ -26,12 +27,13 @@ export async function drainFeature(
     return { kind: "invalid", problems: order.problems.map(described) };
   }
 
+  const ready = order.stories.filter((story) => story.status === "ready");
+  const heading = { slug: feature.slug, title: feature.title };
+  if (ready.length === 0) return { kind: "nothing-ready", feature: heading };
   return {
-    kind: "planned",
-    feature: { slug: feature.slug, title: feature.title },
-    stories: order.stories
-      .filter((story) => story.status === "ready")
-      .map(({ id, title }) => ({ id, title })),
+    kind: "no-sandbox",
+    feature: heading,
+    stories: ready.map(({ id, title }) => ({ id, title })),
   };
 }
 

@@ -5,7 +5,7 @@ import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { drainFeature } from "./drain-feature.ts";
 
-test("lists the feature's ready stories in drain order, and no others", async () => {
+test("says drain has no sandbox yet, with the feature's ready stories in drain order and no others", async () => {
   const tracker = new FakeTracker([
     feature([
       story(1, "report", "ready", ["ledger"]),
@@ -20,7 +20,7 @@ test("lists the feature's ready stories in drain order, and no others", async ()
   const result = await drainFeature("accounting", { tracker });
 
   expect(result).toEqual({
-    kind: "planned",
+    kind: "no-sandbox",
     feature: { slug: "accounting", title: "Accounting" },
     stories: [
       { id: "ledger", title: "Story ledger" },
@@ -41,8 +41,21 @@ test("orders a ready story after the stories it depends on, whatever their statu
   const result = await drainFeature("accounting", { tracker });
 
   expect(result).toMatchObject({
-    kind: "planned",
+    kind: "no-sandbox",
     stories: [{ id: "polish" }, { id: "report" }],
+  });
+});
+
+test("drains nothing, and says so, when the feature has no ready stories", async () => {
+  const tracker = new FakeTracker([
+    feature([story(1, "ledger", "drained"), story(2, "report", "draft")]),
+  ]);
+
+  const result = await drainFeature("accounting", { tracker });
+
+  expect(result).toEqual({
+    kind: "nothing-ready",
+    feature: { slug: "accounting", title: "Accounting" },
   });
 });
 

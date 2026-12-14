@@ -1,9 +1,10 @@
 // `drain run <feature>` as a process, in a scratch repo
 // (docs/features/walking-skeleton/02-local-stories.md).
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
+import type { ScratchRepo } from "../types/scratch-repo.ts";
 import { createScratchRepo } from "../utils/scratch-repo.ts";
 
 const MAIN = path.resolve(import.meta.dirname, "..", "..", "src", "main.ts");
@@ -12,44 +13,44 @@ const MAIN = path.resolve(import.meta.dirname, "..", "..", "src", "main.ts");
 const PROCESS_TIMEOUT = 30_000;
 
 test(
-  "lists a feature's ready stories in drain order",
+  "says that drain's sandbox arrives in stage 3, and exits non-zero without touching git",
   async () => {
     const repo = await repoWithFeature("accounting", {
       "feature.md": FEATURE,
       "01-report.md": story("Sum up a drain", "ready", ["ledger"]),
       "02-ledger.md": story("Record every agent call", "ready"),
-      "03-charts.md": story("Chart the tokens", "draft"),
     });
 
-    const run = await drain(repo, "run", "accounting");
+    const run = await drain(repo.path, "run", "accounting");
 
     expect(run).toEqual({
-      exitCode: 0,
-      stdout:
-        "Accounting: 2 ready stories, in drain order\n" +
-        "  ledger  Record every agent call\n" +
-        "  report  Sum up a drain\n",
-      stderr: "",
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        "drain can't run accounting yet: drain's sandbox arrives in stage 3.\n",
     });
+    expect(await branches(repo)).toEqual(["main"]);
+    expect(await excluded(repo)).not.toContain(".sandcastle/");
   },
   PROCESS_TIMEOUT,
 );
 
 test(
-  "says when a feature has no ready stories",
+  "says when a feature has no ready stories, and makes no branch",
   async () => {
     const repo = await repoWithFeature("accounting", {
       "feature.md": FEATURE,
       "01-ledger.md": story("Record every agent call", "drained"),
     });
 
-    const run = await drain(repo, "run", "accounting");
+    const run = await drain(repo.path, "run", "accounting");
 
     expect(run).toEqual({
       exitCode: 0,
       stdout: "Accounting: no ready stories\n",
       stderr: "",
     });
+    expect(await branches(repo)).toEqual(["main"]);
   },
   PROCESS_TIMEOUT,
 );
@@ -64,7 +65,7 @@ test(
         "---\ntitle: Ledger\nstatus: ready\ndependencies: []\n---\n",
     });
 
-    const run = await drain(repo, "run", "accounting");
+    const run = await drain(repo.path, "run", "accounting");
 
     expect(run).toEqual({
       exitCode: 1,
@@ -87,7 +88,7 @@ test(
       "02-ledger.md": story("Record every agent call", "ready", ["report"]),
     });
 
-    const run = await drain(repo, "run", "accounting");
+    const run = await drain(repo.path, "run", "accounting");
 
     expect(run).toEqual({
       exitCode: 1,
@@ -105,7 +106,7 @@ test(
   async () => {
     const repo = await repoWithFeature("accounting", { "feature.md": FEATURE });
 
-    const run = await drain(repo, "run", "billing");
+    const run = await drain(repo.path, "run", "billing");
 
     expect(run).toEqual({
       exitCode: 1,
@@ -123,7 +124,7 @@ test.each([[[]], [["run"]], [["deploy", "accounting"]]])(
   async (args) => {
     const repo = await repoWithFeature("accounting", { "feature.md": FEATURE });
 
-    const run = await drain(repo, ...args);
+    const run = await drain(repo.path, ...args);
 
     expect(run.exitCode).toBe(1);
     expect(run.stdout).toBe("");
@@ -137,7 +138,7 @@ test(
   async () => {
     const repo = await repoWithFeature("accounting", { "feature.md": FEATURE });
 
-    const run = await drain(repo, "--help");
+    const run = await drain(repo.path, "--help");
 
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toMatch(/^Usage: drain /);
@@ -172,14 +173,30 @@ function story(
 async function repoWithFeature(
   slug: string,
   files: Record<string, string>,
-): Promise<string> {
+): Promise<ScratchRepo> {
   const repo = await createScratchRepo();
   const folder = path.join(repo.path, "docs", "features", slug);
   await mkdir(folder, { recursive: true });
   for (const [name, text] of Object.entries(files)) {
     await writeFile(path.join(folder, name), text);
   }
-  return repo.path;
+  return repo;
+}
+
+/** The repo's local branches. */
+async function branches(repo: ScratchRepo): Promise<string[]> {
+  const list = await repo.git("branch", "--format=%(refname:short)");
+  return list.split("\n");
+}
+
+/** The lines of the repo's info/exclude, or none if it has no such file. */
+async function excluded(repo: ScratchRepo): Promise<string[]> {
+  const file = path.resolve(
+    repo.path,
+    await repo.git("rev-parse", "--git-path", "info/exclude"),
+  );
+  const text = await readFile(file, "utf8").catch(() => "");
+  return text.split(/\r?\n/);
 }
 
 /** Runs drain from source in `cwd`, without a shell. */

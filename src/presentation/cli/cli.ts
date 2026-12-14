@@ -1,5 +1,4 @@
 import { Command, CommanderError } from "commander";
-import type { DrainFeatureResult } from "../../application/drain-feature/types/drain-feature-result.ts";
 import type { Problem } from "../../application/types/problem.ts";
 import type { CliContext } from "./types/cli-context.ts";
 
@@ -27,17 +26,30 @@ export async function runCli(
   program
     .command("run")
     .description(
-      "Check a feature's local stories, and list the ready ones in drain order.",
+      "Drain a feature's ready stories, each on its own story branch in a sandbox of its own.",
     )
     .argument("<feature>", "the feature's folder in docs/features/")
     .action(async (feature: string) => {
       const result = await context.drainFeature(feature);
-      if (result.kind === "invalid") {
-        stderr.write(problemsText(feature, result.problems));
-        exitCode = 1;
-        return;
+      switch (result.kind) {
+        case "nothing-ready":
+          stdout.write(`${result.feature.title}: no ready stories\n`);
+          return;
+        case "no-sandbox":
+          stderr.write(
+            `drain can't run ${feature} yet: drain's sandbox arrives in stage 3.\n`,
+          );
+          exitCode = 1;
+          return;
+        case "invalid":
+          stderr.write(problemsText(feature, result.problems));
+          exitCode = 1;
+          return;
+        default:
+          throw new Error(
+            `A drain result of an unknown kind: ${JSON.stringify(result satisfies never)}`,
+          );
       }
-      stdout.write(plannedText(result));
     });
 
   try {
@@ -47,21 +59,6 @@ export async function runCli(
     throw error;
   }
   return exitCode;
-}
-
-function plannedText({
-  feature,
-  stories,
-}: Extract<DrainFeatureResult, { kind: "planned" }>): string {
-  if (stories.length === 0) return `${feature.title}: no ready stories\n`;
-  const count =
-    stories.length === 1 ? "1 ready story" : `${stories.length} ready stories`;
-  const width = Math.max(...stories.map((story) => story.id.length));
-  return [
-    `${feature.title}: ${count}, in drain order`,
-    ...stories.map((story) => `  ${story.id.padEnd(width)}  ${story.title}`),
-    "",
-  ].join("\n");
 }
 
 function problemsText(feature: string, problems: readonly Problem[]): string {
