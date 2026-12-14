@@ -3,6 +3,15 @@ import type { DrainFeatureEvent } from "../../application/drain-feature/types/dr
 import type { DrainFeatureResult } from "../../application/drain-feature/types/drain-feature-result.ts";
 import { runCli } from "./cli.ts";
 
+type SkipReason = Extract<
+  DrainFeatureEvent,
+  { kind: "story-skipped" }
+>["reason"];
+type StoryRunOutcome = Extract<
+  DrainFeatureEvent,
+  { kind: "story-run-ended" }
+>["outcome"];
+
 const LEDGER = { id: "ledger", title: "Record every agent call" };
 const STORY_BRANCH = "story/accounting/ledger";
 const REASON =
@@ -83,6 +92,7 @@ test("says when a story's implementer ended out of step with the host, and why t
         outcome: { kind: "needs-human", reason: REASON },
       },
     ],
+    skipped: [],
   };
   const stdout: string[] = [];
   const stderr: string[] = [];
@@ -112,3 +122,140 @@ test("says when a story's implementer ended out of step with the host, and why t
     stderr: "",
   });
 });
+
+const TOTAL = { id: "total", title: "Total each story's tokens" };
+const REPORT = { id: "report", title: "Sum up a drain" };
+const BUDGET = { id: "budget", title: "Set a budget" };
+
+test.each<[string, SkipReason, string]>([
+  [
+    "a story that needs a human",
+    { kind: "waiting", on: [{ story: REPORT, status: "needs-human" }] },
+    "total: skipped: it depends on report, which needs a human",
+  ],
+  [
+    "stories that aren't drained",
+    {
+      kind: "waiting",
+      on: [
+        { story: LEDGER, status: "ready" },
+        { story: REPORT, status: "in-progress" },
+        { story: BUDGET, status: "draft" },
+      ],
+    },
+    "total: skipped: it depends on ledger, which isn't drained, report, which is in progress, and budget, which is a draft",
+  ],
+  [
+    "a status a person changed",
+    { kind: "status-changed", status: "draft" },
+    "total: skipped: its status changed to draft during the drain",
+  ],
+  [
+    "a status the tracker can't write",
+    {
+      kind: "status-unwritable",
+      reason: "docs/features/accounting/03-total.md: is missing",
+    },
+    "total: skipped: its status can't be written: docs/features/accounting/03-total.md: is missing",
+  ],
+])("says why a story was skipped, for %s", async (_, reason, line) => {
+  const stdout = await stdoutOf([
+    { kind: "story-skipped", story: TOTAL, reason },
+  ]);
+
+  expect(stdout[0]).toBe(line);
+});
+
+test("says when a story's status wasn't set to how its run ended, and why", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "status-not-written",
+      story: LEDGER,
+      status: "drained",
+      reason: "it changed to draft during the drain",
+    },
+  ]);
+
+  expect(stdout[0]).toBe(
+    "ledger: its status wasn't set to drained: it changed to draft during the drain",
+  );
+});
+
+test("says when a story's earlier story branch was kept as an attempt, and its new name", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "earlier-attempt-kept",
+      story: REPORT,
+      storyBranch: "story/accounting/report",
+      keptAs: "story/accounting/report-attempt-1",
+    },
+  ]);
+
+  expect(stdout[0]).toBe(
+    "report: kept its earlier story branch as story/accounting/report-attempt-1",
+  );
+});
+
+test.each<[string, DrainFeatureResult, string]>([
+  [
+    "only skipped stories",
+    finished([], [TOTAL]),
+    "Accounting: 0 drained, 1 skipped, on feature/accounting",
+  ],
+  [
+    "stories that drained, need a human, and were skipped",
+    finished(
+      [
+        { kind: "drained", summary: "Recorded every agent call." },
+        { kind: "needs-human", reason: REASON },
+      ],
+      [TOTAL, BUDGET],
+    ),
+    "Accounting: 1 drained, 1 needs a human, 2 skipped, on feature/accounting",
+  ],
+])("counts a drain's stories, for %s", async (_, result, line) => {
+  const stdout = await stdoutOf([], result);
+
+  expect(stdout).toEqual([line, ""]);
+});
+
+/** What `drain run` prints for these events and this result, line by line. */
+async function stdoutOf(
+  events: readonly DrainFeatureEvent[],
+  result: DrainFeatureResult = finished([], []),
+): Promise<string[]> {
+  const stdout: string[] = [];
+  await runCli(["run", "accounting"], {
+    drainFeature: async (_, onEvent) => {
+      for (const event of events) onEvent(event);
+      return result;
+    },
+    stdout: { write: (text) => stdout.push(text) },
+    stderr: { write: () => {} },
+  });
+  return stdout.join("").split("\n");
+}
+
+/** A finished drain of the accounting feature. */
+function finished(
+  outcomes: readonly StoryRunOutcome[],
+  skipped: readonly { readonly id: string; readonly title: string }[],
+): DrainFeatureResult {
+  return {
+    kind: "finished",
+    feature: { slug: "accounting", title: "Accounting" },
+    featureBranch: "feature/accounting",
+    storyRuns: outcomes.map((outcome) => ({
+      story: LEDGER,
+      storyBranch: STORY_BRANCH,
+      outcome,
+    })),
+    skipped: skipped.map((story) => ({
+      story,
+      reason: {
+        kind: "waiting",
+        on: [{ story: REPORT, status: "needs-human" }],
+      },
+    })),
+  };
+}

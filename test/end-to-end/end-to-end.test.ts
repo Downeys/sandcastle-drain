@@ -21,6 +21,7 @@ const DRAIN_TIMEOUT = 120_000;
 /** Text of each story's own, which its implementer's prompt holds and no other's does. */
 const LEDGER_TEXT = "Every agent call appends a line to ledger.txt.";
 const REPORT_TEXT = "The report sums up the ledger's lines per story.";
+const TOTAL_TEXT = "The total adds up each story's tokens.";
 
 const LEDGER_SUMMARY =
   "Added ledger.txt, with a line for each call, and notes.";
@@ -35,12 +36,18 @@ const RETRY_TEXT =
   "Your previous response did not produce valid structured output.";
 
 test(
-  "drains a feature of two stories: one is drained, and one needs a human",
+  "drains a feature of three stories: one is drained, one needs a human, and the one that depends on it is skipped, then and in a second drain",
   async () => {
-    const repo = await repoWithFeature({
-      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+    const stories = {
       "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
       "02-report.md": story("Sum up a drain", REPORT_TEXT),
+      "03-total.md": story("Total each story's tokens", TOTAL_TEXT, {
+        dependencies: ["report"],
+      }),
+    };
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      ...stories,
     });
     // A file stored with CRLF, which the ledger's implementer edits.
     await commitOn(repo, "main", {
@@ -122,9 +129,10 @@ test(
       stderr: "",
     });
     expect(drainLines(run.stdout)).toEqual([
-      "Accounting: 2 ready stories, in drain order, on feature/accounting, cut from main",
+      "Accounting: 3 ready stories, in drain order, on feature/accounting, cut from main",
       "  ledger  Record every agent call",
       "  report  Sum up a drain",
+      "  total   Total each story's tokens",
       "ledger: started on story/accounting/ledger",
       "ledger: implementer started",
       "ledger: implementer returned no valid result, retry 1 of 2",
@@ -134,7 +142,8 @@ test(
       "report: implementer started",
       "report: implementer returned needs-human",
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
-      "Accounting: 1 drained, 1 needs a human, on feature/accounting",
+      "total: skipped: it depends on report, which needs a human",
+      "Accounting: 1 drained, 1 needs a human, 1 skipped, on feature/accounting",
     ]);
     // The drained story landed on the feature branch as one squash commit on
     // main, with the tree of its story branch, the implementer's subject and
@@ -214,6 +223,49 @@ test(
     );
     // drain pushed nothing, and left main and the person's checkout alone.
     expect(await untouched(repo)).toEqual(before);
+
+    // In the story files, drain changed only the statuses and added a dated
+    // drain note to each story that ran. The skipped story is as it was.
+    expect(await undated(storyFiles(repo))).toEqual({
+      "01-ledger.md":
+        `${stories["01-ledger.md"].replace("status: ready", "status: drained")}\n` +
+        "## Drain notes\n\n" +
+        "- <date> UTC: Drained onto feature/accounting.\n",
+      "02-report.md":
+        `${stories["02-report.md"].replace("status: ready", "status: needs-human")}\n` +
+        "## Drain notes\n\n" +
+        "- <date> UTC: Needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)\n",
+      "03-total.md": stories["03-total.md"],
+    });
+
+    // A second drain drains nothing new: the total still waits on the report.
+    const featureTip = await repo.git("rev-parse", "feature/accounting");
+    const storyBranches = await repo.git("branch", "--list", "story/*");
+    const filesAfterFirst = await storyFiles(repo);
+    const calls = invocations.length;
+
+    const again = await runNode(repo.path, DRAIN_CLI, [
+      root,
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect({ exitCode: again.exitCode, stderr: again.stderr }).toEqual({
+      exitCode: 0,
+      stderr: "",
+    });
+    expect(drainLines(again.stdout)).toEqual([
+      "Accounting: 1 ready story, in drain order, on feature/accounting",
+      "  total  Total each story's tokens",
+      "total: skipped: it depends on report, which needs a human",
+      "Accounting: 0 drained, 1 skipped, on feature/accounting",
+    ]);
+    expect(await repo.git("rev-parse", "feature/accounting")).toBe(featureTip);
+    expect(await repo.git("branch", "--list", "story/*")).toBe(storyBranches);
+    expect(await storyFiles(repo)).toEqual(filesAfterFirst);
+    expect(await stub.invocations()).toHaveLength(calls);
+    expect(await untouched(repo)).toEqual(before);
   },
   DRAIN_TIMEOUT,
 );
@@ -254,16 +306,21 @@ test.each([
 ])(
   "merges main into the feature branch it finds by %s, and says so",
   async (_, featureMoved, says, subject) => {
+    // The ledger waits on the budget, which needs a human, so it stays out
+    // of a sandbox.
     const repo = await repoWithFeature({
       "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
-      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT, {
+        dependencies: ["budget"],
+      }),
+      "02-budget.md": story("Set a budget", "Each feature gets a budget.", {
+        status: "needs-human",
+      }),
     });
     await (featureMoved
       ? commitOn(repo, "feature/accounting", { "ledger.txt": "1\n" })
       : repo.git("branch", "feature/accounting", "main"));
     await commitOn(repo, "main", { "setup.txt": "1\n" });
-    // A story branch that exists keeps the story out of a sandbox.
-    await repo.git("branch", "story/accounting/ledger", "main");
     const stub = await installStubClaude({ calls: [] });
 
     const run = await runNode(repo.path, DRAIN_CLI, [
@@ -277,9 +334,12 @@ test.each([
       exitCode: 0,
       stderr: "",
     });
-    expect(drainLines(run.stdout)[0]).toBe(
+    expect(drainLines(run.stdout)).toEqual([
       `Accounting: 1 ready story, in drain order, on feature/accounting, ${says}`,
-    );
+      "  ledger  Record every agent call",
+      "ledger: skipped: it depends on budget, which needs a human",
+      "Accounting: 0 drained, 1 skipped, on feature/accounting",
+    ]);
     expect(
       await repo.git("log", "-1", "--format=%s", "feature/accounting"),
     ).toBe(subject);
@@ -387,12 +447,23 @@ function drainLines(stdout: string): string[] {
     );
 }
 
-function story(title: string, text: string): string {
+/** A story's file, ready and without dependencies unless it says otherwise. */
+function story(
+  title: string,
+  text: string,
+  {
+    status = "ready",
+    dependencies = [],
+  }: {
+    readonly status?: string;
+    readonly dependencies?: readonly string[];
+  } = {},
+): string {
   return [
     "---",
     `title: ${title}`,
-    "status: ready",
-    "dependencies: []",
+    `status: ${status}`,
+    `dependencies: [${dependencies.join(", ")}]`,
     "---",
     "",
     text,
@@ -402,6 +473,35 @@ function story(title: string, text: string): string {
     "- It works.",
     "",
   ].join("\n");
+}
+
+/** The text of each story file in the accounting feature, by its name. */
+async function storyFiles(repo: ScratchRepo): Promise<Record<string, string>> {
+  const folder = path.join(repo.path, "docs", "features", "accounting");
+  const names = (await readdir(folder)).filter((name) => name !== "feature.md");
+  return Object.fromEntries(
+    await Promise.all(
+      names.map(
+        async (name) =>
+          [name, await readFile(path.join(folder, name), "utf8")] as const,
+      ),
+    ),
+  );
+}
+
+/** Story files with each drain note's date and time as `<date>`. */
+async function undated(
+  files: Promise<Record<string, string>>,
+): Promise<Record<string, string>> {
+  return Object.fromEntries(
+    Object.entries(await files).map(([name, text]) => [
+      name,
+      text.replaceAll(
+        /^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC: /gmu,
+        "- <date> UTC: ",
+      ),
+    ]),
+  );
 }
 
 /** An implementer's reply that ends with this result. */
@@ -459,16 +559,23 @@ async function pushToOrigin(repo: ScratchRepo): Promise<void> {
 
 /**
  * What a drain must leave as it was: origin's refs, main, the branch checked
- * out, the index, and the working tree's changes and untracked files.
+ * out, the index, and the working tree's changes and untracked files, except
+ * in the story files, where drain writes each story's status.
  */
 async function untouched(repo: ScratchRepo) {
+  const notStories = ["--", ".", ":(exclude)docs/features"];
   return {
     origin: await repo.git("ls-remote", "origin"),
     main: await repo.git("rev-parse", "main"),
     head: await repo.git("symbolic-ref", "HEAD"),
     index: await repo.git("ls-files", "--stage"),
-    status: await repo.git("status", "--porcelain", "--untracked-files=all"),
-    changes: await repo.git("diff"),
+    status: await repo.git(
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      ...notStories,
+    ),
+    changes: await repo.git("diff", ...notStories),
   };
 }
 

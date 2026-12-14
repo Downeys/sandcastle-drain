@@ -2,9 +2,10 @@ import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.
 import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
+import type { StoryStatus } from "../story/types/story-status.ts";
+import type { SkipReason } from "./types/skip-reason.ts";
 import type { Step } from "./types/step.ts";
-
-type StoryHeading = { readonly id: string; readonly title: string };
+import type { StoryHeading } from "./types/story-heading.ts";
 
 /**
  * What happened in a drain, as it happens (ADR 0002). Subscribers such as the
@@ -30,9 +31,26 @@ export type DrainEvent =
       readonly stories: readonly StoryHeading[];
     }
   | {
+      /** A ready story this drain won't start. */
+      readonly kind: "story-skipped";
+      readonly story: StoryHeading;
+      readonly reason: SkipReason;
+    }
+  | {
       readonly kind: "story-run-started";
       readonly story: StoryHeading;
       readonly storyBranch: string;
+    }
+  | {
+      /**
+       * A story set back to ready had a story branch from an earlier story
+       * run, which is kept under another name, so this one starts fresh.
+       */
+      readonly kind: "earlier-attempt-kept";
+      readonly story: StoryHeading;
+      readonly storyBranch: string;
+      /** The earlier story branch's new name. */
+      readonly keptAs: string;
     }
   | {
       readonly kind: "step-started";
@@ -57,6 +75,17 @@ export type DrainEvent =
       readonly step: Step;
       /** The step's last agent call, with the commits of all its calls. */
       readonly call: AgentCallOutcome<ImplementerResult>;
+    }
+  | {
+      /**
+       * The tracker didn't move a story whose run ended to the status it
+       * ended with, and the drain carries on.
+       */
+      readonly kind: "status-not-written";
+      readonly story: StoryHeading;
+      /** The status drain meant to set. */
+      readonly status: StoryStatus;
+      readonly reason: string;
     }
   | {
       readonly kind: "story-run-ended";

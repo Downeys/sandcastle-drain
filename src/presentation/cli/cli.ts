@@ -4,6 +4,15 @@ import type { DrainFeatureResult } from "../../application/drain-feature/types/d
 import type { Problem } from "../../application/types/problem.ts";
 import type { CliContext } from "./types/cli-context.ts";
 
+type SkipReason = Extract<
+  DrainFeatureEvent,
+  { kind: "story-skipped" }
+>["reason"];
+type StoryStatus = Extract<
+  DrainFeatureEvent,
+  { kind: "status-not-written" }
+>["status"];
+
 /** Runs drain's command line and returns its exit code. */
 export async function runCli(
   argv: readonly string[],
@@ -98,8 +107,14 @@ function eventText(event: DrainFeatureEvent): string {
         ),
       ]);
     }
+    case "story-skipped":
+      return lines([`${event.story.id}: skipped: ${skipText(event.reason)}`]);
     case "story-run-started":
       return lines([`${event.story.id}: started on ${event.storyBranch}`]);
+    case "earlier-attempt-kept":
+      return lines([
+        `${event.story.id}: kept its earlier story branch as ${event.keptAs}`,
+      ]);
     case "step-started":
       return lines([`${event.story.id}: ${event.step} started`]);
     case "result-retry-started":
@@ -109,6 +124,10 @@ function eventText(event: DrainFeatureEvent): string {
     case "step-ended":
       return lines([
         `${event.story.id}: ${event.step} ${callText(event.call)}`,
+      ]);
+    case "status-not-written":
+      return lines([
+        `${event.story.id}: its status wasn't set to ${event.status}: ${oneLine(event.reason)}`,
       ]);
     case "story-run-ended": {
       const { story, storyBranch, outcome } = event;
@@ -121,6 +140,47 @@ function eventText(event: DrainFeatureEvent): string {
     default:
       throw new Error(
         `A drain event of an unknown kind: ${JSON.stringify(event satisfies never)}`,
+      );
+  }
+}
+
+/** Why a ready story didn't start, after `skipped: `. */
+function skipText(reason: SkipReason): string {
+  switch (reason.kind) {
+    case "waiting": {
+      const each = reason.on.map(
+        ({ story, status }) => `${story.id}, which ${statusText(status)}`,
+      );
+      const last = each.pop() ?? "";
+      return `it depends on ${each.length === 0 ? last : `${each.join(", ")}, and ${last}`}`;
+    }
+    case "status-changed":
+      return `its status changed to ${reason.status} during the drain`;
+    case "status-unwritable":
+      return `its status can't be written: ${oneLine(reason.reason)}`;
+    default:
+      throw new Error(
+        `A skip of an unknown kind: ${JSON.stringify(reason satisfies never)}`,
+      );
+  }
+}
+
+/** Where a story a skipped story depends on stands, after its id and `which`. */
+function statusText(status: StoryStatus): string {
+  switch (status) {
+    case "needs-human":
+      return "needs a human";
+    case "draft":
+      return "is a draft";
+    case "in-progress":
+      return "is in progress";
+    case "ready":
+      return "isn't drained";
+    case "drained":
+      return "is drained";
+    default:
+      throw new Error(
+        `A story status of an unknown kind: ${JSON.stringify(status satisfies never)}`,
       );
   }
 }
@@ -173,11 +233,12 @@ function callText(
   }
 }
 
-/** How many stories drained, and where their work is. */
+/** How many stories drained, needed a human or were skipped, and where their work is. */
 function finishedText({
   feature,
   featureBranch,
   storyRuns,
+  skipped,
 }: Extract<DrainFeatureResult, { kind: "finished" }>): string {
   const drained = storyRuns.filter(
     ({ outcome }) => outcome.kind === "drained",
@@ -187,6 +248,7 @@ function finishedText({
   if (needHuman > 0) {
     counts.push(`${needHuman} ${needHuman === 1 ? "needs" : "need"} a human`);
   }
+  if (skipped.length > 0) counts.push(`${skipped.length} skipped`);
   return lines([`${feature.title}: ${counts.join(", ")}, on ${featureBranch}`]);
 }
 

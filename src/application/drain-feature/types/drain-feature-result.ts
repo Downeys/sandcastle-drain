@@ -1,3 +1,4 @@
+import type { SkipReason } from "../../../domain/drain-event/types/skip-reason.ts";
 import type { StoryRunOutcome } from "../../../domain/story-run-outcome/story-run-outcome.ts";
 import type { Problem } from "../../types/problem.ts";
 
@@ -20,11 +21,16 @@ export type DrainFeatureResult =
       readonly kind: "finished";
       readonly feature: FeatureHeading;
       readonly featureBranch: string;
-      /** A story run for each ready story, in drain order. */
+      /** A story run for each ready story that started, in drain order. */
       readonly storyRuns: readonly {
         readonly story: { readonly id: string; readonly title: string };
         readonly storyBranch: string;
         readonly outcome: StoryRunOutcome;
+      }[];
+      /** The ready stories that didn't start, in drain order, and why. */
+      readonly skipped: readonly {
+        readonly story: { readonly id: string; readonly title: string };
+        readonly reason: SkipReason;
       }[];
     }
   | {

@@ -268,6 +268,58 @@ describe.each(implementations)(
       expect(await tipOf("feature/accounting")).toBe(feature);
     });
 
+    test("renames a branch, which keeps its tip", async () => {
+      const { git, commit, tipOf } = await arrange();
+      const story = await commit("story/accounting/ledger", {
+        "ledger.txt": "1\n",
+      });
+
+      const rename = await git.renameBranch(
+        "story/accounting/ledger",
+        "story/accounting/ledger-attempt-1",
+      );
+
+      expect(rename).toEqual({ kind: "renamed" });
+      expect(await tipOf("story/accounting/ledger")).toBeUndefined();
+      expect(await tipOf("story/accounting/ledger-attempt-1")).toBe(story);
+    });
+
+    test("renames nothing to a branch that exists, and leaves both as they were", async () => {
+      const { git, commit, tipOf } = await arrange();
+      const story = await commit("story/accounting/ledger", {
+        "ledger.txt": "2\n",
+      });
+      const attempt = await commit("story/accounting/ledger-attempt-1", {
+        "ledger.txt": "1\n",
+      });
+
+      const rename = await git.renameBranch(
+        "story/accounting/ledger",
+        "story/accounting/ledger-attempt-1",
+      );
+
+      expect(rename).toEqual({ kind: "exists" });
+      expect(await tipOf("story/accounting/ledger")).toBe(story);
+      expect(await tipOf("story/accounting/ledger-attempt-1")).toBe(attempt);
+    });
+
+    test("renames no branch that a worktree has checked out, and names the worktree", async () => {
+      const { git, commit, checkOut, tipOf } = await arrange();
+      const story = await commit("story/accounting/ledger", {
+        "ledger.txt": "1\n",
+      });
+      const worktree = await checkOut("story/accounting/ledger");
+
+      const rename = await git.renameBranch(
+        "story/accounting/ledger",
+        "story/accounting/ledger-attempt-1",
+      );
+
+      expect(rename).toEqual({ kind: "checked-out", worktree });
+      expect(await tipOf("story/accounting/ledger")).toBe(story);
+      expect(await tipOf("story/accounting/ledger-attempt-1")).toBeUndefined();
+    });
+
     test("squashes a branch onto another as one commit with the branch's files", async () => {
       const { git, commit, tipOf, commitOf, filesOf } = await arrange();
       const feature = await commit("feature/accounting", {
@@ -393,6 +445,34 @@ describe(
 
       expect(creation).toEqual({ kind: "created" });
       expect(await workingState(repo)).toEqual(before);
+    });
+
+    test("renames without touching HEAD, the index, or staged, changed and untracked files, and keeps the branch's reflog", async () => {
+      const repo = await createScratchRepo();
+      const main = await branchTip(repo, "main");
+      const story = await commitFiles(repo, "main", "story/accounting/ledger", {
+        "ledger.txt": "1\n",
+      });
+      const before = await dirty(repo);
+
+      const rename = await new HostGit({ root: repo.path }).renameBranch(
+        "story/accounting/ledger",
+        "story/accounting/ledger-attempt-1",
+      );
+
+      expect(rename).toEqual({ kind: "renamed" });
+      expect(await workingState(repo)).toEqual(before);
+      // Under its new name, its reflog still goes back to where it was cut.
+      expect(
+        (
+          await repo.git(
+            "reflog",
+            "show",
+            "--format=%H",
+            "refs/heads/story/accounting/ledger-attempt-1",
+          )
+        ).split("\n"),
+      ).toEqual([story, story, main]);
     });
 
     test("merges without touching HEAD, the index, or staged, changed and untracked files", async () => {

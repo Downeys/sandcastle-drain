@@ -1,13 +1,18 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as z from "zod";
 import type { Tracker } from "../../application/contracts/tracker/tracker.ts";
 import type { FeatureRead } from "../../application/contracts/tracker/types/feature-read.ts";
+import type { StatusUpdate } from "../../application/contracts/tracker/types/status-update.ts";
+import type { StatusWrite } from "../../application/contracts/tracker/types/status-write.ts";
 import type { Problem } from "../../application/types/problem.ts";
 import { STORY_STATUSES } from "../../domain/story/constants/story-statuses.ts";
 import type { Story } from "../../domain/story/story.ts";
 import { acceptanceCriteria } from "./utils/acceptance-criteria.ts";
 import { frontmatter } from "./utils/frontmatter.ts";
+import { withDrainNote } from "./utils/with-drain-note.ts";
+import { withStatus } from "./utils/with-status.ts";
+import { withoutDrainNotes } from "./utils/without-drain-notes.ts";
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const STORY_FILE = /^(\d{2,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
@@ -52,12 +57,23 @@ const storyFields = fields("title, status and dependencies", {
 /**
  * Local stories (ADR 0001): a feature is a folder, `docs/features/<slug>/`,
  * with a `feature.md`, and each story is a file in it named `NN-<slug>.md`.
+ * A story's status and drain notes are written in its file, in the working
+ * tree, and its `## Drain notes` section is left out of what's read.
  */
 export class LocalTracker implements Tracker {
   readonly #root: string;
+  readonly #now: () => Date;
 
-  constructor({ root }: { readonly root: string }) {
+  /** `now` dates the drain notes. */
+  constructor({
+    root,
+    now,
+  }: {
+    readonly root: string;
+    readonly now: () => Date;
+  }) {
     this.#root = root;
+    this.#now = now;
   }
 
   async readFeature(slug: string): Promise<FeatureRead> {
@@ -97,7 +113,8 @@ export class LocalTracker implements Tracker {
         problems.push(...file.problems);
         continue;
       }
-      const criteria = acceptanceCriteria(file.body);
+      const body = withoutDrainNotes(file.body);
+      const criteria = acceptanceCriteria(body);
       if (criteria === undefined) {
         problems.push({
           source,
@@ -118,7 +135,7 @@ export class LocalTracker implements Tracker {
         id,
         number: Number(number),
         ...file.fields,
-        text: file.body,
+        text: body,
         acceptanceCriteria: [first, ...rest],
         source,
       });
@@ -136,6 +153,38 @@ export class LocalTracker implements Tracker {
         stories: stories.toSorted((a, b) => a.number - b.number),
       },
     };
+  }
+
+  async updateStatus(
+    { source }: Story,
+    update: StatusUpdate,
+  ): Promise<StatusWrite> {
+    const text = await this.#read(source);
+    if (text === undefined) {
+      return { kind: "unwritable", reason: `${source}: is missing` };
+    }
+    const moved = withStatus(text, update.from, update.to);
+    switch (moved.kind) {
+      case "set":
+        break;
+      case "changed":
+        return moved;
+      case "unwritable":
+        return { kind: "unwritable", reason: `${source}: ${moved.reason}` };
+      default:
+        throw new Error(
+          `A status move of an unknown kind: ${JSON.stringify(moved satisfies never)}`,
+        );
+    }
+    // In place, not through a renamed temp file: on Windows a rename fails
+    // while an indexer or antivirus holds the file.
+    await writeFile(
+      this.#path(source),
+      "note" in update
+        ? withDrainNote(moved.text, update.note, this.#now())
+        : moved.text,
+    );
+    return { kind: "written" };
   }
 
   /** A file's frontmatter, checked against its schema, and its body. */

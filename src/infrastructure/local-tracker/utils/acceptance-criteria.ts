@@ -1,7 +1,9 @@
-const HEADING = /^(#{1,6})(?:[ \t]|$)/;
+import { CODE_FENCE } from "../constants/code-fence.ts";
+import { HEADING } from "../constants/heading.ts";
+import { closesFence } from "./closes-fence.ts";
+
 const SECTION = /^acceptance criteria(?:[ \t]+#+)?$/i;
 const ITEM = /^( *)(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
-const FENCE = /^ *(`{3,}|~{3,})/;
 
 type Item = {
   /** How far the item's own text is indented, past its marker. */
@@ -52,7 +54,7 @@ export function acceptanceCriteria(body: string): string[] | undefined {
       continue;
     }
     if (!inSection) {
-      fence = FENCE.exec(line)?.[1];
+      fence = CODE_FENCE.exec(line)?.[1];
       continue;
     }
 
@@ -70,27 +72,19 @@ export function acceptanceCriteria(body: string): string[] | undefined {
       item.lines.push("");
     } else if (item !== undefined && indentOf(line) >= item.indent) {
       item.lines.push(line.slice(item.indent));
-      fence = FENCE.exec(line)?.[1];
+      fence = CODE_FENCE.exec(line)?.[1];
     } else if (item !== undefined && !afterBlank) {
       // A lazy line, which carries on the item's last paragraph.
       item.lines.push(line.trimStart());
     } else {
       endItem();
-      fence = FENCE.exec(line)?.[1];
+      fence = CODE_FENCE.exec(line)?.[1];
     }
     afterBlank = blank;
   }
 
   endItem();
   return inSection ? criteria : undefined;
-}
-
-function closesFence(line: string, fence: string): boolean {
-  const trimmed = line.trim();
-  return (
-    trimmed.length >= fence.length &&
-    trimmed === fence.charAt(0).repeat(trimmed.length)
-  );
 }
 
 function indentOf(line: string): number {

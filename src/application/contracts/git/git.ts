@@ -1,6 +1,7 @@
 import type { SquashCommit } from "../../../domain/squash-commit/squash-commit.ts";
 import type { BranchCreation } from "./types/branch-creation.ts";
 import type { BranchMerge } from "./types/branch-merge.ts";
+import type { BranchRename } from "./types/branch-rename.ts";
 import type { BranchSquash } from "./types/branch-squash.ts";
 import type { LandedStory } from "./types/landed-story.ts";
 
@@ -19,6 +20,11 @@ export type Git = {
    * exist, without checking either out.
    */
   readonly mergeBranch: (from: string, into: string) => Promise<BranchMerge>;
+  /**
+   * Renames the local branch `branch`, which must exist, to `to`, keeping
+   * its tip and its reflog.
+   */
+  readonly renameBranch: (branch: string, to: string) => Promise<BranchRename>;
   /**
    * Lands the work of the local branch `branch`, which was cut from `onto`,
    * on `onto` as one squash commit with `branch`'s files. Neither is checked
