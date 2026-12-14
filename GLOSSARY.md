@@ -72,6 +72,10 @@ _Avoid_: done, merged, completed
 The state of a story that drain stopped on because it needs a person's decision.
 _Avoid_: failed, rejected, parked, blocked
 
+**Drain note**:
+The dated line drain adds to a story when its story run ends, saying why it drained or needs a human.
+_Avoid_: log entry, status comment
+
 **Split proposal**:
 An implementer's claim that a story is really several stories, along with the stories it suggests.
 _Avoid_: auto-split

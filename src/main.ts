@@ -29,7 +29,7 @@ export async function main(
   );
 
   const root = process.cwd();
-  const tracker = new LocalTracker({ root });
+  const tracker = new LocalTracker({ root, now: () => new Date() });
   const git = new HostGit({ root });
   const agentRunner =
     sandboxProvider === undefined

@@ -1,7 +1,6 @@
 import { parse, YAMLParseError } from "yaml";
+import { FRONTMATTER_FENCE } from "../constants/frontmatter-fence.ts";
 import type { Frontmatter } from "../types/frontmatter.ts";
-
-const FENCE = /^---[ \t]*$/;
 
 /**
  * Splits a Markdown file into the YAML between its `---` lines and its body.
@@ -10,13 +9,15 @@ const FENCE = /^---[ \t]*$/;
  */
 export function frontmatter(text: string): Frontmatter {
   const lines = text.replace(/^﻿/, "").replaceAll("\r\n", "\n").split("\n");
-  if (!FENCE.test(lines[0] ?? "")) {
+  if (!FRONTMATTER_FENCE.test(lines[0] ?? "")) {
     return {
       kind: "invalid",
       reason: "has no frontmatter, which starts with a --- line",
     };
   }
-  const end = lines.findIndex((line, index) => index > 0 && FENCE.test(line));
+  const end = lines.findIndex(
+    (line, index) => index > 0 && FRONTMATTER_FENCE.test(line),
+  );
   if (end === -1) {
     return {
       kind: "invalid",
