@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
 import type { Story } from "../../domain/story/story.ts";
@@ -582,6 +583,203 @@ test("closes a story's sandbox when its implementer throws, and stops the drain 
   ]);
 });
 
+test("retries an implementer's missing result in its session, and drains the story with the commits of every agent call", async () => {
+  const first = noResult({ kind: "missing" }, 1);
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      kind: "opens",
+      implementer: first,
+      retries: [{ ...done("Recorded every agent call."), commits: 0 }],
+    },
+  });
+
+  const result = await drain({ agentRunner });
+
+  expect(agentRunner.calls.map(({ kind }) => kind)).toEqual([
+    "opened",
+    "implemented",
+    "retried",
+    "closed",
+  ]);
+  expect(agentRunner.calls[2]).toEqual({
+    kind: "retried",
+    story: "ledger",
+    retry: { session: SESSION, problem: { kind: "missing" }, retriesLeft: 1 },
+  });
+  expect(result).toMatchObject({
+    storyRuns: [
+      { outcome: { kind: "drained", summary: "Recorded every agent call." } },
+    ],
+  });
+});
+
+test("a result still invalid after its second retry makes the story need a human, with the last problem as the reason", async () => {
+  const missing = noResult({ kind: "missing" });
+  const notJson = noResult({
+    kind: "invalid-json",
+    detail: "Unexpected token 'd'",
+    block: "done",
+  });
+  const wrongShape = noResult({
+    kind: "fails-schema",
+    detail: "✖ Invalid input → at summary",
+    block: '{"outcome": "done"}',
+  });
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      kind: "opens",
+      implementer: missing,
+      retries: [notJson, wrongShape],
+    },
+  });
+
+  const result = await drain({ agentRunner });
+
+  expect(
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "retried" ? [call.retry] : [],
+    ),
+  ).toEqual([
+    { session: SESSION, problem: missing.problem, retriesLeft: 1 },
+    { session: SESSION, problem: notJson.problem, retriesLeft: 0 },
+  ]);
+  expect(result).toMatchObject({
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "the implementer's result doesn't match its schema: ✖ Invalid input → at summary",
+        },
+      },
+    ],
+  });
+});
+
+test.each<[string, AgentCallOutcome<ImplementerResult>, string]>([
+  [
+    "fails",
+    { kind: "failed", reason: "claude-code exited with code 1: Overloaded" },
+    "the implementer's agent call failed: claude-code exited with code 1: Overloaded",
+  ],
+  [
+    "ends out of step with the host",
+    {
+      kind: "out-of-step",
+      reason:
+        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+    },
+    "the implementer's work isn't all on the host: the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+  ],
+])(
+  "a result retry that %s ends the retries, and the story needs a human, who gets its reason",
+  async (_, retry, reason) => {
+    const agentRunner = new FakeAgentRunner({
+      ledger: {
+        kind: "opens",
+        implementer: noResult({ kind: "missing" }),
+        retries: [retry],
+      },
+    });
+
+    const result = await drain({ agentRunner });
+
+    expect(
+      agentRunner.calls.filter((call) => call.kind === "retried"),
+    ).toHaveLength(1);
+    expect(result).toMatchObject({
+      storyRuns: [{ outcome: { kind: "needs-human", reason } }],
+    });
+  },
+);
+
+test("a story whose implementer is done, with no commit in any of its agent calls, needs a human", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      kind: "opens",
+      implementer: noResult({ kind: "missing" }, 0),
+      retries: [{ ...done("Recorded every agent call."), commits: 0 }],
+    },
+  });
+
+  const result = await drain({ agentRunner });
+
+  expect(result).toMatchObject({
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "the implementer said it was done, but no commit reached its story branch",
+        },
+      },
+    ],
+  });
+});
+
+test("closes a story's sandbox when a result retry throws, and stops the drain with the error", async () => {
+  const error = new Error("The sandbox's disk is full.");
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      kind: "opens",
+      implementer: noResult({ kind: "missing" }),
+      retries: [error],
+    },
+  });
+
+  await expect(drain({ agentRunner })).rejects.toBe(error);
+  expect(agentRunner.calls.map(({ kind }) => kind)).toEqual([
+    "opened",
+    "implemented",
+    "retried",
+    "closed",
+  ]);
+});
+
+test("reports each result retry as it starts, and the step's end with the commits of all its agent calls", async () => {
+  const events: DrainFeatureEvent[] = [];
+  const retried = { ...done("Recorded every agent call."), commits: 0 };
+
+  await drain(
+    {
+      agentRunner: new FakeAgentRunner({
+        ledger: {
+          kind: "opens",
+          implementer: noResult({ kind: "missing" }, 2),
+          retries: [retried],
+        },
+      }),
+    },
+    (event) => events.push(event),
+  );
+
+  const ledger = { id: "ledger", title: "Story ledger" };
+  expect(
+    events.filter(
+      (event) =>
+        event.kind === "step-started" ||
+        event.kind === "result-retry-started" ||
+        event.kind === "step-ended",
+    ),
+  ).toEqual([
+    { kind: "step-started", story: ledger, step: "implementer" },
+    {
+      kind: "result-retry-started",
+      story: ledger,
+      step: "implementer",
+      retry: 1,
+      retries: 2,
+      problem: { kind: "missing" },
+    },
+    {
+      kind: "step-ended",
+      story: ledger,
+      step: "implementer",
+      call: { ...retried, commits: 2 },
+    },
+  ]);
+});
+
 test("reports each story run and step as it starts and ends", async () => {
   const ledgerDone = done("Recorded every agent call.");
   const events: DrainFeatureEvent[] = [];
@@ -724,7 +922,7 @@ function opens(
 function done(
   summary: string,
   subject?: string,
-): AgentCallOutcome<ImplementerResult> {
+): Extract<AgentCallOutcome<ImplementerResult>, { kind: "returned" }> {
   return {
     kind: "returned",
     result: {
@@ -755,6 +953,17 @@ async function landEarlier(
     subject: `feat(${id}): drain ${id}`,
     summary,
   });
+}
+
+/** The session every implementer in these tests reports. */
+const SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000001";
+
+/** An agent call whose result drain can't use, with this many commits. */
+function noResult(
+  problem: ResultProblem,
+  commits = 1,
+): Extract<AgentCallOutcome<ImplementerResult>, { kind: "no-result" }> {
+  return { kind: "no-result", problem, commits, session: SESSION };
 }
 
 /** An implementer that asks a person a question. */

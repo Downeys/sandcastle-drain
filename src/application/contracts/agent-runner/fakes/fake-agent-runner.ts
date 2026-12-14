@@ -2,20 +2,26 @@ import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/age
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { AgentRunner } from "../agent-runner.ts";
 import type { ImplementerInput } from "../types/implementer-input.ts";
+import type { ResultRetry } from "../types/result-retry.ts";
 import type { SandboxOpening } from "../types/sandbox-opening.ts";
+
+/** What one agent call comes to, or the error it throws. */
+type ScriptedCall = AgentCallOutcome<ImplementerResult> | Error;
 
 /**
  * What happens to one story: its sandbox doesn't open, or it opens and its
- * implementer returns an outcome or throws an error.
+ * implementer, then each result retry, returns an outcome or throws an error.
  */
 type ScriptedStory =
   | { readonly kind: "unavailable"; readonly reason: string }
   | {
       readonly kind: "opens";
-      readonly implementer: AgentCallOutcome<ImplementerResult> | Error;
+      readonly implementer: ScriptedCall;
+      /** The implementer's result retries, in order. Defaults to none. */
+      readonly retries?: readonly ScriptedCall[];
       /**
-       * Runs while the implementer works, before it ends, as a person's work
-       * on the host might.
+       * Runs while the implementer works, and while each retry does, before
+       * it ends, as a person's work on the host might.
        */
       readonly whileRunning?: () => void;
     };
@@ -28,6 +34,11 @@ type FakeAgentRunnerCall =
       readonly story: string;
       readonly input: ImplementerInput;
     }
+  | {
+      readonly kind: "retried";
+      readonly story: string;
+      readonly retry: ResultRetry;
+    }
   | { readonly kind: "closed"; readonly story: string };
 
 /** An agent runner that replays a script, by story id, and records its calls. */
@@ -39,7 +50,7 @@ export class FakeAgentRunner implements AgentRunner {
     this.#script = script;
   }
 
-  /** Every sandbox opened, implementer run and sandbox closed, in order. */
+  /** Every sandbox opened, agent call run and sandbox closed, in order. */
   get calls(): readonly FakeAgentRunnerCall[] {
     return this.#calls;
   }
@@ -56,14 +67,28 @@ export class FakeAgentRunner implements AgentRunner {
       return { kind: "unavailable", reason: scripted.reason };
     }
     this.#calls.push({ kind: "opened", story: story.id, branch: story.branch });
+    const retries = [...(scripted.retries ?? [])];
+    const replay = (call: ScriptedCall) => {
+      scripted.whileRunning?.();
+      if (call instanceof Error) throw call;
+      return call;
+    };
     return {
       kind: "opened",
       sandbox: {
         runImplementer: async (input) => {
           this.#calls.push({ kind: "implemented", story: story.id, input });
-          scripted.whileRunning?.();
-          if (scripted.implementer instanceof Error) throw scripted.implementer;
-          return scripted.implementer;
+          return replay(scripted.implementer);
+        },
+        retryImplementer: async (retry) => {
+          this.#calls.push({ kind: "retried", story: story.id, retry });
+          const next = retries.shift();
+          if (next === undefined) {
+            throw new Error(
+              `The fake agent runner has no retry scripted for ${story.id}.`,
+            );
+          }
+          return replay(next);
         },
         close: async () => {
           this.#calls.push({ kind: "closed", story: story.id });

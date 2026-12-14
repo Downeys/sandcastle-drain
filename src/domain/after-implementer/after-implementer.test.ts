@@ -126,12 +126,20 @@ test.each<[string, ResultProblem, string]>([
   ],
   [
     "a result that isn't JSON",
-    { kind: "invalid-json", detail: "Unexpected token 'd'" },
+    {
+      kind: "invalid-json",
+      detail: "Unexpected token 'd'",
+      block: "done",
+    },
     "the implementer's result isn't valid JSON: Unexpected token 'd'",
   ],
   [
     "a result that doesn't match its schema",
-    { kind: "fails-schema", detail: "✖ Invalid input → at summary" },
+    {
+      kind: "fails-schema",
+      detail: "✖ Invalid input → at summary",
+      block: '{"outcome": "done", "criteria": []}',
+    },
     "the implementer's result doesn't match its schema: ✖ Invalid input → at summary",
   ],
 ])(
@@ -140,6 +148,8 @@ test.each<[string, ResultProblem, string]>([
     const call: AgentCallOutcome<ImplementerResult> = {
       kind: "no-result",
       problem,
+      commits: 1,
+      session: "5e55a0b1-1ed9-4c4e-8f00-000000000001",
     };
 
     expect(afterImplementer(call)).toEqual({ kind: "needs-human", reason });

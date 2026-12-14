@@ -7,8 +7,8 @@ import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts"
  * Whether a story is drained or needs a human once its implementer has
  * returned (ADR 0004). `done` with at least one commit drains the story.
  *
- * `commits` counts one agent call's commits. Once a result can be retried
- * (story 06), the caller sums them across the retries first.
+ * `call` is the step's last agent call, after its result retries, and its
+ * `commits` are those of all the step's agent calls.
  */
 export function afterImplementer(
   call: AgentCallOutcome<ImplementerResult>,

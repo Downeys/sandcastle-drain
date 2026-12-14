@@ -6,4 +6,6 @@ export type TaggedResult<T> =
       readonly kind: "invalid-json" | "fails-schema";
       /** What's wrong, in the words of the JSON parser or of zod. */
       readonly detail: string;
+      /** The text between the tags, as the agent wrote it. */
+      readonly block: string;
     };
