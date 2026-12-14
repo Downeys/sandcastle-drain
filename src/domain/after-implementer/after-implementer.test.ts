@@ -104,6 +104,20 @@ test("a story whose implementer's agent call failed needs a human, who gets the 
   });
 });
 
+test("a story whose sandbox ended out of step with the host needs a human, who gets the reason", () => {
+  const call: AgentCallOutcome<ImplementerResult> = {
+    kind: "out-of-step",
+    reason:
+      "the story branch's tree is 3f2a1c9, and the sandbox's is 8b7e6d5. Its commits are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
+  };
+
+  expect(afterImplementer(call)).toEqual({
+    kind: "needs-human",
+    reason:
+      "the implementer's work isn't all on the host: the story branch's tree is 3f2a1c9, and the sandbox's is 8b7e6d5. Its commits are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
+  });
+});
+
 test.each<[string, ResultProblem, string]>([
   [
     "no result",

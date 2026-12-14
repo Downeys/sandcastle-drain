@@ -10,4 +10,9 @@ export type AgentCallOutcome<R> =
     }
   /** The call exited non-zero, reported an error, or went silent. */
   | { readonly kind: "failed"; readonly reason: string }
-  | { readonly kind: "no-result"; readonly problem: ResultProblem };
+  | { readonly kind: "no-result"; readonly problem: ResultProblem }
+  /**
+   * After the call, the story branch on the host doesn't hold what the
+   * sandbox holds (GLOSSARY.md), whatever the call itself came to.
+   */
+  | { readonly kind: "out-of-step"; readonly reason: string };
