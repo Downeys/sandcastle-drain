@@ -1,26 +1,13 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { shellQuote } from "../support/shell-quote.ts";
-import { tempFolder } from "../support/temp-folder.ts";
-import {
-  isInvocationFile,
-  parseInvocation,
-  type Invocation,
-} from "./invocation.ts";
-import type { Script } from "./script.ts";
-
-/** A stub `claude`, installed in a temp folder, that replays a script. */
-export type StubClaude = {
-  /** The stub's folder, which holds its script and its invocation log. */
-  readonly dir: string;
-  /** The folder holding the stub's `claude`. A sandbox puts it first on its PATH. */
-  readonly binDir: string;
-  /** Every run of the stub so far, in the order they started. */
-  invocations(): Promise<Invocation[]>;
-};
-
-/** The stub's own command line, run by Node without a build. */
-export const STUB_CLAUDE_CLI = path.join(import.meta.dirname, "cli.ts");
+import { shellQuote } from "../utils/shell-quote.ts";
+import { tempFolder } from "../utils/temp-folder.ts";
+import { STUB_CLAUDE_CLI } from "./constants/stub-claude-cli.ts";
+import type { Invocation } from "./types/invocation.ts";
+import type { Script } from "./types/script.ts";
+import type { StubClaude } from "./types/stub-claude.ts";
+import { isInvocationFile } from "./utils/is-invocation-file.ts";
+import { parseInvocation } from "./utils/parse-invocation.ts";
 
 /**
  * Installs a stub `claude` that replays the script. Its `claude` is a POSIX

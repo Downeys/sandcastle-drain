@@ -2,13 +2,8 @@ import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { ScratchRepo } from "../types/scratch-repo.ts";
 import { tempFolder } from "./temp-folder.ts";
-
-export type ScratchRepo = {
-  readonly path: string;
-  /** Runs git in the repo and returns its trimmed output. Throws if git fails. */
-  git(...args: string[]): Promise<string>;
-};
 
 /**
  * Makes a target repo in a temp folder: `main` with one commit, and a local

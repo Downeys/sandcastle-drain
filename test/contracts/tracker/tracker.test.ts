@@ -4,13 +4,13 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { stringify } from "yaml";
-import { FakeTracker } from "../../src/application/contracts/tracker/fakes/fake-tracker.ts";
-import type { Tracker } from "../../src/application/contracts/tracker/tracker.ts";
-import type { Problem } from "../../src/application/types/problem.ts";
-import { drainOrder } from "../../src/domain/drain-order/drain-order.ts";
-import type { StoryStatus } from "../../src/domain/story/types/story-status.ts";
-import { LocalTracker } from "../../src/infrastructure/local-tracker/local-tracker.ts";
-import { tempFolder } from "../support/temp-folder.ts";
+import { FakeTracker } from "../../../src/application/contracts/tracker/fakes/fake-tracker.ts";
+import type { Tracker } from "../../../src/application/contracts/tracker/tracker.ts";
+import type { Problem } from "../../../src/application/types/problem.ts";
+import { drainOrder } from "../../../src/domain/drain-order/drain-order.ts";
+import type { StoryStatus } from "../../../src/domain/story/types/story-status.ts";
+import { LocalTracker } from "../../../src/infrastructure/local-tracker/local-tracker.ts";
+import { tempFolder } from "../../utils/temp-folder.ts";
 
 /** A feature as a test arranges it, in a form every tracker can hold. */
 type ArrangedFeature = {
@@ -645,7 +645,7 @@ async function problemsIn(
 }
 
 test("the local tracker reads this repo's own walking skeleton, which drains in an order", async () => {
-  const repo = path.resolve(import.meta.dirname, "..", "..");
+  const repo = path.resolve(import.meta.dirname, "..", "..", "..");
   const folder = path.join(repo, "docs", "features", "walking-skeleton");
   const storyFiles = (await readdir(folder))
     .filter((name) => name !== "feature.md")

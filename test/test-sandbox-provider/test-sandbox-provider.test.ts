@@ -3,20 +3,14 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
 import { expect, onTestFinished, test } from "vitest";
-import type { Script } from "../stub-claude/script.ts";
-import {
-  installStubClaude,
-  type StubClaude,
-} from "../stub-claude/stub-claude.ts";
-import {
-  createScratchRepo,
-  type ScratchRepo,
-} from "../support/scratch-repo.ts";
-import { shellQuote } from "../support/shell-quote.ts";
-import {
-  createTestSandboxProvider,
-  type TestSandboxProvider,
-} from "./test-sandbox-provider.ts";
+import { installStubClaude } from "../stub-claude/stub-claude.ts";
+import type { Script } from "../stub-claude/types/script.ts";
+import type { StubClaude } from "../stub-claude/types/stub-claude.ts";
+import type { ScratchRepo } from "../types/scratch-repo.ts";
+import { createScratchRepo } from "../utils/scratch-repo.ts";
+import { shellQuote } from "../utils/shell-quote.ts";
+import { createTestSandboxProvider } from "./test-sandbox-provider.ts";
+import type { TestSandboxProvider } from "./types/test-sandbox-provider.ts";
 
 const STORY_BRANCH = "story/walking-skeleton/stub-claude";
 

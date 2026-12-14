@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { createScratchRepo } from "../support/scratch-repo.ts";
+import { createScratchRepo } from "../utils/scratch-repo.ts";
 
 const MAIN = path.resolve(import.meta.dirname, "..", "..", "src", "main.ts");
 
