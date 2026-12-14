@@ -23,8 +23,12 @@ export type ScriptedCall = {
   /**
    * Files the call writes after its commits and leaves uncommitted, by POSIX
    * path relative to the working folder: edits to tracked files, or new ones.
+   * A file given as `{ base64 }` gets exactly those bytes, such as text that
+   * isn't UTF-8.
    */
-  readonly uncommitted?: Readonly<Record<string, string>>;
+  readonly uncommitted?: Readonly<
+    Record<string, string | { readonly base64: string }>
+  >;
   /**
    * The events between `system/init` and the `result`, in order. Defaults to
    * one assistant text, the result's.
