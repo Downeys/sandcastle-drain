@@ -1,6 +1,6 @@
 ---
 title: Keep each story's status in its file, and skip the dependents of a story that needs a human
-status: ready
+status: drained
 dependencies: [feature-branch]
 ---
 

@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story, through sandcastle with a stub `claude`, and land each drained story on the feature branch. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story, through sandcastle with a stub `claude`, land each drained story on the feature branch, and keep each story's status in its file. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -62,7 +62,7 @@ Stories come from a tracker:
 - **Local stories** are Markdown files with frontmatter in `docs/features/<slug>/`.
 - **GitHub**: a feature is a parent issue, its stories are sub-issues, and blocked-by links are its dependencies.
 
-drain keeps the tracker up to date. A story shows as in progress while it runs, then as drained or as needing a human, with a comment that says why.
+drain keeps the tracker up to date. A story shows as in progress while it runs, then as drained or as needing a human, with a note that says why. drain moves a story only from the status it expects, so a change you make to a story during a drain wins: drain skips that story, or leaves its status as you set it.
 
 ### Local stories
 
@@ -119,6 +119,18 @@ A drain takes the ready stories in drain order: each story after its dependencie
 - two stories share an id or a number
 - a dependency names no story in the feature, or the dependencies form a cycle
 - a story has no acceptance criteria
+
+drain writes each story's status in its file, in your working tree, and commits nothing. When a story run starts, the story's `status` becomes `in-progress`. When the run ends, it becomes `drained` or `needs-human`, and drain adds a dated drain note under a `## Drain notes` heading, which it adds at the end of the file if there isn't one:
+
+```markdown
+## Drain notes
+
+- 2026-12-14 18:22 UTC: Needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)
+```
+
+drain changes nothing else in the file, and leaves the `## Drain notes` section out of the story's text, so no agent reads it.
+
+A drain skips a ready story while a story it depends on, directly or not, isn't drained. It says why, leaves the skipped story as it was, and carries on with the rest. Once you've dealt with a story that needed a human, set it back to `ready`. The next drain starts it on a fresh story branch, and keeps the earlier one as `story/<feature>/<id>-attempt-<n>`.
 
 drain's own [walking skeleton](docs/features/walking-skeleton/) is written this way.
 

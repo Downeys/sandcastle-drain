@@ -42,6 +42,8 @@ drain is rewritten from scratch rather than evolved, because most of 0.5.0's cod
   - **GitHub:** a feature is a parent issue, its stories are sub-issues, and blocked-by relations are dependencies. Spike 7 in [the rewrite plan](../rewrite-plan.md) confirms how to read them.
 - You name the feature on the command line. There is no queue label.
 - When a story starts, its tracker shows it in progress. When it ends, it moves to a configurable drained status or to needs human, with one comment saying why.
+  - For local stories, the comment is a dated drain note under the story file's `## Drain notes` heading, which drain leaves out of the story's text.
+  - Each status write is compare-and-set: drain moves a story only from the status it expects. A person's edit made during a drain wins, and drain says it didn't write.
 
 ## Not in v1
 
