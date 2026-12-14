@@ -1,4 +1,5 @@
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
+import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
 
@@ -12,9 +13,10 @@ import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts"
 export function afterImplementer(
   call: AgentCallOutcome<ImplementerResult>,
 ): StoryRunOutcome {
-  if (call.kind !== "returned") {
-    throw new Error("afterImplementer covers only a returned result so far.");
+  if (call.kind === "failed") {
+    return needsHuman(`the implementer's agent call failed: ${call.reason}`);
   }
+  if (call.kind === "no-result") return needsHuman(problemText(call.problem));
   const { result, commits } = call;
   switch (result.outcome.kind) {
     case "done":
@@ -40,6 +42,21 @@ export function afterImplementer(
     default:
       throw new Error(
         `An implementer's outcome of an unknown kind: ${JSON.stringify(result.outcome satisfies never)}`,
+      );
+  }
+}
+
+function problemText(problem: ResultProblem): string {
+  switch (problem.kind) {
+    case "missing":
+      return "the implementer's reply has no <implementer-result> block";
+    case "invalid-json":
+      return `the implementer's result isn't valid JSON: ${problem.detail}`;
+    case "fails-schema":
+      return `the implementer's result doesn't match its schema: ${problem.detail}`;
+    default:
+      throw new Error(
+        `A result problem of an unknown kind: ${JSON.stringify(problem satisfies never)}`,
       );
   }
 }

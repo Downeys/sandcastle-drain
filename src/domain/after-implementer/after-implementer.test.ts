@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
+import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
 import { afterImplementer } from "./after-implementer.ts";
 
@@ -89,6 +90,47 @@ test("a story whose implementer proposes a split needs a human, who gets the sto
       "the implementer proposes splitting it into 2 stories (Record agent calls; Record check runs), which drain doesn't create",
   });
 });
+
+test("a story whose implementer's agent call failed needs a human, who gets the reason", () => {
+  const call: AgentCallOutcome<ImplementerResult> = {
+    kind: "failed",
+    reason: "claude-code exited with code 1: Overloaded",
+  };
+
+  expect(afterImplementer(call)).toEqual({
+    kind: "needs-human",
+    reason:
+      "the implementer's agent call failed: claude-code exited with code 1: Overloaded",
+  });
+});
+
+test.each<[string, ResultProblem, string]>([
+  [
+    "no result",
+    { kind: "missing" },
+    "the implementer's reply has no <implementer-result> block",
+  ],
+  [
+    "a result that isn't JSON",
+    { kind: "invalid-json", detail: "Unexpected token 'd'" },
+    "the implementer's result isn't valid JSON: Unexpected token 'd'",
+  ],
+  [
+    "a result that doesn't match its schema",
+    { kind: "fails-schema", detail: "✖ Invalid input → at summary" },
+    "the implementer's result doesn't match its schema: ✖ Invalid input → at summary",
+  ],
+])(
+  "a story whose implementer gives %s needs a human, who gets the problem",
+  (_, problem, reason) => {
+    const call: AgentCallOutcome<ImplementerResult> = {
+      kind: "no-result",
+      problem,
+    };
+
+    expect(afterImplementer(call)).toEqual({ kind: "needs-human", reason });
+  },
+);
 
 const done: ImplementerResult = {
   outcome: { kind: "done" },
