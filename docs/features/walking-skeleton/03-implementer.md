@@ -1,6 +1,6 @@
 ---
 title: Run the implementer on each ready story in its own sandbox
-status: ready
+status: drained
 dependencies: [stub-claude, local-stories]
 ---
 

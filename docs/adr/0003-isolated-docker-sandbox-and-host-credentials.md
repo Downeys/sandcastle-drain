@@ -24,7 +24,7 @@ Agents run arbitrary commands, so they must never hold the credentials that push
     - sandcastle has no hook between the agent's exit and the sync, so drain wraps each agent's command.
     - Once the agent exits, the wrapper saves anything left uncommitted as a patch for the story run's logs, then discards it.
     - Ignored files, such as `node_modules`, stay.
-  - **What patches lose.** An empty commit is dropped. `git am` strips a leading `[…]` from a subject and ends a message body at a `---` line. drain's prompts ask for Conventional Commit messages, whose subjects never start with `[`, and say not to put a `---` line in a body.
+  - **What patches lose.** An empty commit is dropped. `git am` strips a leading `[…]` from a subject and ends a message body at a `---` line. drain's prompts ask for commit messages in the target repo's conventions, and say never to start a subject with `[` or put a `---` line in a body.
   - **sandcastle's host worktrees** live in `.sandcastle/worktrees/` in the target repo, and nothing ignores that folder. drain adds `.sandcastle/` to the repo's `.git/info/exclude`.
 - **One container per drain.** The container starts with the drain, serves every story and the feature review, and is removed when the drain ends. If a crash leaves one behind, the next `run` removes it.
   - In spike 2, on a Windows host, one container served 41 stories in a row.
