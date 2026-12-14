@@ -181,6 +181,21 @@ test("says when a story's status wasn't set to how its run ended, and why", asyn
   );
 });
 
+test("says when a story's earlier story branch was kept as an attempt, and its new name", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "earlier-attempt-kept",
+      story: REPORT,
+      storyBranch: "story/accounting/report",
+      keptAs: "story/accounting/report-attempt-1",
+    },
+  ]);
+
+  expect(stdout[0]).toBe(
+    "report: kept its earlier story branch as story/accounting/report-attempt-1",
+  );
+});
+
 test.each<[string, DrainFeatureResult, string]>([
   [
     "only skipped stories",

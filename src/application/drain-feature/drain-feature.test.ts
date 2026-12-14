@@ -680,22 +680,61 @@ test("says when a story's status wasn't set to how its run ended, and carries on
   });
 });
 
-test("a story whose story branch exists needs a human, and its branch is left as it was", async () => {
+test("keeps a story's earlier story branch as its first attempt, and starts the story on a fresh branch from the feature branch's tip", async () => {
   const git = new FakeGit();
-  const tip = git.commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+  const earlier = git.commit("story/accounting/ledger", {
+    "ledger.txt": "1\n",
+  });
+  const main = git.tipOf("main");
   const agentRunner = ledgerDrains();
 
   const result = await drain({ git, agentRunner });
 
-  expect(git.tipOf("story/accounting/ledger")).toBe(tip);
+  expect(git.tipOf("story/accounting/ledger-attempt-1")).toBe(earlier);
+  expect(git.tipOf("story/accounting/ledger")).toBe(main);
+  expect(agentRunner.calls[0]).toEqual({
+    kind: "opened",
+    story: "ledger",
+    branch: "story/accounting/ledger",
+  });
+  expect(result).toMatchObject({
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+});
+
+test("keeps a story's earlier story branch as its next attempt when earlier attempts are kept already", async () => {
+  const git = new FakeGit();
+  const first = git.commit("story/accounting/ledger-attempt-1", {
+    "ledger.txt": "1\n",
+  });
+  const second = git.commit("story/accounting/ledger", { "ledger.txt": "2\n" });
+
+  await drain({ git, agentRunner: ledgerDrains() });
+
+  expect(git.tipOf("story/accounting/ledger-attempt-1")).toBe(first);
+  expect(git.tipOf("story/accounting/ledger-attempt-2")).toBe(second);
+});
+
+test("a story whose earlier story branch is checked out needs a human, who learns where, and its branch is left as it was", async () => {
+  const git = new FakeGit();
+  const earlier = git.commit("story/accounting/ledger", {
+    "ledger.txt": "1\n",
+  });
+  git.checkOut("story/accounting/ledger", "/work/ledger");
+  const agentRunner = ledgerDrains();
+
+  const result = await drain({ git, agentRunner });
+
+  expect(git.tipOf("story/accounting/ledger")).toBe(earlier);
+  expect(git.tipOf("story/accounting/ledger-attempt-1")).toBeUndefined();
   expect(agentRunner.calls).toEqual([]);
   expect(result).toMatchObject({
-    kind: "finished",
     storyRuns: [
       {
         outcome: {
           kind: "needs-human",
-          reason: "its story branch, story/accounting/ledger, already exists",
+          reason:
+            "its earlier story branch, story/accounting/ledger, is checked out in /work/ledger",
         },
       },
     ],
@@ -1049,8 +1088,9 @@ test("reports each result retry as it starts, and the step's end with the commit
   ]);
 });
 
-test("reports each story run and step as it starts and ends", async () => {
+test("reports each story run and step as it starts and ends, and an earlier story branch kept as an attempt", async () => {
   const ledgerDone = done("Recorded every agent call.");
+  const reportAsks = asks("Which currency should totals use?");
   const events: DrainFeatureEvent[] = [];
   const git = new FakeGit();
   git.commit("story/accounting/report", { "report.txt": "1\n" });
@@ -1061,7 +1101,10 @@ test("reports each story run and step as it starts and ends", async () => {
         feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
       ]),
       git,
-      agentRunner: new FakeAgentRunner({ ledger: opens(ledgerDone) }),
+      agentRunner: new FakeAgentRunner({
+        ledger: opens(ledgerDone),
+        report: opens(reportAsks),
+      }),
     },
     (event) => events.push(event),
   );
@@ -1100,12 +1143,25 @@ test("reports each story run and step as it starts and ends", async () => {
       storyBranch: "story/accounting/report",
     },
     {
+      kind: "earlier-attempt-kept",
+      story: report,
+      storyBranch: "story/accounting/report",
+      keptAs: "story/accounting/report-attempt-1",
+    },
+    { kind: "step-started", story: report, step: "implementer" },
+    {
+      kind: "step-ended",
+      story: report,
+      step: "implementer",
+      call: reportAsks,
+    },
+    {
       kind: "story-run-ended",
       story: report,
       storyBranch: "story/accounting/report",
       outcome: {
         kind: "needs-human",
-        reason: "its story branch, story/accounting/report, already exists",
+        reason: "the implementer asks: Which currency should totals use?",
       },
     },
   ]);

@@ -264,12 +264,33 @@ async function runStory(
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<StoryRunOutcome> {
+  const heading = { id: story.id, title: story.title };
   const cut = await git.createBranch(storyBranch, featureBranch);
   switch (cut.kind) {
     case "created":
       break;
-    case "exists":
-      return needsHuman(`its story branch, ${storyBranch}, already exists`);
+    case "exists": {
+      // A story set back to ready starts fresh (ADR 0006).
+      const kept = await keepEarlierAttempt(storyBranch, git);
+      if (kept.kind === "checked-out") {
+        return needsHuman(
+          `its earlier story branch, ${storyBranch}, is checked out in ${kept.worktree}`,
+        );
+      }
+      onEvent({
+        kind: "earlier-attempt-kept",
+        story: heading,
+        storyBranch,
+        keptAs: kept.keptAs,
+      });
+      const again = await git.createBranch(storyBranch, featureBranch);
+      if (again.kind !== "created") {
+        throw new Error(
+          `${storyBranch} was kept as ${kept.keptAs}, but cutting it again from ${featureBranch} came to ${again.kind}.`,
+        );
+      }
+      break;
+    }
     case "missing-base":
       // The drain cut or found the feature branch moments ago.
       throw new Error(
@@ -289,7 +310,6 @@ async function runStory(
     return needsHuman(`its sandbox didn't open: ${opening.reason}`);
   }
   const { sandbox } = opening;
-  const heading = { id: story.id, title: story.title };
   let outcome: StoryRunOutcome;
   try {
     onEvent({ kind: "step-started", story: heading, step: "implementer" });
@@ -341,6 +361,36 @@ async function runStory(
       throw new Error(
         `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
       );
+  }
+}
+
+/**
+ * Renames a story branch to its first free attempt name,
+ * `<branch>-attempt-<n>` counting from 1, unless a worktree has it checked
+ * out.
+ */
+async function keepEarlierAttempt(
+  storyBranch: string,
+  git: Git,
+): Promise<
+  | { readonly kind: "kept"; readonly keptAs: string }
+  | { readonly kind: "checked-out"; readonly worktree: string }
+> {
+  for (let attempt = 1; ; attempt += 1) {
+    const keptAs = `${storyBranch}-attempt-${attempt}`;
+    const rename = await git.renameBranch(storyBranch, keptAs);
+    switch (rename.kind) {
+      case "renamed":
+        return { kind: "kept", keptAs };
+      case "exists":
+        continue;
+      case "checked-out":
+        return rename;
+      default:
+        throw new Error(
+          `A branch rename of an unknown kind: ${JSON.stringify(rename satisfies never)}`,
+        );
+    }
   }
 }
 

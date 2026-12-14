@@ -111,6 +111,10 @@ function eventText(event: DrainFeatureEvent): string {
       return lines([`${event.story.id}: skipped: ${skipText(event.reason)}`]);
     case "story-run-started":
       return lines([`${event.story.id}: started on ${event.storyBranch}`]);
+    case "earlier-attempt-kept":
+      return lines([
+        `${event.story.id}: kept its earlier story branch as ${event.keptAs}`,
+      ]);
     case "step-started":
       return lines([`${event.story.id}: ${event.step} started`]);
     case "result-retry-started":

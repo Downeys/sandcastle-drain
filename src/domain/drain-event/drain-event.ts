@@ -42,6 +42,17 @@ export type DrainEvent =
       readonly storyBranch: string;
     }
   | {
+      /**
+       * A story set back to ready had a story branch from an earlier story
+       * run, which is kept under another name, so this one starts fresh.
+       */
+      readonly kind: "earlier-attempt-kept";
+      readonly story: StoryHeading;
+      readonly storyBranch: string;
+      /** The earlier story branch's new name. */
+      readonly keptAs: string;
+    }
+  | {
       readonly kind: "step-started";
       readonly story: StoryHeading;
       readonly step: Step;

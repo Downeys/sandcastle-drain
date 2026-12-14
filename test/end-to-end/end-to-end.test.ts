@@ -254,16 +254,21 @@ test.each([
 ])(
   "merges main into the feature branch it finds by %s, and says so",
   async (_, featureMoved, says, subject) => {
+    // The ledger waits on the budget, which needs a human, so it stays out
+    // of a sandbox.
     const repo = await repoWithFeature({
       "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
-      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT, {
+        dependencies: ["budget"],
+      }),
+      "02-budget.md": story("Set a budget", "Each feature gets a budget.", {
+        status: "needs-human",
+      }),
     });
     await (featureMoved
       ? commitOn(repo, "feature/accounting", { "ledger.txt": "1\n" })
       : repo.git("branch", "feature/accounting", "main"));
     await commitOn(repo, "main", { "setup.txt": "1\n" });
-    // A story branch that exists keeps the story out of a sandbox.
-    await repo.git("branch", "story/accounting/ledger", "main");
     const stub = await installStubClaude({ calls: [] });
 
     const run = await runNode(repo.path, DRAIN_CLI, [
@@ -277,9 +282,12 @@ test.each([
       exitCode: 0,
       stderr: "",
     });
-    expect(drainLines(run.stdout)[0]).toBe(
+    expect(drainLines(run.stdout)).toEqual([
       `Accounting: 1 ready story, in drain order, on feature/accounting, ${says}`,
-    );
+      "  ledger  Record every agent call",
+      "ledger: skipped: it depends on budget, which needs a human",
+      "Accounting: 0 drained, 1 skipped, on feature/accounting",
+    ]);
     expect(
       await repo.git("log", "-1", "--format=%s", "feature/accounting"),
     ).toBe(subject);
@@ -387,12 +395,23 @@ function drainLines(stdout: string): string[] {
     );
 }
 
-function story(title: string, text: string): string {
+/** A story's file, ready and without dependencies unless it says otherwise. */
+function story(
+  title: string,
+  text: string,
+  {
+    status = "ready",
+    dependencies = [],
+  }: {
+    readonly status?: string;
+    readonly dependencies?: readonly string[];
+  } = {},
+): string {
   return [
     "---",
     `title: ${title}`,
-    "status: ready",
-    "dependencies: []",
+    `status: ${status}`,
+    `dependencies: [${dependencies.join(", ")}]`,
     "---",
     "",
     text,
