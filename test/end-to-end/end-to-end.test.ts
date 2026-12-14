@@ -24,6 +24,8 @@ const REPORT_TEXT = "The report sums up the ledger's lines per story.";
 
 const LEDGER_SUMMARY =
   "Added ledger.txt, with a line for each call, and notes.";
+/** The ledger implementer's subject for its squash commit, unlike its own commit's. */
+const LEDGER_SUBJECT = "feat(ledger): keep a ledger of agent calls";
 
 test(
   "drains a feature of two stories: one is drained, and one needs a human",
@@ -33,6 +35,13 @@ test(
       "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
       "02-report.md": story("Sum up a drain", REPORT_TEXT),
     });
+    await pushToOrigin(repo);
+    // A person's work in progress, which the drain mustn't touch.
+    await writeFile(path.join(repo.path, "staged.txt"), "Staged.\n");
+    await repo.git("add", "staged.txt");
+    await writeFile(path.join(repo.path, "README.md"), "# Changed\n");
+    await writeFile(path.join(repo.path, "untracked.txt"), "Untracked.\n");
+    const before = await untouched(repo);
     const stub = await installStubClaude({
       calls: [
         {
@@ -58,6 +67,7 @@ test(
                   },
                 ],
                 summary: LEDGER_SUMMARY,
+                subject: LEDGER_SUBJECT,
               }),
             },
           ],
@@ -104,12 +114,22 @@ test(
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
       "Accounting: 1 drained, 1 needs a human, on feature/accounting",
     ]);
-    // The drained story landed on the feature branch as one commit, with the
-    // tree of its story branch.
+    // The drained story landed on the feature branch as one squash commit on
+    // main, with the tree of its story branch, the implementer's subject and
+    // summary, and a trailer that names the story.
     const landed = await repo.git("rev-list", "main..feature/accounting");
     expect(landed).toHaveLength(40);
+    expect(await repo.git("rev-parse", "feature/accounting^@")).toBe(
+      await repo.git("rev-parse", "main"),
+    );
     expect(await repo.git("rev-parse", "feature/accounting^{tree}")).toBe(
       await repo.git("rev-parse", "story/accounting/ledger^{tree}"),
+    );
+    expect(
+      await repo.git("log", "-1", "--format=%s%x00%b", "feature/accounting"),
+    ).toBe(`${LEDGER_SUBJECT}\0${LEDGER_SUMMARY}\n\nDrain-Story: ledger`);
+    expect(await repo.git("show", "feature/accounting:notes.txt")).toBe(
+      "Written on Windows.\r\nWith CRLF.",
     );
     expect(
       await repo.git("rev-list", "main..story/accounting/ledger"),
@@ -133,8 +153,8 @@ test(
     expect(await repo.git("worktree", "list", "--porcelain")).not.toContain(
       ".sandcastle",
     );
-    expect(await repo.git("status", "--porcelain")).toBe("");
-    expect(await repo.git("branch", "--show-current")).toBe("main");
+    // drain pushed nothing, and left main and the person's checkout alone.
+    expect(await untouched(repo)).toEqual(before);
   },
   DRAIN_TIMEOUT,
 );
@@ -368,6 +388,29 @@ async function commitOn(
   const commit = await repo.git("rev-parse", "HEAD");
   await repo.git("switch", "--quiet", "main");
   return commit;
+}
+
+/** Gives the repo a bare origin in a temp folder, and pushes main to it. */
+async function pushToOrigin(repo: ScratchRepo): Promise<void> {
+  const origin = await tempFolder("drain-origin-");
+  await repo.git("init", "--quiet", "--bare", origin);
+  await repo.git("remote", "add", "origin", origin);
+  await repo.git("push", "--quiet", "origin", "main");
+}
+
+/**
+ * What a drain must leave as it was: origin's refs, main, the branch checked
+ * out, the index, and the working tree's changes and untracked files.
+ */
+async function untouched(repo: ScratchRepo) {
+  return {
+    origin: await repo.git("ls-remote", "origin"),
+    main: await repo.git("rev-parse", "main"),
+    head: await repo.git("symbolic-ref", "HEAD"),
+    index: await repo.git("ls-files", "--stage"),
+    status: await repo.git("status", "--porcelain", "--untracked-files=all"),
+    changes: await repo.git("diff"),
+  };
 }
 
 /** The lines of the repo's info/exclude. */
