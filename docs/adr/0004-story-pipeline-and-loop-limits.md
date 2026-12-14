@@ -53,6 +53,7 @@ After the last story, the **feature review** runs once over the whole feature (`
 - The implementer, the lenses and the polisher return structured results, checked against zod schemas, with 2 retries. This replaces text markers like `<promise>COMPLETE</promise>`. The fixer returns none, because the checks judge its work.
   - drain reads a result the way sandcastle's `Output.object` does. It takes the last block in the agent's output with the step's tag, such as `<implementer-result>`, unwraps any code fence, parses the JSON and checks it against the step's schema.
   - A result that fails the check is retried in the same session. drain resumes the session with `--resume`, which finds it in the story's Claude folder, and sends back zod's errors in `Output.object`'s wording.
+    - Only the parser detail is drain's own: the JSON parser's message, or zod's prettified errors. `Output.object` sends zod's issues as JSON, and `{}` for a JSON error.
   - Each retry is an agent call of its own. In spike 4, a retry took one turn and about 6 seconds.
 
 ## Running

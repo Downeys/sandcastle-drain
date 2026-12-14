@@ -1,6 +1,6 @@
 ---
 title: Retry a structured result that fails its schema
-status: ready
+status: drained
 dependencies: [sandbox-sync]
 ---
 
