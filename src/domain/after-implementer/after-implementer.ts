@@ -15,10 +15,35 @@ export function afterImplementer(
   if (call.kind !== "returned") {
     throw new Error("afterImplementer covers only a returned result so far.");
   }
-  const { result } = call;
-  return {
-    kind: "drained",
-    summary: result.summary,
-    ...(result.subject === undefined ? {} : { subject: result.subject }),
-  };
+  const { result, commits } = call;
+  switch (result.outcome.kind) {
+    case "done":
+      if (commits === 0) {
+        return needsHuman(
+          "the implementer said it was done, but no commit reached its story branch",
+        );
+      }
+      return {
+        kind: "drained",
+        summary: result.summary,
+        ...(result.subject === undefined ? {} : { subject: result.subject }),
+      };
+    case "needs-human":
+      return needsHuman(`the implementer asks: ${result.outcome.question}`);
+    case "split-proposed": {
+      const { stories } = result.outcome;
+      const titles = stories.map((story) => story.title).join("; ");
+      return needsHuman(
+        `the implementer proposes splitting it into ${stories.length} stories (${titles}), which drain doesn't create`,
+      );
+    }
+    default:
+      throw new Error(
+        `An implementer's outcome of an unknown kind: ${JSON.stringify(result.outcome satisfies never)}`,
+      );
+  }
+}
+
+function needsHuman(reason: string): StoryRunOutcome {
+  return { kind: "needs-human", reason };
 }
