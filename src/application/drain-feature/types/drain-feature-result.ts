@@ -27,4 +27,14 @@ export type DrainFeatureResult =
         readonly outcome: StoryRunOutcome;
       }[];
     }
+  | {
+      /** Merging the base branch into the feature branch conflicts. */
+      readonly kind: "conflict";
+      readonly feature: FeatureHeading;
+      readonly featureBranch: string;
+      /** The branch that drain merges into the feature branch: main. */
+      readonly base: string;
+      /** The files that conflict. */
+      readonly files: readonly string[];
+    }
   | { readonly kind: "invalid"; readonly problems: readonly Problem[] };

@@ -155,6 +155,46 @@ test("keeps the feature branch when it exists", async () => {
   expect(result.kind).toBe("finished");
 });
 
+test("merges main into a feature branch that exists, and cuts the first story's branch from the merge", async () => {
+  const git = new FakeGit();
+  const featureTip = git.commit("feature/accounting", { "ledger.txt": "1\n" });
+  const main = git.commit("main", { "setup.txt": "1\n" });
+
+  await drain({ git, agentRunner: ledgerDrains() });
+
+  const storyTip = git.tipOf("story/accounting/ledger") ?? "";
+  expect(git.commitOf(storyTip)).toMatchObject({
+    parents: [featureTip, main],
+    message: "Merge branch 'main' into feature/accounting",
+  });
+});
+
+test("stops before any story, naming the files, when main conflicts with the feature branch", async () => {
+  const git = new FakeGit();
+  const featureTip = git.commit("feature/accounting", {
+    "ledger.txt": "Ours.\n",
+  });
+  git.commit("main", { "ledger.txt": "Theirs.\n" });
+  const agentRunner = ledgerDrains();
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain({ git, agentRunner }, (event) =>
+    events.push(event),
+  );
+
+  expect(result).toEqual({
+    kind: "conflict",
+    feature: { slug: "accounting", title: "Accounting" },
+    featureBranch: "feature/accounting",
+    base: "main",
+    files: ["ledger.txt"],
+  });
+  expect(git.tipOf("feature/accounting")).toBe(featureTip);
+  expect(git.tipOf("story/accounting/ledger")).toBeUndefined();
+  expect(agentRunner.calls).toEqual([]);
+  expect(events).toEqual([]);
+});
+
 test("names main when there's no main to cut the feature branch from", async () => {
   const git = new FakeGit({ base: "trunk" });
 
@@ -169,6 +209,25 @@ test("names main when there's no main to cut the feature branch from", async () 
       },
     ],
   });
+});
+
+test("names main when there's no main to merge into the feature branch", async () => {
+  const git = new FakeGit({ base: "trunk" });
+  git.commit("feature/accounting", { "ledger.txt": "1\n" });
+  const agentRunner = ledgerDrains();
+
+  const result = await drain({ git, agentRunner });
+
+  expect(result).toEqual({
+    kind: "invalid",
+    problems: [
+      {
+        source: "main",
+        reason: "there's no such branch to merge into feature/accounting",
+      },
+    ],
+  });
+  expect(agentRunner.calls).toEqual([]);
 });
 
 test("cuts each ready story's branch from the feature branch's tip, and opens its sandbox on it, in drain order", async () => {
@@ -436,6 +495,39 @@ test("reports a feature branch that exists as not cut", async () => {
     stories: [{ id: "ledger", title: "Story ledger" }],
   });
 });
+
+test.each([
+  [
+    "a merge commit",
+    (git: FakeGit) => git.commit("feature/accounting", { "ledger.txt": "1\n" }),
+    "merge-commit",
+  ],
+  [
+    "a fast-forward",
+    (git: FakeGit) => git.createBranch("feature/accounting", "main"),
+    "fast-forward",
+  ],
+] as const)(
+  "reports main merged into the feature branch by %s",
+  async (_, arrangeFeature, by) => {
+    const git = new FakeGit();
+    await arrangeFeature(git);
+    git.commit("main", { "setup.txt": "1\n" });
+    const events: DrainFeatureEvent[] = [];
+
+    await drain({ git, agentRunner: ledgerDrains() }, (event) =>
+      events.push(event),
+    );
+
+    expect(events[0]).toEqual({
+      kind: "drain-started",
+      feature: { slug: "accounting", title: "Accounting" },
+      featureBranch: "feature/accounting",
+      featureBranchMerged: { from: "main", by },
+      stories: [{ id: "ledger", title: "Story ledger" }],
+    });
+  },
+);
 
 /** An agent runner on which the ledger story drains. */
 function ledgerDrains(): FakeAgentRunner {

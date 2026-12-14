@@ -110,258 +110,284 @@ const implementations: readonly Implementation[] = [
   },
 ];
 
-describe.each(implementations)("$name", ({ arrange }) => {
-  test("cuts a new branch from the tip of another", async () => {
-    const { git, tipOf } = await arrange();
+// A HostGit test starts up to twenty git processes, which start slowly on
+// Windows while the other test files run.
+const GIT_TIMEOUT = 30_000;
 
-    const creation = await git.createBranch("feature/accounting", "main");
+describe.each(implementations)(
+  "$name",
+  ({ arrange }) => {
+    test("cuts a new branch from the tip of another", async () => {
+      const { git, tipOf } = await arrange();
 
-    expect(creation).toEqual({ kind: "created" });
-    expect(await tipOf("feature/accounting")).toBe(await tipOf("main"));
-  });
+      const creation = await git.createBranch("feature/accounting", "main");
 
-  test("leaves a branch that exists as it is", async () => {
-    const { git, commit, tipOf } = await arrange();
-    const before = await commit("feature/accounting", { "ledger.txt": "1\n" });
-
-    const creation = await git.createBranch("feature/accounting", "main");
-
-    expect(creation).toEqual({ kind: "exists" });
-    expect(await tipOf("feature/accounting")).toBe(before);
-  });
-
-  test("cuts nothing from a branch that isn't there", async () => {
-    const { git, tipOf } = await arrange("trunk");
-
-    const creation = await git.createBranch("feature/accounting", "main");
-
-    expect(creation).toEqual({ kind: "missing-base" });
-    expect(await tipOf("feature/accounting")).toBeUndefined();
-  });
-
-  test("cuts a branch whose name has slashes from another such branch", async () => {
-    const { git, commit, tipOf } = await arrange();
-    await commit("feature/accounting", { "ledger.txt": "1\n" });
-
-    const creation = await git.createBranch(
-      "story/accounting/ledger",
-      "feature/accounting",
-    );
-
-    expect(creation).toEqual({ kind: "created" });
-    expect(await tipOf("story/accounting/ledger")).toBe(
-      await tipOf("feature/accounting"),
-    );
-  });
-
-  test("leaves a branch that holds the other as it is", async () => {
-    const { git, commit, tipOf } = await arrange();
-    const before = await commit("feature/accounting", { "ledger.txt": "1\n" });
-
-    const merge = await git.mergeBranch("main", "feature/accounting");
-
-    expect(merge).toEqual({ kind: "up-to-date" });
-    expect(await tipOf("feature/accounting")).toBe(before);
-  });
-
-  test("fast-forwards a branch that has nothing of its own", async () => {
-    const { git, commit, tipOf } = await arrange();
-    await git.createBranch("feature/accounting", "main");
-    const main = await commit("main", { "setup.txt": "1\n" });
-
-    const merge = await git.mergeBranch("main", "feature/accounting");
-
-    expect(merge).toEqual({ kind: "fast-forwarded" });
-    expect(await tipOf("feature/accounting")).toBe(main);
-  });
-
-  test("merges branches that both moved into a commit with both as parents", async () => {
-    const { git, commit, tipOf, commitOf, filesOf } = await arrange();
-    const feature = await commit("feature/accounting", {
-      "ledger.txt": "1\n",
-    });
-    const main = await commit("main", { "docs/setup.md": "# Setup\n" });
-
-    const merge = await git.mergeBranch("main", "feature/accounting");
-
-    expect(merge).toEqual({ kind: "merged" });
-    const tip = (await tipOf("feature/accounting")) ?? "";
-    expect(await commitOf(tip)).toEqual({
-      parents: [feature, main],
-      subject: "Merge branch 'main' into feature/accounting",
-    });
-    expect(await filesOf(tip)).toEqual({
-      "README.md": "# Scratch repo\n",
-      "docs/setup.md": "# Setup\n",
-      "ledger.txt": "1\n",
-    });
-  });
-
-  test("names the files that conflict, and leaves the branch as it was", async () => {
-    const { git, commit, tipOf } = await arrange();
-    const feature = await commit("feature/accounting", {
-      "README.md": "# Accounting\n",
-      "docs/read me.md": "Ours.\n",
-    });
-    await commit("main", {
-      "README.md": "# Main\n",
-      "docs/read me.md": "Theirs.\n",
-      "setup.txt": "1\n",
+      expect(creation).toEqual({ kind: "created" });
+      expect(await tipOf("feature/accounting")).toBe(await tipOf("main"));
     });
 
-    const merge = await git.mergeBranch("main", "feature/accounting");
+    test("leaves a branch that exists as it is", async () => {
+      const { git, commit, tipOf } = await arrange();
+      const before = await commit("feature/accounting", {
+        "ledger.txt": "1\n",
+      });
 
-    expect(merge).toEqual({
-      kind: "conflict",
-      files: ["README.md", "docs/read me.md"],
+      const creation = await git.createBranch("feature/accounting", "main");
+
+      expect(creation).toEqual({ kind: "exists" });
+      expect(await tipOf("feature/accounting")).toBe(before);
     });
-    expect(await tipOf("feature/accounting")).toBe(feature);
-  });
 
-  test("merges nothing from a branch that isn't there", async () => {
-    const { git, commit, tipOf } = await arrange("trunk");
-    const feature = await commit("feature/accounting", { "ledger.txt": "1\n" });
+    test("cuts nothing from a branch that isn't there", async () => {
+      const { git, tipOf } = await arrange("trunk");
 
-    const merge = await git.mergeBranch("main", "feature/accounting");
+      const creation = await git.createBranch("feature/accounting", "main");
 
-    expect(merge).toEqual({ kind: "missing-base" });
-    expect(await tipOf("feature/accounting")).toBe(feature);
-  });
-
-  test("moves no branch that a worktree has checked out, and names the worktree", async () => {
-    const { git, commit, checkOut, tipOf } = await arrange();
-    const feature = await commit("feature/accounting", { "ledger.txt": "1\n" });
-    await commit("main", { "setup.txt": "1\n" });
-    const worktree = await checkOut("feature/accounting");
-
-    const merge = await git.mergeBranch("main", "feature/accounting");
-
-    expect(merge).toEqual({ kind: "checked-out", worktree });
-    expect(await tipOf("feature/accounting")).toBe(feature);
-  });
-});
-
-describe("HostGit, at the edge", () => {
-  test("leaves HEAD, the index, and staged, changed and untracked files as they were", async () => {
-    const repo = await createScratchRepo();
-    const before = await dirty(repo);
-
-    const creation = await new HostGit({ root: repo.path }).createBranch(
-      "feature/accounting",
-      "main",
-    );
-
-    expect(creation).toEqual({ kind: "created" });
-    expect(await workingState(repo)).toEqual(before);
-  });
-
-  test("merges without touching HEAD, the index, or staged, changed and untracked files", async () => {
-    const repo = await createScratchRepo();
-    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
-    await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
-    const before = await dirty(repo);
-
-    const merge = await new HostGit({ root: repo.path }).mergeBranch(
-      "main",
-      "feature/accounting",
-    );
-
-    expect(merge).toEqual({ kind: "merged" });
-    expect(await workingState(repo)).toEqual(before);
-  });
-
-  test("signs a merge commit when the user's git config signs commits", async () => {
-    const repo = await createScratchRepo();
-    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
-    await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
-    await signCommits(repo);
-
-    await new HostGit({ root: repo.path }).mergeBranch(
-      "main",
-      "feature/accounting",
-    );
-
-    expect(await signer(repo, "feature/accounting")).toBe(
-      "scratch@example.invalid",
-    );
-  });
-
-  test("signs no merge commit when the user's git config doesn't sign commits", async () => {
-    const repo = await createScratchRepo();
-    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
-    await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
-
-    await new HostGit({ root: repo.path }).mergeBranch(
-      "main",
-      "feature/accounting",
-    );
-
-    expect(await signer(repo, "feature/accounting")).toBeUndefined();
-  });
-
-  test("makes its merge commit as the user's git identity", async () => {
-    const repo = await createScratchRepo();
-    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
-    await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
-
-    await new HostGit({ root: repo.path }).mergeBranch(
-      "main",
-      "feature/accounting",
-    );
-
-    expect(await identities(repo, "feature/accounting")).toEqual({
-      author: "Scratch Repo <scratch@example.invalid>",
-      committer: "Scratch Repo <scratch@example.invalid>",
+      expect(creation).toEqual({ kind: "missing-base" });
+      expect(await tipOf("feature/accounting")).toBeUndefined();
     });
-  });
 
-  test("counts the branch checked out in the repo's own folder as checked out", async () => {
-    const repo = await createScratchRepo();
-    await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
-    const main = await branchTip(repo, "main");
+    test("cuts a branch whose name has slashes from another such branch", async () => {
+      const { git, commit, tipOf } = await arrange();
+      await commit("feature/accounting", { "ledger.txt": "1\n" });
 
-    const merge = await new HostGit({ root: repo.path }).mergeBranch(
-      "feature/accounting",
-      "main",
-    );
+      const creation = await git.createBranch(
+        "story/accounting/ledger",
+        "feature/accounting",
+      );
 
-    expect(merge).toEqual({
-      kind: "checked-out",
-      worktree: await repo.git("rev-parse", "--show-toplevel"),
+      expect(creation).toEqual({ kind: "created" });
+      expect(await tipOf("story/accounting/ledger")).toBe(
+        await tipOf("feature/accounting"),
+      );
     });
-    expect(await branchTip(repo, "main")).toBe(main);
-  });
 
-  test("cuts from the branch it names, not from HEAD", async () => {
-    const repo = await createScratchRepo();
-    await repo.git("switch", "--quiet", "-c", "spike");
-    await repo.git("commit", "--quiet", "--allow-empty", "--message", "spike");
+    test("leaves a branch that holds the other as it is", async () => {
+      const { git, commit, tipOf } = await arrange();
+      const before = await commit("feature/accounting", {
+        "ledger.txt": "1\n",
+      });
 
-    await new HostGit({ root: repo.path }).createBranch(
-      "feature/accounting",
-      "main",
-    );
+      const merge = await git.mergeBranch("main", "feature/accounting");
 
-    expect(await branchTip(repo, "feature/accounting")).toBe(
-      await branchTip(repo, "main"),
-    );
-  });
+      expect(merge).toEqual({ kind: "up-to-date" });
+      expect(await tipOf("feature/accounting")).toBe(before);
+    });
 
-  test("takes neither a tag nor a remote branch for the branch to cut from", async () => {
-    const repo = await createScratchRepo();
-    await repo.git("branch", "-m", "main", "trunk");
-    await repo.git("tag", "main");
-    await repo.git("update-ref", "refs/remotes/origin/main", "trunk");
+    test("fast-forwards a branch that has nothing of its own", async () => {
+      const { git, commit, tipOf } = await arrange();
+      await git.createBranch("feature/accounting", "main");
+      const main = await commit("main", { "setup.txt": "1\n" });
 
-    const creation = await new HostGit({ root: repo.path }).createBranch(
-      "feature/accounting",
-      "main",
-    );
+      const merge = await git.mergeBranch("main", "feature/accounting");
 
-    expect(creation).toEqual({ kind: "missing-base" });
-    expect(await branchTip(repo, "feature/accounting")).toBeUndefined();
-  });
-});
+      expect(merge).toEqual({ kind: "fast-forwarded" });
+      expect(await tipOf("feature/accounting")).toBe(main);
+    });
+
+    test("merges branches that both moved into a commit with both as parents", async () => {
+      const { git, commit, tipOf, commitOf, filesOf } = await arrange();
+      const feature = await commit("feature/accounting", {
+        "ledger.txt": "1\n",
+      });
+      const main = await commit("main", { "docs/setup.md": "# Setup\n" });
+
+      const merge = await git.mergeBranch("main", "feature/accounting");
+
+      expect(merge).toEqual({ kind: "merged" });
+      const tip = (await tipOf("feature/accounting")) ?? "";
+      expect(await commitOf(tip)).toEqual({
+        parents: [feature, main],
+        subject: "Merge branch 'main' into feature/accounting",
+      });
+      expect(await filesOf(tip)).toEqual({
+        "README.md": "# Scratch repo\n",
+        "docs/setup.md": "# Setup\n",
+        "ledger.txt": "1\n",
+      });
+    });
+
+    test("names the files that conflict, and leaves the branch as it was", async () => {
+      const { git, commit, tipOf } = await arrange();
+      const feature = await commit("feature/accounting", {
+        "README.md": "# Accounting\n",
+        "docs/read me.md": "Ours.\n",
+      });
+      await commit("main", {
+        "README.md": "# Main\n",
+        "docs/read me.md": "Theirs.\n",
+        "setup.txt": "1\n",
+      });
+
+      const merge = await git.mergeBranch("main", "feature/accounting");
+
+      expect(merge).toEqual({
+        kind: "conflict",
+        files: ["README.md", "docs/read me.md"],
+      });
+      expect(await tipOf("feature/accounting")).toBe(feature);
+    });
+
+    test("merges nothing from a branch that isn't there", async () => {
+      const { git, commit, tipOf } = await arrange("trunk");
+      const feature = await commit("feature/accounting", {
+        "ledger.txt": "1\n",
+      });
+
+      const merge = await git.mergeBranch("main", "feature/accounting");
+
+      expect(merge).toEqual({ kind: "missing-base" });
+      expect(await tipOf("feature/accounting")).toBe(feature);
+    });
+
+    test("moves no branch that a worktree has checked out, and names the worktree", async () => {
+      const { git, commit, checkOut, tipOf } = await arrange();
+      const feature = await commit("feature/accounting", {
+        "ledger.txt": "1\n",
+      });
+      await commit("main", { "setup.txt": "1\n" });
+      const worktree = await checkOut("feature/accounting");
+
+      const merge = await git.mergeBranch("main", "feature/accounting");
+
+      expect(merge).toEqual({ kind: "checked-out", worktree });
+      expect(await tipOf("feature/accounting")).toBe(feature);
+    });
+  },
+  GIT_TIMEOUT,
+);
+
+describe(
+  "HostGit, at the edge",
+  () => {
+    test("leaves HEAD, the index, and staged, changed and untracked files as they were", async () => {
+      const repo = await createScratchRepo();
+      const before = await dirty(repo);
+
+      const creation = await new HostGit({ root: repo.path }).createBranch(
+        "feature/accounting",
+        "main",
+      );
+
+      expect(creation).toEqual({ kind: "created" });
+      expect(await workingState(repo)).toEqual(before);
+    });
+
+    test("merges without touching HEAD, the index, or staged, changed and untracked files", async () => {
+      const repo = await createScratchRepo();
+      await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+      await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
+      const before = await dirty(repo);
+
+      const merge = await new HostGit({ root: repo.path }).mergeBranch(
+        "main",
+        "feature/accounting",
+      );
+
+      expect(merge).toEqual({ kind: "merged" });
+      expect(await workingState(repo)).toEqual(before);
+    });
+
+    test("signs a merge commit when the user's git config signs commits", async () => {
+      const repo = await createScratchRepo();
+      await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+      await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
+      await signCommits(repo);
+
+      await new HostGit({ root: repo.path }).mergeBranch(
+        "main",
+        "feature/accounting",
+      );
+
+      expect(await signer(repo, "feature/accounting")).toBe(
+        "scratch@example.invalid",
+      );
+    });
+
+    test("signs no merge commit when the user's git config doesn't sign commits", async () => {
+      const repo = await createScratchRepo();
+      await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+      await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
+
+      await new HostGit({ root: repo.path }).mergeBranch(
+        "main",
+        "feature/accounting",
+      );
+
+      expect(await signer(repo, "feature/accounting")).toBeUndefined();
+    });
+
+    test("makes its merge commit as the user's git identity", async () => {
+      const repo = await createScratchRepo();
+      await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+      await commitFiles(repo, "main", "main", { "setup.txt": "1\n" });
+
+      await new HostGit({ root: repo.path }).mergeBranch(
+        "main",
+        "feature/accounting",
+      );
+
+      expect(await identities(repo, "feature/accounting")).toEqual({
+        author: "Scratch Repo <scratch@example.invalid>",
+        committer: "Scratch Repo <scratch@example.invalid>",
+      });
+    });
+
+    test("counts the branch checked out in the repo's own folder as checked out", async () => {
+      const repo = await createScratchRepo();
+      await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
+      const main = await branchTip(repo, "main");
+
+      const merge = await new HostGit({ root: repo.path }).mergeBranch(
+        "feature/accounting",
+        "main",
+      );
+
+      expect(merge).toEqual({
+        kind: "checked-out",
+        worktree: await repo.git("rev-parse", "--show-toplevel"),
+      });
+      expect(await branchTip(repo, "main")).toBe(main);
+    });
+
+    test("cuts from the branch it names, not from HEAD", async () => {
+      const repo = await createScratchRepo();
+      await repo.git("switch", "--quiet", "-c", "spike");
+      await repo.git(
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "--message",
+        "spike",
+      );
+
+      await new HostGit({ root: repo.path }).createBranch(
+        "feature/accounting",
+        "main",
+      );
+
+      expect(await branchTip(repo, "feature/accounting")).toBe(
+        await branchTip(repo, "main"),
+      );
+    });
+
+    test("takes neither a tag nor a remote branch for the branch to cut from", async () => {
+      const repo = await createScratchRepo();
+      await repo.git("branch", "-m", "main", "trunk");
+      await repo.git("tag", "main");
+      await repo.git("update-ref", "refs/remotes/origin/main", "trunk");
+
+      const creation = await new HostGit({ root: repo.path }).createBranch(
+        "feature/accounting",
+        "main",
+      );
+
+      expect(creation).toEqual({ kind: "missing-base" });
+      expect(await branchTip(repo, "feature/accounting")).toBeUndefined();
+    });
+  },
+  GIT_TIMEOUT,
+);
 
 /**
  * Commits files on a branch through the scratch repo's working tree, then

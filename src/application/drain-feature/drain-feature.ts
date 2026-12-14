@@ -1,4 +1,5 @@
 import { afterImplementer } from "../../domain/after-implementer/after-implementer.ts";
+import type { DrainEvent } from "../../domain/drain-event/drain-event.ts";
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
@@ -69,12 +70,51 @@ export async function drainFeature(
       ],
     };
   }
+  let brought: Partial<Extract<DrainEvent, { kind: "drain-started" }>> =
+    cut.kind === "created" ? { featureBranchCutFrom: "main" } : {};
+  if (cut.kind === "exists") {
+    const merge = await git.mergeBranch("main", featureBranch);
+    switch (merge.kind) {
+      case "up-to-date":
+        break;
+      case "fast-forwarded":
+        brought = { featureBranchMerged: { from: "main", by: "fast-forward" } };
+        break;
+      case "merged":
+        brought = { featureBranchMerged: { from: "main", by: "merge-commit" } };
+        break;
+      case "conflict":
+        return {
+          kind: "conflict",
+          feature: heading,
+          featureBranch,
+          base: "main",
+          files: merge.files,
+        };
+      case "missing-base":
+        return {
+          kind: "invalid",
+          problems: [
+            {
+              source: "main",
+              reason: `there's no such branch to merge into ${featureBranch}`,
+            },
+          ],
+        };
+      case "checked-out":
+        throw new Error(`Not yet: a merge that ends ${merge.kind}.`);
+      default:
+        throw new Error(
+          `A branch merge of an unknown kind: ${JSON.stringify(merge satisfies never)}`,
+        );
+    }
+  }
 
   onEvent({
     kind: "drain-started",
     feature: heading,
     featureBranch,
-    ...(cut.kind === "created" ? { featureBranchCutFrom: "main" } : {}),
+    ...brought,
     stories: ready.map(({ id, title }) => ({ id, title })),
   });
 

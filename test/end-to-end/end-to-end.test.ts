@@ -158,6 +158,92 @@ test(
   DRAIN_TIMEOUT,
 );
 
+test.each([
+  [
+    "a merge commit",
+    true,
+    "with main merged in",
+    "Merge branch 'main' into feature/accounting",
+  ],
+  ["a fast-forward", false, "fast-forwarded to main", "Change main"],
+])(
+  "merges main into the feature branch it finds by %s, and says so",
+  async (_, featureMoved, says, subject) => {
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    });
+    await (featureMoved
+      ? commitOn(repo, "feature/accounting", { "ledger.txt": "1\n" })
+      : repo.git("branch", "feature/accounting", "main"));
+    await commitOn(repo, "main", { "setup.txt": "1\n" });
+    // A story branch that exists keeps the story out of a sandbox.
+    await repo.git("branch", "story/accounting/ledger", "main");
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect({ exitCode: run.exitCode, stderr: run.stderr }).toEqual({
+      exitCode: 0,
+      stderr: "",
+    });
+    expect(drainLines(run.stdout)[0]).toBe(
+      `Accounting: 1 ready story, in drain order, on feature/accounting, ${says}`,
+    );
+    expect(
+      await repo.git("log", "-1", "--format=%s", "feature/accounting"),
+    ).toBe(subject);
+    expect(
+      await repo.git(
+        "merge-base",
+        "--is-ancestor",
+        "main",
+        "feature/accounting",
+      ),
+    ).toBe("");
+  },
+  DRAIN_TIMEOUT,
+);
+
+test(
+  "stops before any story, naming the files, when main conflicts with the feature branch",
+  async () => {
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    });
+    const feature = await commitOn(repo, "feature/accounting", {
+      "ledger.txt": "Ours.\n",
+    });
+    await commitOn(repo, "main", { "ledger.txt": "Theirs.\n" });
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect(run).toEqual({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        "drain can't run accounting: merging main into feature/accounting conflicts in:\n" +
+        "  ledger.txt\n" +
+        "Merge main into feature/accounting yourself, then run drain again.\n",
+    });
+    expect(await repo.git("rev-parse", "feature/accounting")).toBe(feature);
+    expect(await repo.git("branch", "--list", "story/*")).toBe("");
+  },
+  DRAIN_TIMEOUT,
+);
+
 /**
  * drain's own lines of output, without the two lines that sandcastle logs
  * for each agent call, and without colours.
@@ -208,6 +294,31 @@ async function repoWithFeature(
   await repo.git("add", "docs");
   await repo.git("commit", "--quiet", "--message", "docs: plan accounting");
   return repo;
+}
+
+/**
+ * Commits files on a branch, cut from main if it's missing, and checks main
+ * out again. Returns the commit.
+ */
+async function commitOn(
+  repo: ScratchRepo,
+  branch: string,
+  files: Record<string, string>,
+): Promise<string> {
+  const exists = (await repo.git("branch", "--list", branch)) !== "";
+  await repo.git(
+    "switch",
+    "--quiet",
+    ...(exists ? [branch] : ["--create", branch, "main"]),
+  );
+  for (const [name, text] of Object.entries(files)) {
+    await writeFile(path.join(repo.path, name), text);
+  }
+  await repo.git("add", "--", ...Object.keys(files));
+  await repo.git("commit", "--quiet", "--message", `Change ${branch}`);
+  const commit = await repo.git("rev-parse", "HEAD");
+  await repo.git("switch", "--quiet", "main");
+  return commit;
 }
 
 /** The lines of the repo's info/exclude. */
