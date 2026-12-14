@@ -9,6 +9,7 @@ import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
+import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import type { SandboxProviderFactory } from "../../../src/infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
 import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
@@ -372,6 +373,25 @@ describe("SandcastleAgentRunner, at the edge", () => {
   );
 
   test(
+    "the implementer's agent call is the one command that starts with drain's marker line",
+    async () => {
+      const commands: string[] = [];
+      const { runner } = await sandcastleRunner(
+        [{ promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] }],
+        { onExec: (command) => commands.push(command) },
+      );
+
+      await implementOnce(runner, input);
+
+      expect({
+        runClaude: commands.filter(runsClaude).map(isAgentCall),
+        marked: commands.filter(isAgentCall).length,
+      }).toEqual({ runClaude: [true], marked: 1 });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
     "a result after the implementer's earlier messages is read",
     async () => {
       const { runner } = await sandcastleRunner([
@@ -580,7 +600,10 @@ async function implementOnce(
  * A SandcastleAgentRunner on a scratch repo that has the ledger story's
  * branch, whose sandboxes run on the host with a stub `claude`.
  */
-async function sandcastleRunner(calls: readonly ScriptedCall[]): Promise<{
+async function sandcastleRunner(
+  calls: readonly ScriptedCall[],
+  { onExec }: { readonly onExec?: (command: string) => void } = {},
+): Promise<{
   runner: SandcastleAgentRunner;
   repo: ScratchRepo;
   stub: StubClaude;
@@ -592,6 +615,7 @@ async function sandcastleRunner(calls: readonly ScriptedCall[]): Promise<{
   const sandboxProvider = await createTestSandboxProvider({
     root: await tempFolder("drain-root-"),
     stubBinDir: stub.binDir,
+    ...(onExec === undefined ? {} : { onExec }),
   });
   return {
     runner: new SandcastleAgentRunner({ root: repo.path, sandboxProvider }),
@@ -616,6 +640,16 @@ async function onlyPrompt(stub: StubClaude): Promise<string> {
   const invocations = await stub.invocations();
   expect(invocations).toHaveLength(1);
   return invocations[0]?.prompt ?? "";
+}
+
+/** Whether a sandbox command runs `claude`, on any of its lines. */
+function runsClaude(command: string): boolean {
+  return /(?:^|\n)\(?claude /.test(command);
+}
+
+/** Whether a sandbox command starts with drain's agent-call marker line. */
+function isAgentCall(command: string): boolean {
+  return command.startsWith(`${AGENT_CALL_MARKER}\n`);
 }
 
 /** An implementer's reply that ends with this result. */

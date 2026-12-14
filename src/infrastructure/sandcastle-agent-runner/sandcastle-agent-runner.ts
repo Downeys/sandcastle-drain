@@ -16,6 +16,7 @@ import type { ImplementerResult } from "../../domain/implementer-result/implemen
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts";
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
+import { asAgentCall } from "./utils/as-agent-call.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
 
 // Story 08 makes each step's model a setting.
@@ -120,7 +121,7 @@ async function runImplementer(
   let run: SandboxRunResult;
   try {
     run = await sandbox.run({
-      agent: claudeCode(IMPLEMENTER_MODEL),
+      agent: asAgentCall(claudeCode(IMPLEMENTER_MODEL)),
       prompt,
       name: "implementer",
     });
