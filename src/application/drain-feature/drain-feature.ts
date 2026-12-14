@@ -1,18 +1,28 @@
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
 import type { Story } from "../../domain/story/story.ts";
+import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
+import type { Git } from "../contracts/git/git.ts";
 import type { Tracker } from "../contracts/tracker/tracker.ts";
 import type { Problem } from "../types/problem.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 
 /**
- * Drains a feature (GLOSSARY.md). So far it checks the feature and finds the
- * ready stories it would drain, in drain order, which drain has no sandbox
- * to run yet.
+ * Drains a feature (GLOSSARY.md): checks it, cuts its feature branch from
+ * main if it has none, and gives each ready story, in drain order, a story run.
+ * Without an agent runner it stops before git, since drain has no sandbox.
  */
 export async function drainFeature(
   slug: string,
-  { tracker }: { readonly tracker: Tracker },
+  {
+    tracker,
+    git,
+    agentRunner,
+  }: {
+    readonly tracker: Tracker;
+    readonly git: Git;
+    readonly agentRunner: AgentRunner | undefined;
+  },
 ): Promise<DrainFeatureResult> {
   const read = await tracker.readFeature(slug);
   if (read.kind === "unreadable") {
@@ -30,11 +40,29 @@ export async function drainFeature(
   const ready = order.stories.filter((story) => story.status === "ready");
   const heading = { slug: feature.slug, title: feature.title };
   if (ready.length === 0) return { kind: "nothing-ready", feature: heading };
-  return {
-    kind: "no-sandbox",
-    feature: heading,
-    stories: ready.map(({ id, title }) => ({ id, title })),
-  };
+  if (agentRunner === undefined) {
+    return {
+      kind: "no-sandbox",
+      feature: heading,
+      stories: ready.map(({ id, title }) => ({ id, title })),
+    };
+  }
+
+  const featureBranch = `feature/${slug}`;
+  const cut = await git.createBranch(featureBranch, "main");
+  if (cut.kind === "missing-base") {
+    return {
+      kind: "invalid",
+      problems: [
+        {
+          source: "main",
+          reason: `there's no such branch to cut ${featureBranch} from`,
+        },
+      ],
+    };
+  }
+
+  return { kind: "finished", feature: heading, featureBranch };
 }
 
 /** An order problem, as the stories it names and what's wrong with them. */

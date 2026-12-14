@@ -15,4 +15,9 @@ export type DrainFeatureResult =
         readonly title: string;
       }[];
     }
+  | {
+      readonly kind: "finished";
+      readonly feature: FeatureHeading;
+      readonly featureBranch: string;
+    }
   | { readonly kind: "invalid"; readonly problems: readonly Problem[] };

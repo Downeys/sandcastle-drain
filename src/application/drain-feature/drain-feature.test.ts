@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import type { Feature } from "../../domain/feature/feature.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
+import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
+import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { drainFeature } from "./drain-feature.ts";
 
@@ -17,8 +19,11 @@ test("says drain has no sandbox yet, with the feature's ready stories in drain o
     ]),
   ]);
 
-  const result = await drainFeature("accounting", { tracker });
+  const git = new FakeGit({ main: "c0" });
 
+  const result = await drain({ tracker, git });
+
+  expect(git.tipOf("feature/accounting")).toBeUndefined();
   expect(result).toEqual({
     kind: "no-sandbox",
     feature: { slug: "accounting", title: "Accounting" },
@@ -38,7 +43,7 @@ test("orders a ready story after the stories it depends on, whatever their statu
     ]),
   ]);
 
-  const result = await drainFeature("accounting", { tracker });
+  const result = await drain({ tracker });
 
   expect(result).toMatchObject({
     kind: "no-sandbox",
@@ -51,7 +56,7 @@ test("drains nothing, and says so, when the feature has no ready stories", async
     feature([story(1, "ledger", "drained"), story(2, "report", "draft")]),
   ]);
 
-  const result = await drainFeature("accounting", { tracker });
+  const result = await drain({ tracker });
 
   expect(result).toEqual({
     kind: "nothing-ready",
@@ -66,7 +71,7 @@ test("passes on what stops the tracker reading the feature", async () => {
   ];
   const tracker = new FakeTracker([], { accounting: problems });
 
-  const result = await drainFeature("accounting", { tracker });
+  const result = await drain({ tracker });
 
   expect(result).toEqual({ kind: "invalid", problems });
 });
@@ -118,10 +123,63 @@ test.each([
 ])("names the stories and the reason for %s", async (_, stories, problem) => {
   const tracker = new FakeTracker([feature(stories)]);
 
-  const result = await drainFeature("accounting", { tracker });
+  const result = await drain({ tracker });
 
   expect(result).toEqual({ kind: "invalid", problems: [problem] });
 });
+
+test("creates the feature branch from main", async () => {
+  const git = new FakeGit({ main: "c0" });
+
+  const result = await drain({ git, agentRunner: new FakeAgentRunner({}) });
+
+  expect(git.tipOf("feature/accounting")).toBe("c0");
+  expect(result).toMatchObject({
+    kind: "finished",
+    feature: { slug: "accounting", title: "Accounting" },
+    featureBranch: "feature/accounting",
+  });
+});
+
+test("keeps the feature branch when it exists", async () => {
+  const git = new FakeGit({ main: "c0", "feature/accounting": "c1" });
+
+  const result = await drain({ git, agentRunner: new FakeAgentRunner({}) });
+
+  expect(git.tipOf("feature/accounting")).toBe("c1");
+  expect(result.kind).toBe("finished");
+});
+
+test("names main when there's no main to cut the feature branch from", async () => {
+  const git = new FakeGit({ trunk: "c0" });
+
+  const result = await drain({ git, agentRunner: new FakeAgentRunner({}) });
+
+  expect(result).toEqual({
+    kind: "invalid",
+    problems: [
+      {
+        source: "main",
+        reason: "there's no such branch to cut feature/accounting from",
+      },
+    ],
+  });
+});
+
+/**
+ * Drains the accounting feature. Unless the test gives its own, the tracker
+ * holds one ready story, git holds main, and drain has no sandbox.
+ */
+function drain(
+  deps: Partial<Parameters<typeof drainFeature>[1]>,
+): ReturnType<typeof drainFeature> {
+  return drainFeature("accounting", {
+    tracker: new FakeTracker([feature([story(1, "ledger", "ready")])]),
+    git: new FakeGit({ main: "c0" }),
+    agentRunner: undefined,
+    ...deps,
+  });
+}
 
 function feature(stories: readonly Story[]): Feature {
   return {

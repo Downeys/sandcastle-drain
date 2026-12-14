@@ -41,6 +41,8 @@ export async function runCli(
           );
           exitCode = 1;
           return;
+        case "finished":
+          return;
         case "invalid":
           stderr.write(problemsText(feature, result.problems));
           exitCode = 1;
