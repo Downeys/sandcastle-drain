@@ -469,6 +469,33 @@ describe("SandcastleAgentRunner, in the target repo", () => {
   );
 });
 
+describe("SandcastleAgentRunner, when a sandbox won't open", () => {
+  test(
+    "reports a story branch that's checked out in another worktree",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([]);
+      const elsewhere = path.join(await tempFolder("drain-elsewhere-"), "tree");
+      await repo.git("worktree", "add", "--quiet", elsewhere, STORY_BRANCH);
+
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+
+      expect(opening).toEqual({
+        kind: "unavailable",
+        reason: expect.stringContaining(
+          `Branch '${STORY_BRANCH}' is already checked out`,
+        ) as unknown,
+      });
+      expect(opening.kind === "unavailable" && opening.reason).not.toContain(
+        "\n",
+      );
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 const done = {
   outcome: "done",
   criteria: [criterion],

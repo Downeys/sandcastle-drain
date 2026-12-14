@@ -54,11 +54,24 @@ export class SandcastleAgentRunner implements AgentRunner {
   }): Promise<SandboxOpening> => {
     this.#excluded ??= excludeSandcastleFolder(this.#root);
     await this.#excluded;
-    const sandbox = await createSandbox({
-      branch: story.branch,
-      cwd: this.#root,
-      sandbox: this.#sandboxProvider.forStory(story.id),
-    });
+    let sandbox: Sandbox;
+    try {
+      sandbox = await createSandbox({
+        branch: story.branch,
+        cwd: this.#root,
+        sandbox: this.#sandboxProvider.forStory(story.id),
+      });
+    } catch (error) {
+      // Such as a story branch that's checked out in another worktree, or
+      // whose worktree folder another branch holds.
+      if (isTagged(error, ["WorktreeError"])) {
+        return {
+          kind: "unavailable",
+          reason: error.message.split("\n", 1)[0] ?? "",
+        };
+      }
+      throw error;
+    }
     return {
       kind: "opened",
       sandbox: {
