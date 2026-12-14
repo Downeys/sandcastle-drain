@@ -37,13 +37,18 @@ async function checkFolder(root: string, folder: string): Promise<string[]> {
   const entries = await readdir(path.join(root, folder), {
     withFileTypes: true,
   });
+  // A concept named like a kind, such as Config, holds its own main file.
+  const name = path.posix.basename(folder);
+  const isKind =
+    KINDS.has(name) &&
+    !entries.some((entry) => entry.isFile() && entry.name === `${name}.ts`);
   const problems = await Promise.all(
     entries
       .filter((entry) => entry.name !== "node_modules")
       .map(async (entry) => {
         const file = `${folder}/${entry.name}`;
         if (entry.isDirectory()) {
-          const nested = KINDS.has(path.posix.basename(folder))
+          const nested = isKind
             ? [`${file}: is a folder in a kind folder, which holds only files`]
             : [];
           return [...nested, ...(await checkFolder(root, file))];

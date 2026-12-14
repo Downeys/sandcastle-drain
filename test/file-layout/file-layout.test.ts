@@ -25,6 +25,10 @@ const sample: Record<string, string> = {
   "test/utils/temp-folder.ts": "export async function tempFolder() {}\n",
   "test/stub-claude/fixtures/recorded-events.json": "[]\n",
   "src/infrastructure/agent-runner/prompts/implementer.md": "# Implement\n",
+  // A concept named like a kind, told apart by its main file.
+  "src/domain/config/config.ts": "export type Config = {};\n",
+  "src/domain/config/constants/default-config.ts":
+    "export const DEFAULT_CONFIG = {};\n",
 
   // The breaks.
   "src/helper.ts": "export const helper = 1;\n",
@@ -38,6 +42,7 @@ const sample: Record<string, string> = {
   "src/domain/story/default-export.ts": "export default 1;\n",
   "src/domain/story/utils/nested/helper.ts": "export const helper = 1;\n",
   "src/infrastructure/agent-runner/prompts/lenses/security.md": "# Review\n",
+  "src/application/types/nested/problem.ts": "export type Problem = {};\n",
 };
 
 test("the layout check names every file and folder that breaks ADR 0009's rules, and nothing else", async () => {
@@ -50,6 +55,7 @@ test("the layout check names every file and folder that breaks ADR 0009's rules,
 
   expect(await checkFileLayout(root)).toEqual([
     "src/application/contracts/clock.ts: is a file in a folder that holds only folders",
+    "src/application/types/nested: is a folder in a kind folder, which holds only files",
     "src/domain/loose.ts: is a file in a folder that holds only folders",
     "src/domain/story/default-export.ts: has a default export",
     "src/domain/story/export-list.ts: exports through a list",
