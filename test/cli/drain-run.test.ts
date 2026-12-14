@@ -1,10 +1,11 @@
 // `drain run <feature>` as a process, in a scratch repo
 // (docs/features/walking-skeleton/02-local-stories.md).
-import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
+import type { ProcessRun } from "../types/process-run.ts";
 import type { ScratchRepo } from "../types/scratch-repo.ts";
+import { runNode } from "../utils/run-node.ts";
 import { createScratchRepo } from "../utils/scratch-repo.ts";
 
 const MAIN = path.resolve(import.meta.dirname, "..", "..", "src", "main.ts");
@@ -199,27 +200,7 @@ async function excluded(repo: ScratchRepo): Promise<string[]> {
   return text.split(/\r?\n/);
 }
 
-/** Runs drain from source in `cwd`, without a shell. */
-async function drain(
-  cwd: string,
-  ...args: readonly string[]
-): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
-  const child = spawn(
-    process.execPath,
-    ["--disable-warning=ExperimentalWarning", MAIN, ...args],
-    { cwd, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    stdout += chunk;
-  });
-  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-    stderr += chunk;
-  });
-  const exitCode = await new Promise<number | null>((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", resolve);
-  });
-  return { exitCode, stdout, stderr };
+/** Runs drain from source in `cwd`. */
+function drain(cwd: string, ...args: readonly string[]): Promise<ProcessRun> {
+  return runNode(cwd, MAIN, args);
 }
