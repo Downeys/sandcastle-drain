@@ -424,21 +424,30 @@ describe("SandcastleAgentRunner, at the edge", () => {
 
 describe("SandcastleAgentRunner, in the target repo", () => {
   test.each([
-    ["has no info/exclude", undefined, ".sandcastle/\n"],
+    [
+      "has no info/exclude",
+      undefined,
+      ".sandcastle/\n.sandcastle-drain/runs/\n",
+    ],
     [
       "ends its info/exclude without a newline",
       "# mine\n*.log",
-      "# mine\n*.log\n.sandcastle/\n",
+      "# mine\n*.log\n.sandcastle/\n.sandcastle-drain/runs/\n",
     ],
     [
       "excludes .sandcastle/ already, on a CRLF line with spaces",
       "# mine\r\n  .sandcastle/ \r\n",
-      "# mine\r\n  .sandcastle/ \r\n",
+      "# mine\r\n  .sandcastle/ \r\n.sandcastle-drain/runs/\n",
+    ],
+    [
+      "excludes both already, on CRLF lines with spaces",
+      "  .sandcastle-drain/runs/ \r\n# mine\r\n  .sandcastle/ \r\n",
+      "  .sandcastle-drain/runs/ \r\n# mine\r\n  .sandcastle/ \r\n",
     ],
   ])(
-    "adds .sandcastle/ to info/exclude once, after what's there, when the repo %s",
+    "adds .sandcastle/ and .sandcastle-drain/runs/ to info/exclude once, after what's there, when the repo %s",
     async (_, before, after) => {
-      const { repo, stub, sandboxProvider } = await sandcastleRunner([]);
+      const { repo, stub, sandboxProvider, logs } = await sandcastleRunner([]);
       const exclude = await excludeFile(repo);
       if (before === undefined) {
         await rm(path.dirname(exclude), { recursive: true, force: true });
@@ -448,7 +457,8 @@ describe("SandcastleAgentRunner, in the target repo", () => {
 
       // Two drains, each with a runner of its own.
       const runners = [1, 2].map(
-        () => new SandcastleAgentRunner({ root: repo.path, sandboxProvider }),
+        () =>
+          new SandcastleAgentRunner({ root: repo.path, sandboxProvider, logs }),
       );
       for (const runner of runners) {
         const opening = await runner.openSandbox({
@@ -608,6 +618,8 @@ async function sandcastleRunner(
   repo: ScratchRepo;
   stub: StubClaude;
   sandboxProvider: SandboxProviderFactory;
+  /** The drain's logs folder, in the repo as a real drain's is. */
+  logs: string;
 }> {
   const repo = await createScratchRepo();
   await repo.git("branch", STORY_BRANCH, "main");
@@ -617,11 +629,17 @@ async function sandcastleRunner(
     stubBinDir: stub.binDir,
     ...(onExec === undefined ? {} : { onExec }),
   });
+  const logs = path.join(repo.path, ".sandcastle-drain", "runs", "test-drain");
   return {
-    runner: new SandcastleAgentRunner({ root: repo.path, sandboxProvider }),
+    runner: new SandcastleAgentRunner({
+      root: repo.path,
+      sandboxProvider,
+      logs,
+    }),
     repo,
     stub,
     sandboxProvider,
+    logs,
   };
 }
 
