@@ -1,6 +1,6 @@
 ---
 title: Pass each step's model, effort and limits on every agent call
-status: ready
+status: drained
 dependencies: [implementer]
 ---
 

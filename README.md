@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story, through sandcastle with a stub `claude`, land each drained story on the feature branch, and keep each story's status in its file. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story with its step settings, through sandcastle with a stub `claude`, land each drained story on the feature branch, and keep each story's status in its file. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -47,13 +47,13 @@ By default every step runs Claude Opus 5.5 at `high` effort or more, so a drain 
 
 drain keeps what it needs in `.sandcastle-drain/`:
 
-| Path                | What it holds                                                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `config.yaml`       | Your checks and setup command, the delivery mode, and each step's model, effort and limits. A published JSON Schema validates it. |
-| `config.local.yaml` | Your personal overrides. Gitignored.                                                                                              |
-| `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                  |
-| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                             |
-| `runs/`             | The ledger: the time and tokens of every agent call and check run. Gitignored.                                                    |
+| Path                | What it holds                                                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `config.yaml`       | Your checks and setup command, the delivery mode, and [each step's settings](#step-settings). A published JSON Schema validates it. |
+| `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                |
+| `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                    |
+| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                               |
+| `runs/`             | The ledger: the time and tokens of every agent call and check run. Gitignored.                                                      |
 
 drain works on a repo in any language. Your config names the checks and the setup command, and your image supplies the toolchain. Agents follow your repo's own Claude configuration (`CLAUDE.md` and `.claude/`), and drain brings no coding principles of its own.
 
@@ -133,6 +133,31 @@ drain changes nothing else in the file, and leaves the `## Drain notes` section 
 A drain skips a ready story while a story it depends on, directly or not, isn't drained. It says why, leaves the skipped story as it was, and carries on with the rest. Once you've dealt with a story that needed a human, set it back to `ready`. The next drain starts it on a fresh story branch, and keeps the earlier one as `story/<feature>/<id>-attempt-<n>`.
 
 drain's own [walking skeleton](docs/features/walking-skeleton/) is written this way.
+
+### Step settings
+
+Every agent call runs with its step's settings. The steps are `implementer`, `fixer` and `polisher`, and each lens by its name: `completeness`, `conventions`, `security` and `ui-ux`. Set what you want to change in `.sandcastle-drain/config.yaml`, under `steps`:
+
+```yaml
+steps:
+  implementer:
+    maxTurns: 150
+    compactAt: 300000
+  security:
+    effort: xhigh
+```
+
+| Key            | What it sets                                                                                            | Default                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `model`        | The model, as Claude Code's `--model` names it.                                                         | `claude-opus-5-5`                                              |
+| `effort`       | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`.                                   | `xhigh` for the implementer, `max` for `security`, else `high` |
+| `maxTurns`     | The most turns an agent call takes.                                                                     | No limit                                                       |
+| `maxBudgetUsd` | The most an agent call spends, in US dollars at list prices, even on a subscription.                    | No limit                                                       |
+| `compactAt`    | The context, in tokens, at which Claude Code compacts. At least 100000, since Claude Code ignores less. | `200000`                                                       |
+
+A setting you leave out keeps its default. The limits apply to each agent call, result retries included. An agent call that reaches one ends early, and its story needs a human. Before each compaction, drain asks Claude Code to keep the story's acceptance criteria, with the status of each, the slices still to do and the decisions made so far.
+
+Before a drain starts, drain checks the file. It stops on every problem at once, naming each key, such as `steps.implementer has an unknown key "efort"`. Without the file, every step keeps its defaults.
 
 ## Requirements
 
