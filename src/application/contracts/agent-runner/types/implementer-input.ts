@@ -4,7 +4,10 @@ import type { Story } from "../../../../domain/story/story.ts";
 export type ImplementerInput = {
   readonly feature: { readonly title: string; readonly description: string };
   readonly story: Story;
-  /** The stories this drain has drained in the feature so far, in order. */
+  /**
+   * The stories drained in the feature so far, in this drain or earlier ones,
+   * oldest first.
+   */
   readonly drainedStories: readonly {
     readonly title: string;
     readonly summary: string;

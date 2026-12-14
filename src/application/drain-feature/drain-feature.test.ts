@@ -484,6 +484,43 @@ test("tells each implementer its feature, its story, and the summaries of the st
   ]);
 });
 
+test("tells each implementer the summaries of the stories drained in earlier drains, before this drain's", async () => {
+  const git = new FakeGit();
+  await landEarlier(git, "ledger", "Recorded every agent call.");
+  // A story that drained, then left the tracker, is named by its id.
+  await landEarlier(git, "audit", "Kept an audit trail.");
+  const agentRunner = new FakeAgentRunner({
+    budget: opens(done("Set a budget per feature.")),
+    report: opens(done("Summed up a drain.")),
+  });
+  const stories = [
+    story(1, "ledger", "drained"),
+    story(2, "budget", "ready"),
+    story(3, "report", "ready"),
+  ];
+
+  await drain({
+    tracker: new FakeTracker([feature(stories)]),
+    git,
+    agentRunner,
+  });
+
+  const told = agentRunner.calls.flatMap((call) =>
+    call.kind === "implemented" ? [call.input.drainedStories] : [],
+  );
+  expect(told).toEqual([
+    [
+      { title: "Story ledger", summary: "Recorded every agent call." },
+      { title: "audit", summary: "Kept an audit trail." },
+    ],
+    [
+      { title: "Story ledger", summary: "Recorded every agent call." },
+      { title: "audit", summary: "Kept an audit trail." },
+      { title: "Story budget", summary: "Set a budget per feature." },
+    ],
+  ]);
+});
+
 test("closes a story's sandbox after its implementer", async () => {
   const agentRunner = ledgerDrains();
 
@@ -671,6 +708,26 @@ function done(
     },
     commits: 1,
   };
+}
+
+/**
+ * Lands a story's work on the accounting feature branch as an earlier drain
+ * did, cutting the branch from main if it's missing.
+ */
+async function landEarlier(
+  git: FakeGit,
+  id: string,
+  summary: string,
+): Promise<void> {
+  const storyBranch = `story/accounting/${id}`;
+  await git.createBranch("feature/accounting", "main");
+  await git.createBranch(storyBranch, "feature/accounting");
+  git.commit(storyBranch, { [`${id}.txt`]: "1\n" });
+  await git.squashBranch(storyBranch, "feature/accounting", {
+    story: id,
+    subject: `feat(${id}): drain ${id}`,
+    summary,
+  });
 }
 
 /** An implementer that asks a person a question. */

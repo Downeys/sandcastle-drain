@@ -16,8 +16,9 @@ import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 
 /**
  * Drains a feature (GLOSSARY.md): checks it, cuts its feature branch from
- * main if it has none, and gives each ready story, in drain order, a story run.
- * Without an agent runner it stops before git, since drain has no sandbox.
+ * main or merges main into it, and gives each ready story, in drain order, a
+ * story run that lands its work on the feature branch. Without an agent
+ * runner it stops before git, since drain has no sandbox.
  *
  * It hands each event to `onEvent` as it happens, and doesn't wait on it.
  */
@@ -127,16 +128,22 @@ export async function drainFeature(
     stories: ready.map(({ id, title }) => ({ id, title })),
   });
 
+  const titles = new Map(feature.stories.map(({ id, title }) => [id, title]));
   const storyRuns = [];
-  const drainedStories: { title: string; summary: string }[] = [];
   for (const story of ready) {
     const storyBranch = `story/${slug}/${story.id}`;
     const storyHeading = { id: story.id, title: story.title };
     onEvent({ kind: "story-run-started", story: storyHeading, storyBranch });
+    // The feature branch holds every story drained so far, in this drain or
+    // an earlier one. A story that has since left the tracker keeps its id.
+    const landed = await git.landedStories(featureBranch, "main");
     const outcome = await runStory(story, storyBranch, {
       feature,
       featureBranch,
-      drainedStories: [...drainedStories],
+      drainedStories: landed.map(({ story: id, summary }) => ({
+        title: titles.get(id) ?? id,
+        summary,
+      })),
       git,
       agentRunner,
       onEvent,
@@ -148,9 +155,6 @@ export async function drainFeature(
       outcome,
     });
     storyRuns.push({ story: storyHeading, storyBranch, outcome });
-    if (outcome.kind === "drained") {
-      drainedStories.push({ title: story.title, summary: outcome.summary });
-    }
   }
   return { kind: "finished", feature: heading, featureBranch, storyRuns };
 }
