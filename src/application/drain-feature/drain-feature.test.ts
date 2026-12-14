@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
-import type { Feature } from "../domain/feature/feature.ts";
-import type { Story } from "../domain/story/story.ts";
-import type { StoryStatus } from "../domain/story/types/story-status.ts";
+import type { Feature } from "../../domain/feature/feature.ts";
+import type { Story } from "../../domain/story/story.ts";
+import type { StoryStatus } from "../../domain/story/types/story-status.ts";
+import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { drainFeature } from "./drain-feature.ts";
-import { FakeTracker } from "./ports/fakes/fake-tracker.ts";
 
 test("lists the feature's ready stories in drain order, and no others", async () => {
   const tracker = new FakeTracker([

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // drain's composition root (ADR 0002): it builds the adapters and hands them
 // to the use cases.
-import { drainFeature } from "./application/drain-feature.ts";
+import { drainFeature } from "./application/drain-feature/drain-feature.ts";
 import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
 import { runCli } from "./presentation/cli.ts";
 

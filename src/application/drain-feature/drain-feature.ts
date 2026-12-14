@@ -1,20 +1,9 @@
-import { drainOrder } from "../domain/drain-order/drain-order.ts";
-import type { OrderProblem } from "../domain/drain-order/types/order-problem.ts";
-import type { Story } from "../domain/story/story.ts";
-import type { Problem } from "./problem.ts";
-import type { Tracker } from "./ports/tracker.ts";
-
-export type DrainFeatureResult =
-  | {
-      readonly kind: "planned";
-      readonly feature: { readonly slug: string; readonly title: string };
-      /** The ready stories, in drain order. */
-      readonly stories: readonly {
-        readonly id: string;
-        readonly title: string;
-      }[];
-    }
-  | { readonly kind: "invalid"; readonly problems: readonly Problem[] };
+import { drainOrder } from "../../domain/drain-order/drain-order.ts";
+import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
+import type { Story } from "../../domain/story/story.ts";
+import type { Tracker } from "../contracts/tracker/tracker.ts";
+import type { Problem } from "../types/problem.ts";
+import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 
 /**
  * Drains a feature (GLOSSARY.md). So far it checks the feature and lists the

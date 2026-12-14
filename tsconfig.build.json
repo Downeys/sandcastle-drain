@@ -6,5 +6,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/application/ports/fakes"]
+  "exclude": ["src/**/*.test.ts", "src/**/fakes"]
 }

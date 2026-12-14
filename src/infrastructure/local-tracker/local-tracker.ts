@@ -1,8 +1,9 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import * as z from "zod";
-import type { Problem } from "../../application/problem.ts";
-import type { FeatureRead, Tracker } from "../../application/ports/tracker.ts";
+import type { Tracker } from "../../application/contracts/tracker/tracker.ts";
+import type { FeatureRead } from "../../application/contracts/tracker/types/feature-read.ts";
+import type { Problem } from "../../application/types/problem.ts";
 import { STORY_STATUSES } from "../../domain/story/constants/story-statuses.ts";
 import type { Story } from "../../domain/story/story.ts";
 import { acceptanceCriteria } from "./acceptance-criteria.ts";

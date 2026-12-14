@@ -1,6 +1,7 @@
-import type { Feature } from "../../../domain/feature/feature.ts";
-import type { Problem } from "../../problem.ts";
-import type { FeatureRead, Tracker } from "../tracker.ts";
+import type { Feature } from "../../../../domain/feature/feature.ts";
+import type { Problem } from "../../../types/problem.ts";
+import type { Tracker } from "../tracker.ts";
+import type { FeatureRead } from "../types/feature-read.ts";
 
 /** A tracker that holds its features in memory. */
 export class FakeTracker implements Tracker {

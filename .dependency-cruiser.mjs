@@ -17,7 +17,7 @@ const LAYERS =
   "^src/(domain|application|infrastructure|presentation)/|^src/main[.]ts$";
 const TESTS = "[.]test[.]ts$";
 const VITEST = "^node_modules/(vitest|@vitest)/";
-const FAKES = "^src/application/ports/fakes/";
+const FAKES = "^src/.+/fakes/";
 
 export default {
   forbidden: [

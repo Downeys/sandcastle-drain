@@ -1,6 +1,6 @@
 import { Command, CommanderError } from "commander";
-import type { DrainFeatureResult } from "../application/drain-feature.ts";
-import type { Problem } from "../application/problem.ts";
+import type { DrainFeatureResult } from "../application/drain-feature/types/drain-feature-result.ts";
+import type { Problem } from "../application/types/problem.ts";
 
 type Output = { write(text: string): unknown };
 
