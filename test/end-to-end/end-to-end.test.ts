@@ -27,6 +27,13 @@ const LEDGER_SUMMARY =
 /** The ledger implementer's subject for its squash commit, unlike its own commit's. */
 const LEDGER_SUBJECT = "feat(ledger): keep a ledger of agent calls";
 
+/** The session the ledger's implementer reports. */
+const LEDGER_SESSION = "1ed9e5e5-5e55-4c4e-8f00-000000000006";
+
+/** Text that every result retry's prompt holds. */
+const RETRY_TEXT =
+  "Your previous response did not produce valid structured output.";
+
 test(
   "drains a feature of two stories: one is drained, and one needs a human",
   async () => {
@@ -63,6 +70,12 @@ test(
           // Work the implementer didn't commit, which drain keeps in the
           // story run's logs and off the feature branch.
           uncommitted: { "scratch.txt": "Scratch work.\n" },
+          sessionId: LEDGER_SESSION,
+          // It forgets its result, so drain retries it.
+          stream: [{ text: "Done." }],
+        },
+        {
+          promptContains: RETRY_TEXT,
           stream: [
             {
               text: result({
@@ -114,6 +127,7 @@ test(
       "  report  Sum up a drain",
       "ledger: started on story/accounting/ledger",
       "ledger: implementer started",
+      "ledger: implementer returned no valid result, retry 1 of 2",
       "ledger: implementer returned done, with 1 commit",
       "ledger: drained",
       "report: started on story/accounting/report",
@@ -156,10 +170,15 @@ test(
     // The next story started from the story drained before it.
     expect(await repo.git("rev-parse", "story/accounting/report")).toBe(landed);
 
-    const reportPrompt = (await stub.invocations()).find(({ prompt }) =>
+    const invocations = await stub.invocations();
+    const reportPrompt = invocations.find(({ prompt }) =>
       prompt.includes(REPORT_TEXT),
     )?.prompt;
     expect(reportPrompt).toContain(LEDGER_SUMMARY);
+    // The result retry resumed the session of the ledger's first agent call.
+    const retryArgs =
+      invocations.find(({ prompt }) => prompt.includes(RETRY_TEXT))?.args ?? [];
+    expect(retryArgs[retryArgs.indexOf("--resume") + 1]).toBe(LEDGER_SESSION);
 
     // The story run's logs hold what the implementer left uncommitted, in
     // the drain's folder, named for the time it started.
