@@ -1,3 +1,4 @@
+import type { StoryRunOutcome } from "../../../domain/story-run-outcome/story-run-outcome.ts";
 import type { Problem } from "../../types/problem.ts";
 
 type FeatureHeading = { readonly slug: string; readonly title: string };
@@ -19,5 +20,11 @@ export type DrainFeatureResult =
       readonly kind: "finished";
       readonly feature: FeatureHeading;
       readonly featureBranch: string;
+      /** A story run for each ready story, in drain order. */
+      readonly storyRuns: readonly {
+        readonly story: { readonly id: string; readonly title: string };
+        readonly storyBranch: string;
+        readonly outcome: StoryRunOutcome;
+      }[];
     }
   | { readonly kind: "invalid"; readonly problems: readonly Problem[] };

@@ -1,5 +1,8 @@
+import { afterImplementer } from "../../domain/after-implementer/after-implementer.ts";
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
+import type { Feature } from "../../domain/feature/feature.ts";
+import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { Git } from "../contracts/git/git.ts";
@@ -62,7 +65,56 @@ export async function drainFeature(
     };
   }
 
-  return { kind: "finished", feature: heading, featureBranch };
+  const storyRuns = [];
+  for (const story of ready) {
+    const storyBranch = `story/${slug}/${story.id}`;
+    const outcome = await runStory(story, storyBranch, {
+      feature,
+      featureBranch,
+      git,
+      agentRunner,
+    });
+    storyRuns.push({
+      story: { id: story.id, title: story.title },
+      storyBranch,
+      outcome,
+    });
+  }
+  return { kind: "finished", feature: heading, featureBranch, storyRuns };
+}
+
+/** One story run (GLOSSARY.md), on its own story branch and sandbox. */
+async function runStory(
+  story: Story,
+  storyBranch: string,
+  {
+    feature,
+    featureBranch,
+    git,
+    agentRunner,
+  }: {
+    readonly feature: Feature;
+    readonly featureBranch: string;
+    readonly git: Git;
+    readonly agentRunner: AgentRunner;
+  },
+): Promise<StoryRunOutcome> {
+  await git.createBranch(storyBranch, featureBranch);
+  const opening = await agentRunner.openSandbox({
+    id: story.id,
+    branch: storyBranch,
+  });
+  if (opening.kind === "unavailable") {
+    throw new Error(`The sandbox for ${story.id} didn't open.`);
+  }
+  const { sandbox } = opening;
+  const call = await sandbox.runImplementer({
+    feature: { title: feature.title, description: feature.description },
+    story,
+    drainedStories: [],
+  });
+  await sandbox.close();
+  return afterImplementer(call);
 }
 
 /** An order problem, as the stories it names and what's wrong with them. */

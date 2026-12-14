@@ -1,4 +1,6 @@
 import { expect, test } from "vitest";
+import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
@@ -131,7 +133,7 @@ test.each([
 test("creates the feature branch from main", async () => {
   const git = new FakeGit({ main: "c0" });
 
-  const result = await drain({ git, agentRunner: new FakeAgentRunner({}) });
+  const result = await drain({ git, agentRunner: ledgerDrains() });
 
   expect(git.tipOf("feature/accounting")).toBe("c0");
   expect(result).toMatchObject({
@@ -144,7 +146,7 @@ test("creates the feature branch from main", async () => {
 test("keeps the feature branch when it exists", async () => {
   const git = new FakeGit({ main: "c0", "feature/accounting": "c1" });
 
-  const result = await drain({ git, agentRunner: new FakeAgentRunner({}) });
+  const result = await drain({ git, agentRunner: ledgerDrains() });
 
   expect(git.tipOf("feature/accounting")).toBe("c1");
   expect(result.kind).toBe("finished");
@@ -153,7 +155,7 @@ test("keeps the feature branch when it exists", async () => {
 test("names main when there's no main to cut the feature branch from", async () => {
   const git = new FakeGit({ trunk: "c0" });
 
-  const result = await drain({ git, agentRunner: new FakeAgentRunner({}) });
+  const result = await drain({ git, agentRunner: ledgerDrains() });
 
   expect(result).toEqual({
     kind: "invalid",
@@ -165,6 +167,101 @@ test("names main when there's no main to cut the feature branch from", async () 
     ],
   });
 });
+
+test("cuts each ready story's branch from the feature branch's tip, and opens its sandbox on it, in drain order", async () => {
+  const git = new FakeGit({ main: "c0", "feature/accounting": "c1" });
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call.")),
+    report: opens(done("Summed up a drain.")),
+  });
+
+  await drain({
+    tracker: new FakeTracker([
+      feature([
+        story(1, "report", "ready", ["ledger"]),
+        story(2, "ledger", "ready"),
+      ]),
+    ]),
+    git,
+    agentRunner,
+  });
+
+  expect(git.tipOf("story/accounting/ledger")).toBe("c1");
+  expect(git.tipOf("story/accounting/report")).toBe("c1");
+  expect(agentRunner.calls.filter((call) => call.kind === "opened")).toEqual([
+    { kind: "opened", story: "ledger", branch: "story/accounting/ledger" },
+    { kind: "opened", story: "report", branch: "story/accounting/report" },
+  ]);
+});
+
+test("drains a story whose implementer is done, and carries on past one that needs a human", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(asks("Which currency should totals use?")),
+    report: opens(done("Summed up a drain.")),
+  });
+
+  const result = await drain({
+    tracker: new FakeTracker([
+      feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
+    ]),
+    agentRunner,
+  });
+
+  expect(result).toEqual({
+    kind: "finished",
+    feature: { slug: "accounting", title: "Accounting" },
+    featureBranch: "feature/accounting",
+    storyRuns: [
+      {
+        story: { id: "ledger", title: "Story ledger" },
+        storyBranch: "story/accounting/ledger",
+        outcome: {
+          kind: "needs-human",
+          reason: "the implementer asks: Which currency should totals use?",
+        },
+      },
+      {
+        story: { id: "report", title: "Story report" },
+        storyBranch: "story/accounting/report",
+        outcome: { kind: "drained", summary: "Summed up a drain." },
+      },
+    ],
+  });
+});
+
+/** An agent runner on which the ledger story drains. */
+function ledgerDrains(): FakeAgentRunner {
+  return new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call.")),
+  });
+}
+
+/** A story whose sandbox opens and whose implementer ends this way. */
+function opens(implementer: AgentCallOutcome<ImplementerResult> | Error) {
+  return { kind: "opens", implementer } as const;
+}
+
+/** An implementer that is done, with one commit. */
+function done(summary: string): AgentCallOutcome<ImplementerResult> {
+  return {
+    kind: "returned",
+    result: { outcome: { kind: "done" }, criteria: [], summary },
+    commits: 1,
+  };
+}
+
+/** An implementer that asks a person a question. */
+function asks(question: string): AgentCallOutcome<ImplementerResult> {
+  return {
+    kind: "returned",
+    result: {
+      outcome: { kind: "needs-human", question },
+      criteria: [],
+      summary: "Stopped to ask.",
+    },
+    commits: 0,
+  };
+}
 
 /**
  * Drains the accounting feature. Unless the test gives its own, the tracker
