@@ -1,3 +1,7 @@
+import { execFile } from "node:child_process";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
 import {
   claudeCode,
   createSandbox,
@@ -17,6 +21,9 @@ import { parseTagged } from "./utils/parse-tagged.ts";
 // Story 08 makes each step's model a setting.
 const IMPLEMENTER_MODEL = "claude-opus-5-5";
 
+/** sandcastle's folder in the target repo, as info/exclude names it. */
+const SANDCASTLE_FOLDER = ".sandcastle/";
+
 /** The most of an error's message that a failed agent call's reason keeps. */
 const REASON_LENGTH = 300;
 
@@ -28,6 +35,7 @@ const REASON_LENGTH = 300;
 export class SandcastleAgentRunner implements AgentRunner {
   readonly #root: string;
   readonly #sandboxProvider: SandboxProviderFactory;
+  #excluded: Promise<void> | undefined;
 
   constructor({
     root,
@@ -44,6 +52,8 @@ export class SandcastleAgentRunner implements AgentRunner {
     readonly id: string;
     readonly branch: string;
   }): Promise<SandboxOpening> => {
+    this.#excluded ??= excludeSandcastleFolder(this.#root);
+    await this.#excluded;
     const sandbox = await createSandbox({
       branch: story.branch,
       cwd: this.#root,
@@ -59,6 +69,32 @@ export class SandcastleAgentRunner implements AgentRunner {
       },
     };
   };
+}
+
+/**
+ * Adds `.sandcastle/` to the target repo's info/exclude, unless it's there
+ * (ADR 0003). sandcastle keeps its worktrees, logs and patches in that
+ * folder, and keeps a worktree whose status isn't clean when it closes.
+ */
+async function excludeSandcastleFolder(root: string): Promise<void> {
+  const { stdout } = await promisify(execFile)(
+    "git",
+    ["rev-parse", "--git-path", "info/exclude"],
+    { cwd: root },
+  );
+  const file = path.resolve(root, stdout.trim());
+  await mkdir(path.dirname(file), { recursive: true });
+  const text = await readFile(file, "utf8").catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return "";
+    }
+    throw error;
+  });
+  if (text.split("\n").some((line) => line.trim() === SANDCASTLE_FOLDER)) {
+    return;
+  }
+  const newline = text === "" || text.endsWith("\n") ? "" : "\n";
+  await appendFile(file, `${newline}${SANDCASTLE_FOLDER}\n`);
 }
 
 async function runImplementer(

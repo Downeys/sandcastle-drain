@@ -1,5 +1,7 @@
 // The AgentRunner contract's suite (.claude/rules/testing.md): every agent
 // runner turns the same implementer's reply into the same outcome.
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 import type { AgentRunner } from "../../../src/application/contracts/agent-runner/agent-runner.ts";
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
@@ -7,6 +9,7 @@ import type { ImplementerInput } from "../../../src/application/contracts/agent-
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
+import type { SandboxProviderFactory } from "../../../src/infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
 import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
 import type { StubClaude } from "../../stub-claude/types/stub-claude.ts";
@@ -397,6 +400,75 @@ describe("SandcastleAgentRunner, at the edge", () => {
   );
 });
 
+describe("SandcastleAgentRunner, in the target repo", () => {
+  test.each([
+    ["has no info/exclude", undefined, ".sandcastle/\n"],
+    [
+      "ends its info/exclude without a newline",
+      "# mine\n*.log",
+      "# mine\n*.log\n.sandcastle/\n",
+    ],
+    [
+      "excludes .sandcastle/ already, on a CRLF line with spaces",
+      "# mine\r\n  .sandcastle/ \r\n",
+      "# mine\r\n  .sandcastle/ \r\n",
+    ],
+  ])(
+    "adds .sandcastle/ to info/exclude once, after what's there, when the repo %s",
+    async (_, before, after) => {
+      const { repo, stub, sandboxProvider } = await sandcastleRunner([]);
+      const exclude = await excludeFile(repo);
+      if (before === undefined) {
+        await rm(path.dirname(exclude), { recursive: true, force: true });
+      } else {
+        await writeFile(exclude, before);
+      }
+
+      // Two drains, each with a runner of its own.
+      const runners = [1, 2].map(
+        () => new SandcastleAgentRunner({ root: repo.path, sandboxProvider }),
+      );
+      for (const runner of runners) {
+        const opening = await runner.openSandbox({
+          id: "ledger",
+          branch: STORY_BRANCH,
+        });
+        if (opening.kind === "opened") await opening.sandbox.close();
+      }
+
+      expect(await readFile(exclude, "utf8")).toBe(after);
+      expect(await stub.invocations()).toEqual([]);
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "leaves the repo's status clean, and no worktree, once a story's sandbox closes",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [
+            {
+              message: "feat(ledger): record every agent call",
+              files: { "ledger.txt": "one line per agent call\n" },
+            },
+          ],
+          stream: [{ text: tagged(done) }],
+        },
+      ]);
+
+      await implementOnce(runner, input);
+
+      expect(await repo.git("status", "--porcelain")).toBe("");
+      expect(await repo.git("worktree", "list", "--porcelain")).not.toContain(
+        ".sandcastle",
+      );
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 const done = {
   outcome: "done",
   criteria: [criterion],
@@ -428,6 +500,7 @@ async function sandcastleRunner(calls: readonly ScriptedCall[]): Promise<{
   runner: SandcastleAgentRunner;
   repo: ScratchRepo;
   stub: StubClaude;
+  sandboxProvider: SandboxProviderFactory;
 }> {
   const repo = await createScratchRepo();
   await repo.git("branch", STORY_BRANCH, "main");
@@ -440,7 +513,18 @@ async function sandcastleRunner(calls: readonly ScriptedCall[]): Promise<{
     runner: new SandcastleAgentRunner({ root: repo.path, sandboxProvider }),
     repo,
     stub,
+    sandboxProvider,
   };
+}
+
+/** The repo's info/exclude, whose folder exists. */
+async function excludeFile(repo: ScratchRepo): Promise<string> {
+  const file = path.resolve(
+    repo.path,
+    await repo.git("rev-parse", "--git-path", "info/exclude"),
+  );
+  await mkdir(path.dirname(file), { recursive: true });
+  return file;
 }
 
 /** The prompt of the one agent call the stub answered. */
