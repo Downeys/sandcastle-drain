@@ -4,7 +4,14 @@
 import { drainFeature } from "./application/drain-feature/drain-feature.ts";
 import { HostGit } from "./infrastructure/host-git/host-git.ts";
 import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
+import { gitConfigEntries } from "./infrastructure/sandcastle-agent-runner/utils/git-config-entries.ts";
 import { runCli } from "./presentation/cli/cli.ts";
+
+// Host git keeps the CRs in the patches that sandcastle applies (ADR 0003).
+Object.assign(
+  process.env,
+  gitConfigEntries(process.env, { "am.keepcr": "true" }),
+);
 
 const tracker = new LocalTracker({ root: process.cwd() });
 const git = new HostGit({ root: process.cwd() });
