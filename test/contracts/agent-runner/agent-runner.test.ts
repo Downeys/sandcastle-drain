@@ -1,5 +1,6 @@
 // The AgentRunner contract's suite (.claude/rules/testing.md): every agent
 // runner turns the same implementer's reply into the same outcome.
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { claudeCode, createSandbox } from "@ai-hero/sandcastle";
@@ -11,12 +12,12 @@ import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/ag
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
-import type { SandboxProviderFactory } from "../../../src/infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
 import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
 import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
 import type { StubClaude } from "../../stub-claude/types/stub-claude.ts";
 import { createTestSandboxProvider } from "../../test-sandbox-provider/test-sandbox-provider.ts";
+import type { TestSandboxProvider } from "../../test-sandbox-provider/types/test-sandbox-provider.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
@@ -422,6 +423,141 @@ describe("SandcastleAgentRunner, at the edge", () => {
   );
 });
 
+describe("SandcastleAgentRunner, after each agent call", () => {
+  test(
+    "what the implementer leaves uncommitted is saved as a patch in the story run's logs, then discarded, and ignored files stay",
+    async () => {
+      const { runner, repo, sandboxProvider, logs } = await sandcastleRunner(
+        [
+          {
+            promptContains: LEDGER_STORY,
+            commits: [LEDGER_COMMIT],
+            uncommitted: { ...LEFTOVERS, [IGNORED]: "module.exports = 1;\n" },
+            stream: [{ text: tagged(done) }],
+          },
+        ],
+        { committed: { ".gitignore": "node_modules/\n" } },
+      );
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let ignoredStayed: boolean;
+      try {
+        await opening.sandbox.runImplementer(input);
+        ignoredStayed = existsSync(
+          path.join(sandboxProvider.root, "s", "ledger", "repo", IGNORED),
+        );
+      } finally {
+        await opening.sandbox.close();
+      }
+      const worktreeKept = (
+        await repo.git("worktree", "list", "--porcelain")
+      ).includes(".sandcastle");
+      const storyBranchChanges = await repo.git(
+        "diff",
+        "--name-only",
+        "main",
+        STORY_BRANCH,
+      );
+
+      // The patch puts the leftovers back, byte for byte, on the story branch.
+      const tree = path.join(await tempFolder("drain-apply-"), "tree");
+      await repo.git(
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        tree,
+        STORY_BRANCH,
+      );
+      await repo.git(
+        "-C",
+        tree,
+        "apply",
+        path.join(logs, "ledger", "1-implementer.uncommitted.patch"),
+      );
+      expect({
+        ignoredStayed,
+        worktreeKept,
+        storyBranchChanges,
+        applied: await base64Files(tree, Object.keys(LEFTOVERS)),
+        ignoredApplied: existsSync(path.join(tree, IGNORED)),
+      }).toEqual({
+        ignoredStayed: true,
+        worktreeKept: false,
+        storyBranchChanges: "ledger.txt",
+        applied: Object.fromEntries(
+          Object.entries(LEFTOVERS).map(([file, content]) => [
+            file,
+            typeof content === "string"
+              ? Buffer.from(content).toString("base64")
+              : content.base64,
+          ]),
+        ),
+        ignoredApplied: false,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a second agent call in the sandbox brings its commit home, after the first left work uncommitted",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [LEDGER_COMMIT],
+          uncommitted: LEFTOVERS,
+          stream: [{ text: tagged(done) }],
+        },
+        {
+          promptContains: LEDGER_STORY,
+          matchesBefore: 1,
+          commits: [
+            {
+              message: "feat(ledger): sum the ledger",
+              files: { "total.txt": "one total\n" },
+            },
+          ],
+          stream: [{ text: tagged(done) }],
+        },
+      ]);
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let second: AgentCallOutcome<ImplementerResult>;
+      try {
+        await opening.sandbox.runImplementer(input);
+        second = await opening.sandbox.runImplementer(input);
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect({
+        second: second.kind === "returned" && second.commits,
+        storyBranchChanges: await repo.git(
+          "diff",
+          "--name-only",
+          "main",
+          STORY_BRANCH,
+        ),
+        worktreeKept: (
+          await repo.git("worktree", "list", "--porcelain")
+        ).includes(".sandcastle"),
+      }).toEqual({
+        second: 1,
+        storyBranchChanges: "ledger.txt\ntotal.txt",
+        worktreeKept: false,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 describe("SandcastleAgentRunner, in the target repo", () => {
   test.each([
     [
@@ -583,6 +719,31 @@ describe("drain's agent-call wrapper, through sandcastle", () => {
   );
 });
 
+/** The commit the ledger story's implementer makes, in most tests. */
+const LEDGER_COMMIT = {
+  message: "feat(ledger): record every agent call",
+  files: { "ledger.txt": "one line per agent call\n" },
+};
+
+/**
+ * What an implementer leaves uncommitted: an edit to a tracked file, with
+ * CRLF, a new text file, a binary file with NULs, and Latin-1 text.
+ */
+const LEFTOVERS = {
+  "README.md": "# Scratch repo\r\nEdited, with CRLF.\r\n",
+  "notes/todo.txt": "Left behind.\n",
+  "data/blob.bin": {
+    base64: Buffer.from([0x00, 0x01, 0xfe, 0xff, 0x00]).toString("base64"),
+  },
+  // "café\n" in Latin-1, which isn't valid UTF-8.
+  "notes/latin1.txt": {
+    base64: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]).toString("base64"),
+  },
+} as const;
+
+/** A file that the target repo's .gitignore ignores, in tests that commit one. */
+const IGNORED = "node_modules/pkg/index.js";
+
 const done = {
   outcome: "done",
   criteria: [criterion],
@@ -612,16 +773,31 @@ async function implementOnce(
  */
 async function sandcastleRunner(
   calls: readonly ScriptedCall[],
-  { onExec }: { readonly onExec?: (command: string) => void } = {},
+  {
+    onExec,
+    committed = {},
+  }: {
+    readonly onExec?: (command: string) => void;
+    /** Files committed on main before the story branch is cut from it. */
+    readonly committed?: Readonly<Record<string, string>>;
+  } = {},
 ): Promise<{
   runner: SandcastleAgentRunner;
   repo: ScratchRepo;
   stub: StubClaude;
-  sandboxProvider: SandboxProviderFactory;
+  sandboxProvider: TestSandboxProvider;
   /** The drain's logs folder, in the repo as a real drain's is. */
   logs: string;
 }> {
   const repo = await createScratchRepo();
+  const files = Object.entries(committed);
+  for (const [file, content] of files) {
+    await writeFile(path.join(repo.path, file), content);
+  }
+  if (files.length > 0) {
+    await repo.git("add", "--", ...files.map(([file]) => file));
+    await repo.git("commit", "--quiet", "--message", "chore: arrange main");
+  }
   await repo.git("branch", STORY_BRANCH, "main");
   const stub = await installStubClaude({ calls });
   const sandboxProvider = await createTestSandboxProvider({
@@ -651,6 +827,21 @@ async function excludeFile(repo: ScratchRepo): Promise<string> {
   );
   await mkdir(path.dirname(file), { recursive: true });
   return file;
+}
+
+/** Each file's bytes in base64, by its POSIX path in the folder. */
+async function base64Files(
+  folder: string,
+  files: readonly string[],
+): Promise<Record<string, string>> {
+  return Object.fromEntries(
+    await Promise.all(
+      files.map(async (file): Promise<[string, string]> => [
+        file,
+        (await readFile(path.join(folder, file))).toString("base64"),
+      ]),
+    ),
+  );
 }
 
 /** The prompt of the one agent call the stub answered. */

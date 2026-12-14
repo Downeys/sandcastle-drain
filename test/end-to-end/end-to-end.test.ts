@@ -2,7 +2,7 @@
 // feature in a scratch repo through real sandcastle and host git, with the
 // stub `claude` and the test sandbox provider. Each story of the walking
 // skeleton extends it.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vitest";
@@ -55,6 +55,9 @@ test(
               },
             },
           ],
+          // Work the implementer didn't commit, which drain keeps in the
+          // story run's logs and off the feature branch.
+          uncommitted: { "scratch.txt": "Scratch work.\n" },
           stream: [
             {
               text: result({
@@ -149,7 +152,35 @@ test(
     )?.prompt;
     expect(reportPrompt).toContain(LEDGER_SUMMARY);
 
+    // The story run's logs hold what the implementer left uncommitted, in
+    // the drain's folder, named for the time it started.
+    const runs = path.join(repo.path, ".sandcastle-drain", "runs");
+    const drains = await readdir(runs);
+    expect(drains).toEqual([
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
+    ]);
+    const leftovers = await readFile(
+      path.join(
+        runs,
+        drains[0] ?? "",
+        "ledger",
+        "1-implementer.uncommitted.patch",
+      ),
+      "utf8",
+    );
+    expect(leftovers).toContain("diff --git a/scratch.txt b/scratch.txt");
+    expect(leftovers).toContain("+Scratch work.");
+    expect(
+      await repo.git(
+        "ls-tree",
+        "--name-only",
+        "feature/accounting",
+        "scratch.txt",
+      ),
+    ).toBe("");
+
     expect(await excluded(repo)).toContain(".sandcastle/");
+    expect(await excluded(repo)).toContain(".sandcastle-drain/runs/");
     expect(await repo.git("worktree", "list", "--porcelain")).not.toContain(
       ".sandcastle",
     );

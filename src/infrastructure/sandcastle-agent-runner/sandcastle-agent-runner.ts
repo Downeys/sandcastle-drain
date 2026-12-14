@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
   claudeCode,
   createSandbox,
+  type AgentProvider,
   type Sandbox,
   type SandboxRunResult,
 } from "@ai-hero/sandcastle";
@@ -12,13 +13,16 @@ import type { AgentRunner } from "../../application/contracts/agent-runner/agent
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { Step } from "../../domain/drain-event/types/step.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
+import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
 import { RUNS_FOLDER } from "./constants/runs-folder.ts";
 import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts";
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { asAgentCall } from "./utils/as-agent-call.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
+import { withCleanTree } from "./utils/with-clean-tree.ts";
 
 // Story 08 makes each step's model a setting.
 const IMPLEMENTER_MODEL = "claude-opus-5-5";
@@ -33,6 +37,30 @@ const EXCLUDED_FOLDERS = [".sandcastle/", `${RUNS_FOLDER}/`];
 const REASON_LENGTH = 300;
 
 /**
+ * Prints the patch that drain's clean-tree wrapper saved in the sandbox, in
+ * base64, and removes it. Providers decode a command's output as UTF-8, and
+ * base64 keeps a patch's bytes exact. Plain `base64`, since macOS's has no
+ * `-w`, and Node skips the line breaks.
+ */
+const COLLECT_LEFTOVERS = `drain_patch="$(git rev-parse --absolute-git-dir)/${LEFTOVERS_FILE}" || exit 1
+if [ -f "$drain_patch" ]; then base64 < "$drain_patch" && rm -f "$drain_patch"; fi`;
+
+/** A story's open sandbox, and what the runner keeps about it. */
+type OpenSandbox = {
+  readonly sandbox: Sandbox;
+  /** The story run's logs folder. */
+  readonly logs: string;
+  /** How many agent calls the sandbox has run so far. */
+  calls: number;
+};
+
+/** What an agent call came to, before drain reads its result. */
+type AgentCall =
+  | { readonly kind: "ran"; readonly run: SandboxRunResult }
+  | { readonly kind: "failed"; readonly reason: string }
+  | { readonly kind: "out-of-step"; readonly reason: string };
+
+/**
  * Runs a story's agents through sandcastle (ADR 0001), each story in a
  * sandbox of its own, which sandcastle opens on a host worktree of the story
  * branch in the target repo's `.sandcastle/worktrees/`.
@@ -40,11 +68,13 @@ const REASON_LENGTH = 300;
 export class SandcastleAgentRunner implements AgentRunner {
   readonly #root: string;
   readonly #sandboxProvider: SandboxProviderFactory;
+  readonly #logs: string;
   #excluded: Promise<void> | undefined;
 
   constructor({
     root,
     sandboxProvider,
+    logs,
   }: {
     readonly root: string;
     readonly sandboxProvider: SandboxProviderFactory;
@@ -56,6 +86,7 @@ export class SandcastleAgentRunner implements AgentRunner {
   }) {
     this.#root = root;
     this.#sandboxProvider = sandboxProvider;
+    this.#logs = logs;
   }
 
   readonly openSandbox = async (story: {
@@ -82,10 +113,15 @@ export class SandcastleAgentRunner implements AgentRunner {
       }
       throw error;
     }
+    const open: OpenSandbox = {
+      sandbox,
+      logs: path.join(this.#logs, story.id),
+      calls: 0,
+    };
     return {
       kind: "opened",
       sandbox: {
-        runImplementer: (input) => runImplementer(sandbox, input),
+        runImplementer: (input) => runImplementer(open, input),
         close: async () => {
           await sandbox.close();
         },
@@ -128,25 +164,19 @@ async function excludeFolders(
 }
 
 async function runImplementer(
-  sandbox: Sandbox,
+  open: OpenSandbox,
   input: ImplementerInput,
 ): Promise<AgentCallOutcome<ImplementerResult>> {
   // An inline prompt reaches the agent as it is. A prompt file would have
   // sandcastle fill {{KEY}}s and run !`commands` in the story's text.
   const prompt = await implementerPrompt(input);
-  let run: SandboxRunResult;
-  try {
-    run = await sandbox.run({
-      agent: asAgentCall(claudeCode(IMPLEMENTER_MODEL)),
-      prompt,
-      name: "implementer",
-    });
-  } catch (error) {
-    if (isTagged(error, ["AgentError", "AgentIdleTimeoutError"])) {
-      return { kind: "failed", reason: oneLine(error.message) };
-    }
-    throw error;
-  }
+  const call = await agentCall(open, {
+    agent: asAgentCall(withCleanTree(claudeCode(IMPLEMENTER_MODEL))),
+    prompt,
+    step: "implementer",
+  });
+  if (call.kind !== "ran") return call;
+  const { run } = call;
 
   const parsed = parseTagged(
     run.stdout,
@@ -173,6 +203,62 @@ async function runImplementer(
         `A tagged result of an unknown kind: ${JSON.stringify(parsed satisfies never)}`,
       );
   }
+}
+
+/**
+ * Runs one agent call in the story's sandbox, and saves what the agent left
+ * uncommitted in the story run's logs, as `<n>-<step>.uncommitted.patch`.
+ * The agent must be wrapped in `withCleanTree`.
+ */
+async function agentCall(
+  open: OpenSandbox,
+  {
+    agent,
+    prompt,
+    step,
+  }: {
+    readonly agent: AgentProvider;
+    readonly prompt: string;
+    readonly step: Step;
+  },
+): Promise<AgentCall> {
+  open.calls += 1;
+  const call = `${open.calls}-${step}`;
+  let outcome: AgentCall;
+  try {
+    outcome = {
+      kind: "ran",
+      run: await open.sandbox.run({ agent, prompt, name: step }),
+    };
+  } catch (error) {
+    if (!isTagged(error, ["AgentError", "AgentIdleTimeoutError"])) throw error;
+    outcome = { kind: "failed", reason: oneLine(error.message) };
+  }
+  // Right away, before a later run can overwrite the patch.
+  await collectLeftovers(open, `${call}.uncommitted.patch`);
+  return outcome;
+}
+
+/**
+ * Moves the patch that drain's clean-tree wrapper saved in the sandbox to
+ * this file in the story run's logs, if the agent left anything uncommitted.
+ * Throws if the sandbox can't hand it over.
+ */
+async function collectLeftovers(
+  open: OpenSandbox,
+  file: string,
+): Promise<void> {
+  const { stdout, stderr, exitCode } =
+    await open.sandbox.exec(COLLECT_LEFTOVERS);
+  if (exitCode !== 0) {
+    throw new Error(
+      `drain couldn't collect what an agent left uncommitted in its sandbox: ${oneLine(stderr)}`,
+    );
+  }
+  const patch = Buffer.from(stdout, "base64");
+  if (patch.length === 0) return;
+  await mkdir(open.logs, { recursive: true });
+  await writeFile(path.join(open.logs, file), patch);
 }
 
 /**
