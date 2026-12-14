@@ -9,6 +9,7 @@ import type { StubClaude } from "../stub-claude/types/stub-claude.ts";
 import type { ScratchRepo } from "../types/scratch-repo.ts";
 import { createScratchRepo } from "../utils/scratch-repo.ts";
 import { shellQuote } from "../utils/shell-quote.ts";
+import { tempFolder } from "../utils/temp-folder.ts";
 import { createTestSandboxProvider } from "./test-sandbox-provider.ts";
 import type { TestSandboxProvider } from "./types/test-sandbox-provider.ts";
 
@@ -204,7 +205,10 @@ test(
   async () => {
     const repo = await createScratchRepo();
     const stub = await installStubClaude({ calls: [] });
-    const provider = await createTestSandboxProvider({ stub });
+    const provider = await createTestSandboxProvider({
+      root: await tempFolder("drain-root-"),
+      stubBinDir: stub.binDir,
+    });
     const open = (story: string) =>
       createSandbox({
         branch: `story/walking-skeleton/${story}`,
@@ -324,7 +328,10 @@ async function openStorySandbox(script: Script): Promise<{
 }> {
   const repo = await createScratchRepo();
   const stub = await installStubClaude(script);
-  const provider = await createTestSandboxProvider({ stub });
+  const provider = await createTestSandboxProvider({
+    root: await tempFolder("drain-root-"),
+    stubBinDir: stub.binDir,
+  });
 
   const sandbox = await createSandbox({
     branch: STORY_BRANCH,
