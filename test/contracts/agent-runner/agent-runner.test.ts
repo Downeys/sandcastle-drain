@@ -35,6 +35,11 @@ type Scenario = {
     /** Whether its `result` event reports an error. */
     readonly isError?: boolean;
   };
+  /**
+   * Whether the story branch on the host has a change, once the sandbox
+   * opens, that stops the implementer's first commit from reaching it.
+   */
+  readonly hostConflicts?: boolean;
   /** What a runner that runs no implementer gives in its place. */
   readonly outcome: AgentCallOutcome<ImplementerResult>;
   /** The outcome every runner gives, where it may differ in its details. */
@@ -63,8 +68,8 @@ const implementations: readonly Implementation[] = [
   },
   {
     name: "SandcastleAgentRunner",
-    arrange: async ({ implementer }) => {
-      const { runner } = await sandcastleRunner([
+    arrange: async ({ implementer, hostConflicts }) => {
+      const { runner, repo } = await sandcastleRunner([
         {
           promptContains: LEDGER_STORY,
           commits: Array.from({ length: implementer.commits }, (_, index) => ({
@@ -80,7 +85,9 @@ const implementations: readonly Implementation[] = [
             : { exitCode: implementer.exitCode }),
         },
       ]);
-      return runner;
+      return hostConflicts === true
+        ? withHostChange(runner, repo, "untracked")
+        : runner;
     },
   },
 ];
@@ -259,6 +266,24 @@ const scenarios: readonly Scenario[] = [
       kind: "failed",
       reason: textContaining("API Error: 500 Internal server error"),
     },
+  },
+  {
+    name: "leaves the host out of step",
+    implementer: {
+      reply: tagged({
+        outcome: "done",
+        criteria: [criterion],
+        summary: "Each agent call appends a line to ledger-1.txt.",
+      }),
+      commits: 1,
+    },
+    hostConflicts: true,
+    outcome: {
+      kind: "out-of-step",
+      reason:
+        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox. The sandbox's commits since it opened are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
+    },
+    expected: { kind: "out-of-step", reason: anyText },
   },
 ];
 
@@ -609,6 +634,84 @@ describe("SandcastleAgentRunner, after a failed agent call", () => {
   );
 });
 
+describe("SandcastleAgentRunner, when the host is out of step", () => {
+  test(
+    "the sandbox's commits are saved as a patch series in the story run's logs, which the reason names",
+    async () => {
+      const { runner, repo, logs } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [STEP_1],
+          stream: [{ text: tagged(done) }],
+        },
+      ]);
+
+      const call = await implementOnce(
+        withHostChange(runner, repo, "untracked"),
+        input,
+      );
+
+      const series = path.join(
+        logs,
+        "ledger",
+        "1-implementer.sandbox-commits.patch",
+      );
+      expect(call).toEqual({
+        kind: "out-of-step",
+        reason: textContaining(path.relative(repo.path, series)),
+      });
+      const text = await readFile(series, "utf8");
+      expect(text).toContain(STEP_1.message);
+      expect(text).toContain("diff --git a/ledger-1.txt b/ledger-1.txt");
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a failed call whose commits can't be brought back leaves the host out of step",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [STEP_1],
+          stream: [{ text: "Interrupted." }],
+          exitCode: 1,
+        },
+      ]);
+
+      const call = await implementOnce(
+        withHostChange(runner, repo, "untracked"),
+        input,
+      );
+
+      expect(call).toEqual({ kind: "out-of-step", reason: anyText });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a commit on the story branch on the host that the sandbox never saw leaves the host out of step, and stops nothing",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [STEP_1],
+          stream: [{ text: tagged(done) }],
+        },
+      ]);
+
+      // sandcastle's sync then fails with an error of its own.
+      const call = await implementOnce(
+        withHostChange(runner, repo, "committed"),
+        input,
+      );
+
+      expect(call).toEqual({ kind: "out-of-step", reason: anyText });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 describe("SandcastleAgentRunner, in the target repo", () => {
   test.each([
     [
@@ -776,6 +879,12 @@ const LEDGER_COMMIT = {
   files: { "ledger.txt": "one line per agent call\n" },
 };
 
+/** The first commit the shared suite's implementer makes. */
+const STEP_1 = {
+  message: "feat(ledger): step 1",
+  files: { "ledger-1.txt": "step 1\n" },
+};
+
 /**
  * What an implementer leaves uncommitted: an edit to a tracked file, with
  * CRLF, a new text file, a binary file with NULs, and Latin-1 text.
@@ -868,6 +977,56 @@ async function sandcastleRunner(
     sandboxProvider,
     logs,
   };
+}
+
+/**
+ * A runner whose sandboxes open with a change in sandcastle's host worktree
+ * of the story branch: an untracked `ledger-1.txt` unlike the implementer's,
+ * so that `git am` can't apply the implementer's first commit, or that file
+ * committed, which the sandbox never sees.
+ */
+function withHostChange(
+  runner: AgentRunner,
+  repo: ScratchRepo,
+  change: "untracked" | "committed",
+): AgentRunner {
+  return {
+    openSandbox: async (story) => {
+      const opening = await runner.openSandbox(story);
+      if (opening.kind !== "opened") return opening;
+      const worktree = await worktreeOf(repo, story.branch);
+      await writeFile(path.join(worktree, "ledger-1.txt"), "The host's own.\n");
+      if (change === "committed") {
+        await repo.git("-C", worktree, "add", "ledger-1.txt");
+        await repo.git(
+          "-C",
+          worktree,
+          "commit",
+          "--quiet",
+          "--message",
+          "chore: change the story branch on the host",
+        );
+      }
+      return opening;
+    },
+  };
+}
+
+/** The folder of the worktree that has the branch checked out. */
+async function worktreeOf(repo: ScratchRepo, branch: string): Promise<string> {
+  const worktrees = (await repo.git("worktree", "list", "--porcelain")).split(
+    /\r?\n\r?\n/u,
+  );
+  const lines = worktrees
+    .map((worktree) => worktree.split(/\r?\n/u))
+    .find((each) => each.includes(`branch refs/heads/${branch}`));
+  const folder = lines
+    ?.find((line) => line.startsWith("worktree "))
+    ?.slice("worktree ".length);
+  if (folder === undefined) {
+    throw new Error(`No worktree has ${branch} checked out.`);
+  }
+  return folder;
 }
 
 /** The repo's info/exclude, whose folder exists. */

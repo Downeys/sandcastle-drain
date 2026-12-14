@@ -314,6 +314,33 @@ test("lands a drained story on the feature branch as one squash commit, and noth
   });
 });
 
+test("a story whose sandbox ended out of step with the host needs a human, and lands nothing", async () => {
+  const git = new FakeGit();
+  const tip = git.tipOf("main");
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens({
+      kind: "out-of-step",
+      reason:
+        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+    }),
+  });
+
+  const result = await drain({ git, agentRunner });
+
+  expect(git.tipOf("feature/accounting")).toBe(tip);
+  expect(result).toMatchObject({
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "the implementer's work isn't all on the host: the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+        },
+      },
+    ],
+  });
+});
+
 test("a story whose feature branch moved while it ran needs a human, and lands nothing", async () => {
   const git = new FakeGit();
   let moved: string | undefined;

@@ -46,9 +46,21 @@ const REASON_LENGTH = 300;
 const COLLECT_LEFTOVERS = `drain_patch="$(git rev-parse --absolute-git-dir)/${LEFTOVERS_FILE}" || exit 1
 if [ -f "$drain_patch" ]; then base64 < "$drain_patch" && rm -f "$drain_patch"; fi`;
 
+/** sandcastle's errors for a sync to the host that failed. */
+const SYNC_ERRORS = ["SyncError", "SyncOutPathError"];
+
+/** How many characters of a tree's id a reason gives. */
+const SHORT_ID = 7;
+
 /** A story's open sandbox, and what the runner keeps about it. */
 type OpenSandbox = {
   readonly sandbox: Sandbox;
+  /** The target repo. */
+  readonly root: string;
+  /** The story branch. */
+  readonly branch: string;
+  /** The commit at `HEAD` in the sandbox when it opened. */
+  readonly openingHead: string;
   /** The story run's logs folder. */
   readonly logs: string;
   /** How many agent calls the sandbox has run so far. */
@@ -116,6 +128,9 @@ export class SandcastleAgentRunner implements AgentRunner {
     }
     const open: OpenSandbox = {
       sandbox,
+      root: this.#root,
+      branch: story.branch,
+      openingHead: await headOf(sandbox),
       logs: path.join(this.#logs, story.id),
       calls: 0,
     };
@@ -207,12 +222,19 @@ async function runImplementer(
 }
 
 /**
- * Runs one agent call in the story's sandbox, and saves what the agent left
- * uncommitted in the story run's logs, as `<n>-<step>.uncommitted.patch`.
- * The agent must be wrapped in `withCleanTree`.
+ * Runs one agent call in the story's sandbox, and checks that the story
+ * branch on the host then holds what the sandbox holds (ADR 0003). The agent
+ * must be wrapped in `withCleanTree`.
  *
- * sandcastle brings commits back only after a call succeeds, so after a call
- * that fails, a run that does nothing brings them back.
+ * 1. What the agent left uncommitted goes in the story run's logs, as
+ *    `<n>-<step>.uncommitted.patch`.
+ * 2. sandcastle brings commits back only after a call succeeds, so after a
+ *    call that fails, a run that does nothing brings them back.
+ * 3. The tree of the story branch on the host must match the tree at `HEAD`
+ *    in the sandbox. sandcastle's sync can fail without an error.
+ * 4. If the host is out of step, the sandbox's commits since it opened go in
+ *    the logs as `<n>-<step>.sandbox-commits.patch`, and the reason names
+ *    that file. Out of step wins over the call's own outcome.
  */
 async function agentCall(
   open: OpenSandbox,
@@ -235,22 +257,174 @@ async function agentCall(
       run: await open.sandbox.run({ agent, prompt, name: step }),
     };
   } catch (error) {
-    if (!isTagged(error, ["AgentError", "AgentIdleTimeoutError"])) throw error;
-    outcome = { kind: "failed", reason: oneLine(error.message) };
+    if (isTagged(error, ["AgentError", "AgentIdleTimeoutError"])) {
+      outcome = { kind: "failed", reason: oneLine(error.message) };
+    } else if (isTagged(error, SYNC_ERRORS)) {
+      outcome = { kind: "out-of-step", reason: syncFailure(error) };
+    } else {
+      throw error;
+    }
   }
   // Right away, before a later run can overwrite the patch.
   await collectLeftovers(open, `${call}.uncommitted.patch`);
   if (outcome.kind === "failed") {
+    const failure = await bringBack(open);
+    // Files changed after the failed call's own clean-up, such as by a
+    // process it left running, are saved apart.
+    await collectLeftovers(open, `${call}.bring-back.uncommitted.patch`);
+    if (failure !== undefined) {
+      outcome = { kind: "out-of-step", reason: failure };
+    }
+  }
+  if (outcome.kind !== "out-of-step") {
+    const mismatch = await treeMismatch(open);
+    if (mismatch !== undefined) {
+      outcome = { kind: "out-of-step", reason: mismatch };
+    }
+  }
+  if (outcome.kind === "out-of-step") {
+    const saved = await saveSandboxCommits(
+      open,
+      `${call}.sandbox-commits.patch`,
+    );
+    return { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` };
+  }
+  return outcome;
+}
+
+/**
+ * Brings a failed call's commits back with a run that does nothing, and
+ * returns why the host is out of step if that run fails.
+ */
+async function bringBack(open: OpenSandbox): Promise<string | undefined> {
+  try {
     await open.sandbox.run({
       agent: withCleanTree(BRING_BACK_AGENT),
       prompt: "",
       name: "bring-back",
     });
-    // Files changed after the failed call's own clean-up, such as by a
-    // process it left running, are saved apart.
-    await collectLeftovers(open, `${call}.bring-back.uncommitted.patch`);
+    return undefined;
+  } catch (error) {
+    if (isTagged(error, SYNC_ERRORS)) return syncFailure(error);
+    // Its clean-up failed, so sandcastle didn't sync.
+    if (isTagged(error, ["AgentError"])) {
+      return `the run that brings commits back failed: ${oneLine(error.message)}`;
+    }
+    throw error;
   }
-  return outcome;
+}
+
+/** A failed sync of sandcastle's, by its error's first line. */
+function syncFailure(error: Error): string {
+  return `sandcastle's sync failed: ${oneLine(error.message.split("\n", 1)[0] ?? "")}`;
+}
+
+/**
+ * How the story branch on the host differs from `HEAD` in the sandbox, if
+ * their trees differ or the branch is gone.
+ */
+async function treeMismatch(open: OpenSandbox): Promise<string | undefined> {
+  const host = await hostTree(open.root, open.branch);
+  if (host === undefined) return "the story branch is gone from the host";
+  const sandbox = await mustExec(
+    open.sandbox,
+    "git rev-parse --verify 'HEAD^{tree}'",
+    "read the tree at HEAD in the sandbox",
+  );
+  const sandboxTree = sandbox.trim();
+  if (host === sandboxTree) return undefined;
+  return `the story branch's tree is ${host.slice(0, SHORT_ID)} on the host and ${sandboxTree.slice(0, SHORT_ID)} in the sandbox`;
+}
+
+/** The tree of a branch on the host, or undefined if there's no such branch. */
+async function hostTree(
+  root: string,
+  branch: string,
+): Promise<string | undefined> {
+  try {
+    const { stdout } = await promisify(execFile)(
+      "git",
+      ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{tree}`],
+      { cwd: root },
+    );
+    return stdout.trim();
+  } catch (error) {
+    // --verify --quiet exits 1, and says nothing, for a ref that's missing.
+    if (error instanceof Error && "code" in error && error.code === 1) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Saves the sandbox's commits since it opened, as a `git format-patch`
+ * series in this file in the story run's logs. Returns a sentence that names
+ * the file relative to the target repo, or says there were no commits.
+ */
+async function saveSandboxCommits(
+  open: OpenSandbox,
+  file: string,
+): Promise<string> {
+  const series = Buffer.from(
+    await mustExec(
+      open.sandbox,
+      saveCommitsCommand(open.openingHead),
+      "save its commits",
+    ),
+    "base64",
+  );
+  if (series.length === 0) return "The sandbox made no commits since it opened";
+  await mkdir(open.logs, { recursive: true });
+  const saved = path.join(open.logs, file);
+  await writeFile(saved, series);
+  return `The sandbox's commits since it opened are in ${path.relative(open.root, saved)}`;
+}
+
+/**
+ * Prints the sandbox's commits since `from`, as a `git format-patch` series,
+ * in base64. The series goes to a file in the git dir first, since a pipe
+ * would hide format-patch's exit status.
+ */
+function saveCommitsCommand(from: string): string {
+  return `drain_git_dir="$(git rev-parse --absolute-git-dir)" || exit 1
+drain_series="$drain_git_dir/drain-sandbox-commits.patch"
+if ! git format-patch --stdout ${from}..HEAD > "$drain_series"; then rm -f "$drain_series"; exit 1; fi
+base64 < "$drain_series"
+drain_status=$?
+rm -f "$drain_series"
+exit "$drain_status"`;
+}
+
+/** The commit at `HEAD` in a sandbox that just opened. */
+async function headOf(sandbox: Sandbox): Promise<string> {
+  const head = (
+    await mustExec(sandbox, "git rev-parse HEAD", "read its HEAD")
+  ).trim();
+  if (!/^[0-9a-f]{40,64}$/u.test(head)) {
+    throw new Error(
+      `drain read a HEAD that's no commit id in its sandbox: ${head}`,
+    );
+  }
+  return head;
+}
+
+/**
+ * A sandbox command's output. Throws if the command fails, since the sandbox
+ * is then broken.
+ */
+async function mustExec(
+  sandbox: Sandbox,
+  command: string,
+  purpose: string,
+): Promise<string> {
+  const { stdout, stderr, exitCode } = await sandbox.exec(command);
+  if (exitCode !== 0) {
+    throw new Error(
+      `drain couldn't ${purpose} in its sandbox: ${oneLine(stderr)}`,
+    );
+  }
+  return stdout;
 }
 
 /**
@@ -262,14 +436,14 @@ async function collectLeftovers(
   open: OpenSandbox,
   file: string,
 ): Promise<void> {
-  const { stdout, stderr, exitCode } =
-    await open.sandbox.exec(COLLECT_LEFTOVERS);
-  if (exitCode !== 0) {
-    throw new Error(
-      `drain couldn't collect what an agent left uncommitted in its sandbox: ${oneLine(stderr)}`,
-    );
-  }
-  const patch = Buffer.from(stdout, "base64");
+  const patch = Buffer.from(
+    await mustExec(
+      open.sandbox,
+      COLLECT_LEFTOVERS,
+      "collect what an agent left uncommitted",
+    ),
+    "base64",
+  );
   if (patch.length === 0) return;
   await mkdir(open.logs, { recursive: true });
   await writeFile(path.join(open.logs, file), patch);

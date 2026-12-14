@@ -6,7 +6,9 @@ import type { ImplementerInput } from "./implementer-input.ts";
 export type StorySandbox = {
   /**
    * Runs the implementer on the story, and reads its structured result. Its
-   * commits reach the story branch on the host.
+   * commits reach the story branch on the host, even when the call fails.
+   * When they can't, and the host no longer holds what the sandbox holds,
+   * the outcome is `out-of-step`, whatever the call came to.
    */
   readonly runImplementer: (
     input: ImplementerInput,
