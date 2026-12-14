@@ -1,5 +1,6 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { AGENT_CALL_MARKER } from "../constants/agent-call-marker.ts";
+import { singleQuoted } from "./single-quoted.ts";
 
 /** A name the shell can export, as sandcastle's own check for `env` has it. */
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -41,9 +42,4 @@ export function asAgentCall(
       };
     },
   };
-}
-
-/** A value as one sh word, which the shell takes as it is. */
-function singleQuoted(value: string): string {
-  return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }

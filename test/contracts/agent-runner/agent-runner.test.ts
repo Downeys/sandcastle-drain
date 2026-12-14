@@ -5,6 +5,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { claudeCode, createSandbox } from "@ai-hero/sandcastle";
 import { describe, expect, onTestFinished, test } from "vitest";
+import * as z from "zod";
 import type { AgentRunner } from "../../../src/application/contracts/agent-runner/agent-runner.ts";
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
@@ -12,6 +13,8 @@ import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/ag
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../src/domain/step-settings/step-settings.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
+import { COMPACT_INSTRUCTIONS } from "../../../src/infrastructure/sandcastle-agent-runner/constants/compact-instructions.ts";
+import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
@@ -1106,6 +1109,103 @@ describe("SandcastleAgentRunner, when a sandbox won't open", () => {
   );
 });
 
+describe("SandcastleAgentRunner, with a step's settings", () => {
+  test(
+    "passes the step's model, effort, limits and compaction window, with the PreCompact hook, on the implementer's agent call and on its result retry",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
+          stream: [{ text: "I'm done." }],
+        },
+        { promptContains: RETRY_TEXT, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementAndRetry(runner, 1, {
+        model: "claude-stub-5",
+        effort: "max",
+        maxTurns: 40,
+        maxBudgetUsd: 2.5,
+        compactAt: 250_000,
+      });
+
+      const passed = {
+        model: "claude-stub-5",
+        effort: "max",
+        maxTurns: "40",
+        maxBudgetUsd: "2.5",
+        settings: {
+          autoCompactWindow: 250_000,
+          hooks: {
+            PreCompact: [
+              { hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] },
+            ],
+          },
+        },
+      };
+      expect(
+        (await stub.invocations()).map(({ args }) => stepFlags(args)),
+      ).toEqual([passed, passed]);
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "passes no turn limit or budget for a step that sets neither",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementOnce(runner, input, {
+        model: "claude-stub-5",
+        effort: "low",
+        compactAt: 100_000,
+      });
+
+      const [invocation] = await stub.invocations();
+      const args = invocation?.args ?? [];
+      expect({
+        maxTurns: args.includes("--max-turns"),
+        maxBudgetUsd: args.includes("--max-budget-usd"),
+        effort: flagValue(args, "--effort"),
+      }).toEqual({ maxTurns: false, maxBudgetUsd: false, effort: "low" });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the PreCompact hook prints the compaction instructions in the sandbox's shell",
+    async () => {
+      const { runner, repo, stub, sandboxProvider } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+      await implementOnce(runner, input);
+      const [invocation] = await stub.invocations();
+      const command = HOOKED.parse(stepFlags(invocation?.args ?? []).settings)
+        .hooks.PreCompact[0].hooks[0].command;
+      const sandbox = await createSandbox({
+        branch: STORY_BRANCH,
+        cwd: repo.path,
+        sandbox: sandboxProvider.forStory("ledger"),
+      });
+      // Registered after the temp folders, so it runs before they are removed.
+      onTestFinished(async () => {
+        await sandbox.close();
+      });
+
+      const { stdout, exitCode } = await sandbox.exec(command);
+
+      expect({ stdout, exitCode }).toEqual({
+        stdout: `${COMPACT_INSTRUCTIONS}\n`,
+        exitCode: 0,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 describe("drain's agent-call wrapper, through sandcastle", () => {
   test(
     "an agent call's variables reach the agent as they were given",
@@ -1238,6 +1338,29 @@ async function implementAndRetry(
   } finally {
     await opening.sandbox.close();
   }
+}
+
+/** The shape of `--settings` that holds a single `PreCompact` hook. */
+const HOOKED = z.object({
+  hooks: z.object({
+    PreCompact: z.tuple([
+      z.object({ hooks: z.tuple([z.object({ command: z.string() })]) }),
+    ]),
+  }),
+});
+
+/** The flags of an agent call's command line that its step's settings set. */
+function stepFlags(args: readonly string[]) {
+  const settings = flagValue(args, "--settings");
+  const parsed: unknown =
+    settings === undefined ? undefined : JSON.parse(settings);
+  return {
+    model: flagValue(args, "--model"),
+    effort: flagValue(args, "--effort"),
+    maxTurns: flagValue(args, "--max-turns"),
+    maxBudgetUsd: flagValue(args, "--max-budget-usd"),
+    settings: parsed,
+  };
 }
 
 /** The value given after a flag on a command line. */
