@@ -60,6 +60,9 @@ const STORY_BRANCH = "story/accounting/ledger";
 /** Text of the ledger story's that its implementer's prompt holds. */
 const LEDGER_STORY = "Record every agent call in the ledger";
 
+/** The session the ledger story's implementer reports. */
+const LEDGER_SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000001";
+
 const implementations: readonly Implementation[] = [
   {
     name: "FakeAgentRunner",
@@ -72,6 +75,7 @@ const implementations: readonly Implementation[] = [
       const { runner, repo } = await sandcastleRunner([
         {
           promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
           commits: Array.from({ length: implementer.commits }, (_, index) => ({
             message: `feat(ledger): step ${index + 1}`,
             files: { [`ledger-${index + 1}.txt`]: `step ${index + 1}\n` },
@@ -206,7 +210,12 @@ const scenarios: readonly Scenario[] = [
   {
     name: "ends without a result",
     implementer: { reply: "I'm done.", commits: 1 },
-    outcome: { kind: "no-result", problem: { kind: "missing" } },
+    outcome: {
+      kind: "no-result",
+      problem: { kind: "missing" },
+      commits: 1,
+      session: LEDGER_SESSION,
+    },
   },
   {
     name: "gives a result that isn't JSON",
@@ -216,11 +225,23 @@ const scenarios: readonly Scenario[] = [
     },
     outcome: {
       kind: "no-result",
-      problem: { kind: "invalid-json", detail: "Expected a property name." },
+      problem: {
+        kind: "invalid-json",
+        detail: "Expected a property name.",
+        block: '{"outcome": "done",}',
+      },
+      commits: 1,
+      session: LEDGER_SESSION,
     },
     expected: {
       kind: "no-result",
-      problem: { kind: "invalid-json", detail: anyText },
+      problem: {
+        kind: "invalid-json",
+        detail: anyText,
+        block: '{"outcome": "done",}',
+      },
+      commits: 1,
+      session: LEDGER_SESSION,
     },
   },
   {
@@ -231,11 +252,23 @@ const scenarios: readonly Scenario[] = [
     },
     outcome: {
       kind: "no-result",
-      problem: { kind: "fails-schema", detail: "criteria is empty." },
+      problem: {
+        kind: "fails-schema",
+        detail: "criteria is empty.",
+        block: '\n{"outcome":"done","criteria":[],"summary":"Done."}\n',
+      },
+      commits: 1,
+      session: LEDGER_SESSION,
     },
     expected: {
       kind: "no-result",
-      problem: { kind: "fails-schema", detail: anyText },
+      problem: {
+        kind: "fails-schema",
+        detail: anyText,
+        block: '\n{"outcome":"done","criteria":[],"summary":"Done."}\n',
+      },
+      commits: 1,
+      session: LEDGER_SESSION,
     },
   },
   {

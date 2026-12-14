@@ -26,11 +26,16 @@ export function parseTagged<T>(
     return {
       kind: "invalid-json",
       detail: error instanceof Error ? error.message : String(error),
+      block,
     };
   }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
-    return { kind: "fails-schema", detail: z.prettifyError(parsed.error) };
+    return {
+      kind: "fails-schema",
+      detail: z.prettifyError(parsed.error),
+      block,
+    };
   }
   return { kind: "ok", value: parsed.data };
 }

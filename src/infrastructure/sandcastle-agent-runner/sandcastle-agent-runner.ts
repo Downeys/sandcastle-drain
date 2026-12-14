@@ -201,6 +201,7 @@ async function runImplementer(
   });
   if (call.kind !== "ran") return call;
   const { run } = call;
+  const commits = run.commits.length;
 
   const parsed = parseTagged(
     run.stdout,
@@ -209,24 +210,43 @@ async function runImplementer(
   );
   switch (parsed.kind) {
     case "ok":
-      return {
-        kind: "returned",
-        result: parsed.value,
-        commits: run.commits.length,
-      };
+      return { kind: "returned", result: parsed.value, commits };
     case "missing":
-      return { kind: "no-result", problem: { kind: "missing" } };
+      return {
+        kind: "no-result",
+        problem: { kind: "missing" },
+        commits,
+        session: sessionOf(run),
+      };
     case "invalid-json":
     case "fails-schema":
       return {
         kind: "no-result",
-        problem: { kind: parsed.kind, detail: parsed.detail },
+        problem: {
+          kind: parsed.kind,
+          detail: parsed.detail,
+          block: parsed.block,
+        },
+        commits,
+        session: sessionOf(run),
       };
     default:
       throw new Error(
         `A tagged result of an unknown kind: ${JSON.stringify(parsed satisfies never)}`,
       );
   }
+}
+
+/**
+ * The session an agent call reported in its `init` line. Claude Code always
+ * prints one, so a call without one means the sandbox is broken.
+ */
+function sessionOf(run: SandboxRunResult): string {
+  const session = run.iterations.at(-1)?.sessionId;
+  if (session === undefined || session === "") {
+    throw new Error("An agent call in drain's sandbox reported no session.");
+  }
+  return session;
 }
 
 /**

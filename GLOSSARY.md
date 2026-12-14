@@ -102,6 +102,10 @@ _Avoid_: refactorer, cleanup agent
 One invocation of an agent for one step.
 _Avoid_: agent run, turn
 
+**Session**:
+An agent's conversation with its model, kept in its story's Claude folder, which a later agent call can resume.
+_Avoid_: conversation, thread, chat
+
 **Structured result**:
 The JSON an agent ends its agent call with, in a block tagged for its step, such as `<implementer-result>`. drain checks it against the step's schema before it trusts it.
 _Avoid_: output, response, report
