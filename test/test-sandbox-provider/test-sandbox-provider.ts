@@ -24,8 +24,10 @@ import type { TestSandboxProvider } from "./types/test-sandbox-provider.ts";
 export async function createTestSandboxProvider(options: {
   readonly root: string;
   readonly stubBinDir: string;
+  /** Gets each command a sandbox runs, before it runs, as sandcastle gave it. */
+  readonly onExec?: (command: string) => void;
 }): Promise<TestSandboxProvider> {
-  const { root, stubBinDir } = options;
+  const { root, stubBinDir, onExec } = options;
   const shell = await hostShell();
   await mkdir(path.join(root, "home"), { recursive: true });
 
@@ -37,7 +39,14 @@ export async function createTestSandboxProvider(options: {
         // The variables sandcastle hands in come from the target repo's
         // .sandcastle/.env, filled from the host's environment. drain's
         // provider ignores them (ADR 0003), and so does this one.
-        create: () => openStory({ shell, root, story, stubBinDir }),
+        create: () =>
+          openStory({
+            shell,
+            root,
+            story,
+            stubBinDir,
+            ...(onExec === undefined ? {} : { onExec }),
+          }),
       }),
   };
 }
@@ -47,8 +56,9 @@ async function openStory(options: {
   readonly root: string;
   readonly story: string;
   readonly stubBinDir: string;
+  readonly onExec?: (command: string) => void;
 }): Promise<IsolatedSandboxHandle> {
-  const { shell, root, story, stubBinDir } = options;
+  const { shell, root, story, stubBinDir, onExec } = options;
   const storyDir = path.join(root, "s", story);
   const claudeDir = path.join(storyDir, "claude");
   await mkdir(claudeDir, { recursive: true });
@@ -74,8 +84,9 @@ async function openStory(options: {
     // folder instead: on Windows, sandcastle's `rm -rf <worktreePath>` fails
     // from a shell that is inside it.
     worktreePath: forwardSlashes(path.join(storyDir, "repo")),
-    exec: async (command, execOptions) =>
-      run(command, {
+    exec: async (command, execOptions) => {
+      onExec?.(command);
+      return run(command, {
         ...(execOptions?.cwd === undefined
           ? {}
           : { cwd: await toHostPath(execOptions.cwd) }),
@@ -85,7 +96,8 @@ async function openStory(options: {
         ...(execOptions?.stdin === undefined
           ? {}
           : { stdin: execOptions.stdin }),
-      }),
+      });
+    },
     copyIn: async (hostPath, sandboxPath) => {
       const target = await toHostPath(sandboxPath);
       await mkdir(path.dirname(target), { recursive: true });
