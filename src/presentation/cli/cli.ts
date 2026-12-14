@@ -1,4 +1,5 @@
 import { Command, CommanderError } from "commander";
+import type { DrainFeatureEvent } from "../../application/drain-feature/types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "../../application/drain-feature/types/drain-feature-result.ts";
 import type { Problem } from "../../application/types/problem.ts";
 import type { CliContext } from "./types/cli-context.ts";
@@ -27,17 +28,44 @@ export async function runCli(
   program
     .command("run")
     .description(
-      "Check a feature's local stories, and list the ready ones in drain order.",
+      "Drain a feature's ready stories, each on its own story branch in a sandbox of its own.",
     )
     .argument("<feature>", "the feature's folder in docs/features/")
     .action(async (feature: string) => {
-      const result = await context.drainFeature(feature);
-      if (result.kind === "invalid") {
-        stderr.write(problemsText(feature, result.problems));
+      let result: DrainFeatureResult;
+      try {
+        result = await context.drainFeature(feature, (event) => {
+          stdout.write(eventText(event));
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        stderr.write(`drain stopped: ${message}\n`);
         exitCode = 1;
         return;
       }
-      stdout.write(plannedText(result));
+      switch (result.kind) {
+        case "nothing-ready":
+          stdout.write(`${result.feature.title}: no ready stories\n`);
+          return;
+        case "no-sandbox":
+          stderr.write(
+            `drain can't run ${feature} yet: drain's sandbox arrives in stage 3.\n`,
+          );
+          exitCode = 1;
+          return;
+        case "finished":
+          // A drain that ran exits 0, whatever became of its stories.
+          stdout.write(finishedText(result));
+          return;
+        case "invalid":
+          stderr.write(problemsText(feature, result.problems));
+          exitCode = 1;
+          return;
+        default:
+          throw new Error(
+            `A drain result of an unknown kind: ${JSON.stringify(result satisfies never)}`,
+          );
+      }
     });
 
   try {
@@ -49,25 +77,101 @@ export async function runCli(
   return exitCode;
 }
 
-function plannedText({
+/** An event as lines of progress, each about one story starting with its id. */
+function eventText(event: DrainFeatureEvent): string {
+  switch (event.kind) {
+    case "drain-started": {
+      const { feature, featureBranch, featureBranchCutFrom, stories } = event;
+      const count =
+        stories.length === 1
+          ? "1 ready story"
+          : `${stories.length} ready stories`;
+      const cut =
+        featureBranchCutFrom === undefined
+          ? ""
+          : `, cut from ${featureBranchCutFrom}`;
+      const width = Math.max(...stories.map((story) => story.id.length));
+      return lines([
+        `${feature.title}: ${count}, in drain order, on ${featureBranch}${cut}`,
+        ...stories.map(
+          (story) => `  ${story.id.padEnd(width)}  ${story.title}`,
+        ),
+      ]);
+    }
+    case "story-run-started":
+      return lines([`${event.story.id}: started on ${event.storyBranch}`]);
+    case "step-started":
+      return lines([`${event.story.id}: ${event.step} started`]);
+    case "step-ended":
+      return lines([
+        `${event.story.id}: ${event.step} ${callText(event.call)}`,
+      ]);
+    case "story-run-ended": {
+      const { story, storyBranch, outcome } = event;
+      return lines([
+        outcome.kind === "drained"
+          ? `${story.id}: drained`
+          : `${story.id}: needs a human: ${oneLine(outcome.reason)} (see ${storyBranch})`,
+      ]);
+    }
+    default:
+      throw new Error(
+        `A drain event of an unknown kind: ${JSON.stringify(event satisfies never)}`,
+      );
+  }
+}
+
+/** How an agent call ended, after the step's name. */
+function callText(
+  call: Extract<DrainFeatureEvent, { kind: "step-ended" }>["call"],
+): string {
+  switch (call.kind) {
+    case "returned": {
+      const { outcome } = call.result;
+      const commits =
+        call.commits === 1 ? "1 commit" : `${call.commits} commits`;
+      return outcome.kind === "done" || call.commits > 0
+        ? `returned ${outcome.kind}, with ${commits}`
+        : `returned ${outcome.kind}`;
+    }
+    case "failed":
+      return "failed";
+    case "no-result":
+      return "returned no valid result";
+    default:
+      throw new Error(
+        `An agent call of an unknown kind: ${JSON.stringify(call satisfies never)}`,
+      );
+  }
+}
+
+function finishedText({
   feature,
-  stories,
-}: Extract<DrainFeatureResult, { kind: "planned" }>): string {
-  if (stories.length === 0) return `${feature.title}: no ready stories\n`;
-  const count =
-    stories.length === 1 ? "1 ready story" : `${stories.length} ready stories`;
-  const width = Math.max(...stories.map((story) => story.id.length));
-  return [
-    `${feature.title}: ${count}, in drain order`,
-    ...stories.map((story) => `  ${story.id.padEnd(width)}  ${story.title}`),
-    "",
-  ].join("\n");
+  storyRuns,
+}: Extract<DrainFeatureResult, { kind: "finished" }>): string {
+  const drained = storyRuns.filter(
+    ({ outcome }) => outcome.kind === "drained",
+  ).length;
+  const needHuman = storyRuns.length - drained;
+  const counts = [`${drained} drained`];
+  if (needHuman > 0) {
+    counts.push(`${needHuman} ${needHuman === 1 ? "needs" : "need"} a human`);
+  }
+  return lines([`${feature.title}: ${counts.join(", ")}`]);
 }
 
 function problemsText(feature: string, problems: readonly Problem[]): string {
-  return [
+  return lines([
     `drain can't run ${feature}:`,
     ...problems.map(({ source, reason }) => `  ${source}: ${reason}`),
-    "",
-  ].join("\n");
+  ]);
+}
+
+/** Text that may run over several lines, such as zod's errors, on one. */
+function oneLine(text: string): string {
+  return text.replaceAll(/\s*\n\s*/g, " ");
+}
+
+function lines(texts: readonly string[]): string {
+  return texts.map((text) => `${text}\n`).join("");
 }

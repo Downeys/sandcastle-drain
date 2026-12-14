@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` only checks a feature's local stories and lists the ready ones it would drain. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story, through sandcastle with a stub `claude`. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -122,7 +122,7 @@ drain's own [walking skeleton](docs/features/walking-skeleton/) is written this 
 
 ## Requirements
 
-- Windows, macOS or Linux, with Node 24 or later
+- Windows, macOS or Linux, with Node 24.2 or later
 - Docker, through Docker Desktop, Colima or Rancher Desktop
 - A Claude subscription, and a token from `claude setup-token` in the `CLAUDE_CODE_OAUTH_TOKEN` environment variable
 

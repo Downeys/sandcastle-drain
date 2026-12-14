@@ -9,6 +9,7 @@ import type { StubClaude } from "../stub-claude/types/stub-claude.ts";
 import type { ScratchRepo } from "../types/scratch-repo.ts";
 import { createScratchRepo } from "../utils/scratch-repo.ts";
 import { shellQuote } from "../utils/shell-quote.ts";
+import { tempFolder } from "../utils/temp-folder.ts";
 import { createTestSandboxProvider } from "./test-sandbox-provider.ts";
 import type { TestSandboxProvider } from "./types/test-sandbox-provider.ts";
 
@@ -204,7 +205,10 @@ test(
   async () => {
     const repo = await createScratchRepo();
     const stub = await installStubClaude({ calls: [] });
-    const provider = await createTestSandboxProvider({ stub });
+    const provider = await createTestSandboxProvider({
+      root: await tempFolder("drain-root-"),
+      stubBinDir: stub.binDir,
+    });
     const open = (story: string) =>
       createSandbox({
         branch: `story/walking-skeleton/${story}`,
@@ -241,6 +245,32 @@ test(
       firstFolderRemains: false,
       secondFolderRemains: true,
     });
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
+  "a temp folder that a sandbox command makes is still there for its next command, while another drain's sandbox runs",
+  async () => {
+    // sandcastle's patch-out sync makes a folder with mktemp in one command
+    // and lists it in the next, while other drains' sandboxes run.
+    const { sandbox } = await openStorySandbox({ calls: [] });
+    const { sandbox: other } = await openStorySandbox({ calls: [] });
+    const made = await sandbox.exec(
+      'folder=$(mktemp -d -t drain-test-XXXXXX) && touch "$folder/kept" && printf %s "$folder"',
+    );
+
+    const otherStarted = Promise.withResolvers<void>();
+    const otherRun = other.exec("echo started; sleep 3", {
+      onLine: (line) => {
+        if (line === "started") otherStarted.resolve();
+      },
+    });
+    await otherStarted.promise;
+    const listed = await sandbox.exec(`ls ${shellQuote(made.stdout)}`);
+    await otherRun;
+
+    expect(listed).toEqual({ stdout: "kept\n", stderr: "", exitCode: 0 });
   },
   SANDBOX_TIMEOUT,
 );
@@ -324,7 +354,10 @@ async function openStorySandbox(script: Script): Promise<{
 }> {
   const repo = await createScratchRepo();
   const stub = await installStubClaude(script);
-  const provider = await createTestSandboxProvider({ stub });
+  const provider = await createTestSandboxProvider({
+    root: await tempFolder("drain-root-"),
+    stubBinDir: stub.binDir,
+  });
 
   const sandbox = await createSandbox({
     branch: STORY_BRANCH,

@@ -1,17 +1,36 @@
+import { afterImplementer } from "../../domain/after-implementer/after-implementer.ts";
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
+import type { Feature } from "../../domain/feature/feature.ts";
+import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
 import type { Story } from "../../domain/story/story.ts";
+import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
+import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
+import type { Git } from "../contracts/git/git.ts";
 import type { Tracker } from "../contracts/tracker/tracker.ts";
 import type { Problem } from "../types/problem.ts";
+import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 
 /**
- * Drains a feature (GLOSSARY.md). So far it checks the feature and lists the
- * ready stories it would drain, in drain order.
+ * Drains a feature (GLOSSARY.md): checks it, cuts its feature branch from
+ * main if it has none, and gives each ready story, in drain order, a story run.
+ * Without an agent runner it stops before git, since drain has no sandbox.
+ *
+ * It hands each event to `onEvent` as it happens, and doesn't wait on it.
  */
 export async function drainFeature(
   slug: string,
-  { tracker }: { readonly tracker: Tracker },
+  {
+    tracker,
+    git,
+    agentRunner,
+  }: {
+    readonly tracker: Tracker;
+    readonly git: Git;
+    readonly agentRunner: AgentRunner | undefined;
+  },
+  onEvent: (event: DrainFeatureEvent) => void,
 ): Promise<DrainFeatureResult> {
   const read = await tracker.readFeature(slug);
   if (read.kind === "unreadable") {
@@ -26,13 +45,130 @@ export async function drainFeature(
     return { kind: "invalid", problems: order.problems.map(described) };
   }
 
-  return {
-    kind: "planned",
-    feature: { slug: feature.slug, title: feature.title },
-    stories: order.stories
-      .filter((story) => story.status === "ready")
-      .map(({ id, title }) => ({ id, title })),
-  };
+  const ready = order.stories.filter((story) => story.status === "ready");
+  const heading = { slug: feature.slug, title: feature.title };
+  if (ready.length === 0) return { kind: "nothing-ready", feature: heading };
+  if (agentRunner === undefined) {
+    return {
+      kind: "no-sandbox",
+      feature: heading,
+      stories: ready.map(({ id, title }) => ({ id, title })),
+    };
+  }
+
+  const featureBranch = `feature/${slug}`;
+  const cut = await git.createBranch(featureBranch, "main");
+  if (cut.kind === "missing-base") {
+    return {
+      kind: "invalid",
+      problems: [
+        {
+          source: "main",
+          reason: `there's no such branch to cut ${featureBranch} from`,
+        },
+      ],
+    };
+  }
+
+  onEvent({
+    kind: "drain-started",
+    feature: heading,
+    featureBranch,
+    ...(cut.kind === "created" ? { featureBranchCutFrom: "main" } : {}),
+    stories: ready.map(({ id, title }) => ({ id, title })),
+  });
+
+  const storyRuns = [];
+  const drainedStories: { title: string; summary: string }[] = [];
+  for (const story of ready) {
+    const storyBranch = `story/${slug}/${story.id}`;
+    const storyHeading = { id: story.id, title: story.title };
+    onEvent({ kind: "story-run-started", story: storyHeading, storyBranch });
+    const outcome = await runStory(story, storyBranch, {
+      feature,
+      featureBranch,
+      drainedStories: [...drainedStories],
+      git,
+      agentRunner,
+      onEvent,
+    });
+    onEvent({
+      kind: "story-run-ended",
+      story: storyHeading,
+      storyBranch,
+      outcome,
+    });
+    storyRuns.push({ story: storyHeading, storyBranch, outcome });
+    if (outcome.kind === "drained") {
+      drainedStories.push({ title: story.title, summary: outcome.summary });
+    }
+  }
+  return { kind: "finished", feature: heading, featureBranch, storyRuns };
+}
+
+/** One story run (GLOSSARY.md), on its own story branch and sandbox. */
+async function runStory(
+  story: Story,
+  storyBranch: string,
+  {
+    feature,
+    featureBranch,
+    drainedStories,
+    git,
+    agentRunner,
+    onEvent,
+  }: {
+    readonly feature: Feature;
+    readonly featureBranch: string;
+    readonly drainedStories: ImplementerInput["drainedStories"];
+    readonly git: Git;
+    readonly agentRunner: AgentRunner;
+    readonly onEvent: (event: DrainFeatureEvent) => void;
+  },
+): Promise<StoryRunOutcome> {
+  const cut = await git.createBranch(storyBranch, featureBranch);
+  switch (cut.kind) {
+    case "created":
+      break;
+    case "exists":
+      return needsHuman(`its story branch, ${storyBranch}, already exists`);
+    case "missing-base":
+      // The drain cut or found the feature branch moments ago.
+      throw new Error(
+        `${featureBranch} is gone, so ${storyBranch} can't be cut from it.`,
+      );
+    default:
+      throw new Error(
+        `A branch creation of an unknown kind: ${JSON.stringify(cut satisfies never)}`,
+      );
+  }
+
+  const opening = await agentRunner.openSandbox({
+    id: story.id,
+    branch: storyBranch,
+  });
+  if (opening.kind === "unavailable") {
+    return needsHuman(`its sandbox didn't open: ${opening.reason}`);
+  }
+  const { sandbox } = opening;
+  const heading = { id: story.id, title: story.title };
+  try {
+    onEvent({ kind: "step-started", story: heading, step: "implementer" });
+    const call = await sandbox.runImplementer({
+      feature: { title: feature.title, description: feature.description },
+      story,
+      drainedStories,
+    });
+    onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
+    return afterImplementer(call);
+  } finally {
+    // Also when the implementer throws: the error stops the drain.
+    await sandbox.close();
+  }
+}
+
+function needsHuman(reason: string): StoryRunOutcome {
+  return { kind: "needs-human", reason };
 }
 
 /** An order problem, as the stories it names and what's wrong with them. */

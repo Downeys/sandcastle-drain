@@ -4,7 +4,7 @@
 // Linux (docs/features/walking-skeleton/01-stub-claude.md).
 import { execFile, spawn } from "node:child_process";
 import { access, copyFile, cp, mkdir, rm } from "node:fs/promises";
-import { constants } from "node:os";
+import { constants, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -12,23 +12,22 @@ import {
   type ExecResult,
   type IsolatedSandboxHandle,
 } from "@ai-hero/sandcastle";
-import type { StubClaude } from "../stub-claude/types/stub-claude.ts";
 import { shellQuote } from "../utils/shell-quote.ts";
-import { tempFolder } from "../utils/temp-folder.ts";
 import type { TestSandboxProvider } from "./types/test-sandbox-provider.ts";
 
 /**
- * Makes a drain's temp root, whose sandboxes run commands with sh on the host.
- * The stub `claude` comes first on every sandbox's PATH, so it is the only
- * `claude` a test reaches.
+ * Sets up a drain's temp root in `root`, whose sandboxes run commands with sh
+ * on the host. The stub `claude` in `stubBinDir` comes first on every
+ * sandbox's PATH, so it is the only `claude` a test reaches. It imports
+ * nothing from vitest, so a process that a test starts can use it too.
  */
 export async function createTestSandboxProvider(options: {
-  readonly stub: StubClaude;
+  readonly root: string;
+  readonly stubBinDir: string;
 }): Promise<TestSandboxProvider> {
+  const { root, stubBinDir } = options;
   const shell = await hostShell();
-  const root = await tempFolder("drain-root-");
-  await mkdir(path.join(root, "home"));
-  await mkdir(path.join(root, "tmp"));
+  await mkdir(path.join(root, "home"), { recursive: true });
 
   return {
     root,
@@ -38,7 +37,7 @@ export async function createTestSandboxProvider(options: {
         // The variables sandcastle hands in come from the target repo's
         // .sandcastle/.env, filled from the host's environment. drain's
         // provider ignores them (ADR 0003), and so does this one.
-        create: () => openStory({ shell, root, story, stub: options.stub }),
+        create: () => openStory({ shell, root, story, stubBinDir }),
       }),
   };
 }
@@ -47,18 +46,18 @@ async function openStory(options: {
   readonly shell: HostShell;
   readonly root: string;
   readonly story: string;
-  readonly stub: StubClaude;
+  readonly stubBinDir: string;
 }): Promise<IsolatedSandboxHandle> {
-  const { shell, root, story, stub } = options;
+  const { shell, root, story, stubBinDir } = options;
   const storyDir = path.join(root, "s", story);
   const claudeDir = path.join(storyDir, "claude");
   await mkdir(claudeDir, { recursive: true });
-  const env = sandboxEnv({ shell, root, claudeDir, stub });
+  const env = sandboxEnv({ shell, root, claudeDir, stubBinDir });
   const run = (command: string, runOptions: RunOptions = {}) =>
     runInShell(shell, env, command, { cwd: storyDir, ...runOptions });
 
-  // On Windows, sh prints MSYS paths such as /tmp/sandcastle-x, where /tmp is
-  // the TMP of the sandbox's environment.
+  // On Windows, sh prints MSYS paths such as /tmp/sandcastle-x, which only
+  // MSYS can map to host paths.
   const toHostPath = async (sandboxPath: string): Promise<string> => {
     if (process.platform !== "win32" || !sandboxPath.startsWith("/")) {
       return sandboxPath;
@@ -115,15 +114,19 @@ function sandboxEnv(options: {
   readonly shell: HostShell;
   readonly root: string;
   readonly claudeDir: string;
-  readonly stub: StubClaude;
+  readonly stubBinDir: string;
 }): Record<string, string> {
-  const { shell, root, claudeDir, stub } = options;
+  const { shell, root, claudeDir, stubBinDir } = options;
   const home = path.join(root, "home");
-  const tmp = path.join(root, "tmp");
+  // Every sandbox shares the host's temp folder. On Windows, all the MSYS
+  // programs running at a time share one /tmp: the temp folder of the one that
+  // started while none ran. With a temp folder of its own, a sandbox's /tmp
+  // could change between two of its commands.
+  const tmp = tmpdir();
   const hostPath = process.env["PATH"] ?? "";
   return {
     ...windowsEssentials(),
-    PATH: [stub.binDir, ...shell.pathDirs, hostPath].join(path.delimiter),
+    PATH: [stubBinDir, ...shell.pathDirs, hostPath].join(path.delimiter),
     HOME: home,
     USERPROFILE: home,
     TMPDIR: tmp,

@@ -102,6 +102,14 @@ _Avoid_: refactorer, cleanup agent
 One invocation of an agent for one step.
 _Avoid_: agent run, turn
 
+**Structured result**:
+The JSON an agent ends its agent call with, in a block tagged for its step, such as `<implementer-result>`. drain checks it against the step's schema before it trusts it.
+_Avoid_: output, response, report
+
+**Sandbox**:
+The isolated place where a story run's agents and checks work on their own copy of the story branch, out of reach of the host's credentials. Each story run has one of its own, and only commits come back out of it.
+_Avoid_: container (the one container can hold several sandboxes), worktree, VM
+
 ### Checks
 
 **Check**:

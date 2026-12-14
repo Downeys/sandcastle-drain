@@ -23,6 +23,7 @@ Files are laid out by concept ([ADR 0009](../../docs/adr/0009-a-folder-per-conce
    - `config/`: setup and settings files
    - `fakes/`: a contract's in-memory fake
    - `fixtures/`: test data files
+   - `prompts/`: an agent's prompt templates, in Markdown
 
    Kind folders hold only files. A new kind goes in this list and in the check, in the same change.
 

@@ -24,6 +24,7 @@ const sample: Record<string, string> = {
     "export class FakeTracker {}\n",
   "test/utils/temp-folder.ts": "export async function tempFolder() {}\n",
   "test/stub-claude/fixtures/recorded-events.json": "[]\n",
+  "src/infrastructure/agent-runner/prompts/implementer.md": "# Implement\n",
 
   // The breaks.
   "src/helper.ts": "export const helper = 1;\n",
@@ -36,6 +37,7 @@ const sample: Record<string, string> = {
   "src/domain/story/export-list.ts": "const a = 1;\nexport { a };\n",
   "src/domain/story/default-export.ts": "export default 1;\n",
   "src/domain/story/utils/nested/helper.ts": "export const helper = 1;\n",
+  "src/infrastructure/agent-runner/prompts/lenses/security.md": "# Review\n",
 };
 
 test("the layout check names every file and folder that breaks ADR 0009's rules, and nothing else", async () => {
@@ -55,6 +57,7 @@ test("the layout check names every file and folder that breaks ADR 0009's rules,
     "src/domain/story/two-exports.ts: exports 2 names, where a file exports one",
     "src/domain/story/utils/nested: is a folder in a kind folder, which holds only files",
     "src/helper.ts: is a file in src/, which holds only main.ts and folders",
+    "src/infrastructure/agent-runner/prompts/lenses: is a folder in a kind folder, which holds only files",
     "test/loose.ts: is a file in a folder that holds only folders",
   ]);
 });
