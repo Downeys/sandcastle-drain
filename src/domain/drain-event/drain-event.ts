@@ -17,6 +17,14 @@ export type DrainEvent =
       readonly featureBranch: string;
       /** The branch the feature branch was cut from, if this drain cut it. */
       readonly featureBranchCutFrom?: string;
+      /**
+       * The branch this drain merged into the feature branch, and how, if the
+       * feature branch existed and didn't hold it yet.
+       */
+      readonly featureBranchMerged?: {
+        readonly from: string;
+        readonly by: "merge-commit" | "fast-forward";
+      };
       /** The ready stories, in drain order. */
       readonly stories: readonly StoryHeading[];
     }

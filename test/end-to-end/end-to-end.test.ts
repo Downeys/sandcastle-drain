@@ -24,6 +24,8 @@ const REPORT_TEXT = "The report sums up the ledger's lines per story.";
 
 const LEDGER_SUMMARY =
   "Added ledger.txt, with a line for each call, and notes.";
+/** The ledger implementer's subject for its squash commit, unlike its own commit's. */
+const LEDGER_SUBJECT = "feat(ledger): keep a ledger of agent calls";
 
 test(
   "drains a feature of two stories: one is drained, and one needs a human",
@@ -33,6 +35,13 @@ test(
       "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
       "02-report.md": story("Sum up a drain", REPORT_TEXT),
     });
+    await pushToOrigin(repo);
+    // A person's work in progress, which the drain mustn't touch.
+    await writeFile(path.join(repo.path, "staged.txt"), "Staged.\n");
+    await repo.git("add", "staged.txt");
+    await writeFile(path.join(repo.path, "README.md"), "# Changed\n");
+    await writeFile(path.join(repo.path, "untracked.txt"), "Untracked.\n");
+    const before = await untouched(repo);
     const stub = await installStubClaude({
       calls: [
         {
@@ -58,6 +67,7 @@ test(
                   },
                 ],
                 summary: LEDGER_SUMMARY,
+                subject: LEDGER_SUBJECT,
               }),
             },
           ],
@@ -102,10 +112,25 @@ test(
       "report: implementer started",
       "report: implementer returned needs-human",
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
-      "Accounting: 1 drained, 1 needs a human",
+      "Accounting: 1 drained, 1 needs a human, on feature/accounting",
     ]);
-    const main = await repo.git("rev-parse", "main");
-    expect(await repo.git("rev-parse", "feature/accounting")).toBe(main);
+    // The drained story landed on the feature branch as one squash commit on
+    // main, with the tree of its story branch, the implementer's subject and
+    // summary, and a trailer that names the story.
+    const landed = await repo.git("rev-list", "main..feature/accounting");
+    expect(landed).toHaveLength(40);
+    expect(await repo.git("rev-parse", "feature/accounting^@")).toBe(
+      await repo.git("rev-parse", "main"),
+    );
+    expect(await repo.git("rev-parse", "feature/accounting^{tree}")).toBe(
+      await repo.git("rev-parse", "story/accounting/ledger^{tree}"),
+    );
+    expect(
+      await repo.git("log", "-1", "--format=%s%x00%b", "feature/accounting"),
+    ).toBe(`${LEDGER_SUBJECT}\0${LEDGER_SUMMARY}\n\nDrain-Story: ledger`);
+    expect(await repo.git("show", "feature/accounting:notes.txt")).toBe(
+      "Written on Windows.\r\nWith CRLF.",
+    );
     expect(
       await repo.git("rev-list", "main..story/accounting/ledger"),
     ).toHaveLength(40);
@@ -116,7 +141,8 @@ test(
     expect(await repo.git("show", "story/accounting/ledger:notes.txt")).toBe(
       "Written on Windows.\r\nWith CRLF.",
     );
-    expect(await repo.git("rev-parse", "story/accounting/report")).toBe(main);
+    // The next story started from the story drained before it.
+    expect(await repo.git("rev-parse", "story/accounting/report")).toBe(landed);
 
     const reportPrompt = (await stub.invocations()).find(({ prompt }) =>
       prompt.includes(REPORT_TEXT),
@@ -127,8 +153,8 @@ test(
     expect(await repo.git("worktree", "list", "--porcelain")).not.toContain(
       ".sandcastle",
     );
-    expect(await repo.git("status", "--porcelain")).toBe("");
-    expect(await repo.git("branch", "--show-current")).toBe("main");
+    // drain pushed nothing, and left main and the person's checkout alone.
+    expect(await untouched(repo)).toEqual(before);
   },
   DRAIN_TIMEOUT,
 );
@@ -154,6 +180,135 @@ test(
     expect(run.exitCode).toBe(1);
     expect(run.stdout).toBe("");
     expect(run.stderr).toMatch(/^drain stopped: .*feature\/accounting/);
+  },
+  DRAIN_TIMEOUT,
+);
+
+test.each([
+  [
+    "a merge commit",
+    true,
+    "with main merged in",
+    "Merge branch 'main' into feature/accounting",
+  ],
+  ["a fast-forward", false, "fast-forwarded to main", "Change main"],
+])(
+  "merges main into the feature branch it finds by %s, and says so",
+  async (_, featureMoved, says, subject) => {
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    });
+    await (featureMoved
+      ? commitOn(repo, "feature/accounting", { "ledger.txt": "1\n" })
+      : repo.git("branch", "feature/accounting", "main"));
+    await commitOn(repo, "main", { "setup.txt": "1\n" });
+    // A story branch that exists keeps the story out of a sandbox.
+    await repo.git("branch", "story/accounting/ledger", "main");
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect({ exitCode: run.exitCode, stderr: run.stderr }).toEqual({
+      exitCode: 0,
+      stderr: "",
+    });
+    expect(drainLines(run.stdout)[0]).toBe(
+      `Accounting: 1 ready story, in drain order, on feature/accounting, ${says}`,
+    );
+    expect(
+      await repo.git("log", "-1", "--format=%s", "feature/accounting"),
+    ).toBe(subject);
+    expect(
+      await repo.git(
+        "merge-base",
+        "--is-ancestor",
+        "main",
+        "feature/accounting",
+      ),
+    ).toBe("");
+  },
+  DRAIN_TIMEOUT,
+);
+
+test(
+  "refuses to start, saying why, while a worktree has the feature branch checked out",
+  async () => {
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    });
+    await repo.git("branch", "feature/accounting", "main");
+    await repo.git(
+      "worktree",
+      "add",
+      "--quiet",
+      await tempFolder("drain-worktree-"),
+      "feature/accounting",
+    );
+    // The worktree's path as git lists it, which on Windows has forward
+    // slashes.
+    const worktree = (await repo.git("worktree", "list", "--porcelain"))
+      .split("\n")
+      .filter((line) => line.startsWith("worktree "))
+      .map((line) => line.slice("worktree ".length))
+      .at(-1);
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect(run).toEqual({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        "drain can't run accounting:\n" +
+        `  feature/accounting: is checked out in ${worktree}. drain moves the feature branch, so check out another branch there first\n`,
+    });
+    expect(await repo.git("branch", "--list", "story/*")).toBe("");
+  },
+  DRAIN_TIMEOUT,
+);
+
+test(
+  "stops before any story, naming the files, when main conflicts with the feature branch",
+  async () => {
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    });
+    const feature = await commitOn(repo, "feature/accounting", {
+      "ledger.txt": "Ours.\n",
+    });
+    await commitOn(repo, "main", { "ledger.txt": "Theirs.\n" });
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect(run).toEqual({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        "drain can't run accounting: merging main into feature/accounting conflicts in:\n" +
+        "  ledger.txt\n" +
+        "Merge main into feature/accounting yourself, then run drain again.\n",
+    });
+    expect(await repo.git("rev-parse", "feature/accounting")).toBe(feature);
+    expect(await repo.git("branch", "--list", "story/*")).toBe("");
   },
   DRAIN_TIMEOUT,
 );
@@ -208,6 +363,54 @@ async function repoWithFeature(
   await repo.git("add", "docs");
   await repo.git("commit", "--quiet", "--message", "docs: plan accounting");
   return repo;
+}
+
+/**
+ * Commits files on a branch, cut from main if it's missing, and checks main
+ * out again. Returns the commit.
+ */
+async function commitOn(
+  repo: ScratchRepo,
+  branch: string,
+  files: Record<string, string>,
+): Promise<string> {
+  const exists = (await repo.git("branch", "--list", branch)) !== "";
+  await repo.git(
+    "switch",
+    "--quiet",
+    ...(exists ? [branch] : ["--create", branch, "main"]),
+  );
+  for (const [name, text] of Object.entries(files)) {
+    await writeFile(path.join(repo.path, name), text);
+  }
+  await repo.git("add", "--", ...Object.keys(files));
+  await repo.git("commit", "--quiet", "--message", `Change ${branch}`);
+  const commit = await repo.git("rev-parse", "HEAD");
+  await repo.git("switch", "--quiet", "main");
+  return commit;
+}
+
+/** Gives the repo a bare origin in a temp folder, and pushes main to it. */
+async function pushToOrigin(repo: ScratchRepo): Promise<void> {
+  const origin = await tempFolder("drain-origin-");
+  await repo.git("init", "--quiet", "--bare", origin);
+  await repo.git("remote", "add", "origin", origin);
+  await repo.git("push", "--quiet", "origin", "main");
+}
+
+/**
+ * What a drain must leave as it was: origin's refs, main, the branch checked
+ * out, the index, and the working tree's changes and untracked files.
+ */
+async function untouched(repo: ScratchRepo) {
+  return {
+    origin: await repo.git("ls-remote", "origin"),
+    main: await repo.git("rev-parse", "main"),
+    head: await repo.git("symbolic-ref", "HEAD"),
+    index: await repo.git("ls-files", "--stage"),
+    status: await repo.git("status", "--porcelain", "--untracked-files=all"),
+    changes: await repo.git("diff"),
+  };
 }
 
 /** The lines of the repo's info/exclude. */

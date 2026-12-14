@@ -1,7 +1,9 @@
 import { afterImplementer } from "../../domain/after-implementer/after-implementer.ts";
+import type { DrainEvent } from "../../domain/drain-event/drain-event.ts";
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
+import { squashCommitFor } from "../../domain/squash-commit-for/squash-commit-for.ts";
 import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
@@ -14,8 +16,9 @@ import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 
 /**
  * Drains a feature (GLOSSARY.md): checks it, cuts its feature branch from
- * main if it has none, and gives each ready story, in drain order, a story run.
- * Without an agent runner it stops before git, since drain has no sandbox.
+ * main or merges main into it, and gives each ready story, in drain order, a
+ * story run that lands its work on the feature branch. Without an agent
+ * runner it stops before git, since drain has no sandbox.
  *
  * It hands each event to `onEvent` as it happens, and doesn't wait on it.
  */
@@ -69,25 +72,78 @@ export async function drainFeature(
       ],
     };
   }
+  let brought: Partial<Extract<DrainEvent, { kind: "drain-started" }>> =
+    cut.kind === "created" ? { featureBranchCutFrom: "main" } : {};
+  if (cut.kind === "exists") {
+    const merge = await git.mergeBranch("main", featureBranch);
+    switch (merge.kind) {
+      case "up-to-date":
+        break;
+      case "fast-forwarded":
+        brought = { featureBranchMerged: { from: "main", by: "fast-forward" } };
+        break;
+      case "merged":
+        brought = { featureBranchMerged: { from: "main", by: "merge-commit" } };
+        break;
+      case "conflict":
+        return {
+          kind: "conflict",
+          feature: heading,
+          featureBranch,
+          base: "main",
+          files: merge.files,
+        };
+      case "missing-base":
+        return {
+          kind: "invalid",
+          problems: [
+            {
+              source: "main",
+              reason: `there's no such branch to merge into ${featureBranch}`,
+            },
+          ],
+        };
+      case "checked-out":
+        return {
+          kind: "invalid",
+          problems: [
+            {
+              source: featureBranch,
+              reason: `is checked out in ${merge.worktree}. drain moves the feature branch, so check out another branch there first`,
+            },
+          ],
+        };
+      default:
+        throw new Error(
+          `A branch merge of an unknown kind: ${JSON.stringify(merge satisfies never)}`,
+        );
+    }
+  }
 
   onEvent({
     kind: "drain-started",
     feature: heading,
     featureBranch,
-    ...(cut.kind === "created" ? { featureBranchCutFrom: "main" } : {}),
+    ...brought,
     stories: ready.map(({ id, title }) => ({ id, title })),
   });
 
+  const titles = new Map(feature.stories.map(({ id, title }) => [id, title]));
   const storyRuns = [];
-  const drainedStories: { title: string; summary: string }[] = [];
   for (const story of ready) {
     const storyBranch = `story/${slug}/${story.id}`;
     const storyHeading = { id: story.id, title: story.title };
     onEvent({ kind: "story-run-started", story: storyHeading, storyBranch });
+    // The feature branch holds every story drained so far, in this drain or
+    // an earlier one. A story that has since left the tracker keeps its id.
+    const landed = await git.landedStories(featureBranch, "main");
     const outcome = await runStory(story, storyBranch, {
       feature,
       featureBranch,
-      drainedStories: [...drainedStories],
+      drainedStories: landed.map(({ story: id, summary }) => ({
+        title: titles.get(id) ?? id,
+        summary,
+      })),
       git,
       agentRunner,
       onEvent,
@@ -99,9 +155,6 @@ export async function drainFeature(
       outcome,
     });
     storyRuns.push({ story: storyHeading, storyBranch, outcome });
-    if (outcome.kind === "drained") {
-      drainedStories.push({ title: story.title, summary: outcome.summary });
-    }
   }
   return { kind: "finished", feature: heading, featureBranch, storyRuns };
 }
@@ -152,6 +205,7 @@ async function runStory(
   }
   const { sandbox } = opening;
   const heading = { id: story.id, title: story.title };
+  let outcome: StoryRunOutcome;
   try {
     onEvent({ kind: "step-started", story: heading, step: "implementer" });
     const call = await sandbox.runImplementer({
@@ -160,10 +214,34 @@ async function runStory(
       drainedStories,
     });
     onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
-    return afterImplementer(call);
+    outcome = afterImplementer(call);
   } finally {
     // Also when the implementer throws: the error stops the drain.
     await sandbox.close();
+  }
+  if (outcome.kind !== "drained") return outcome;
+
+  // A story is drained once its work has landed on the feature branch.
+  const squash = await git.squashBranch(
+    storyBranch,
+    featureBranch,
+    squashCommitFor(story, outcome),
+  );
+  switch (squash.kind) {
+    case "squashed":
+      return outcome;
+    case "diverged":
+      return needsHuman(
+        `its work didn't land: ${featureBranch} moved while it ran`,
+      );
+    case "checked-out":
+      return needsHuman(
+        `its work didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
+      );
+    default:
+      throw new Error(
+        `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
+      );
   }
 }
 

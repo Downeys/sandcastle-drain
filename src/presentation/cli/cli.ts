@@ -57,6 +57,10 @@ export async function runCli(
           // A drain that ran exits 0, whatever became of its stories.
           stdout.write(finishedText(result));
           return;
+        case "conflict":
+          stderr.write(conflictText(feature, result));
+          exitCode = 1;
+          return;
         case "invalid":
           stderr.write(problemsText(feature, result.problems));
           exitCode = 1;
@@ -81,18 +85,14 @@ export async function runCli(
 function eventText(event: DrainFeatureEvent): string {
   switch (event.kind) {
     case "drain-started": {
-      const { feature, featureBranch, featureBranchCutFrom, stories } = event;
+      const { feature, featureBranch, stories } = event;
       const count =
         stories.length === 1
           ? "1 ready story"
           : `${stories.length} ready stories`;
-      const cut =
-        featureBranchCutFrom === undefined
-          ? ""
-          : `, cut from ${featureBranchCutFrom}`;
       const width = Math.max(...stories.map((story) => story.id.length));
       return lines([
-        `${feature.title}: ${count}, in drain order, on ${featureBranch}${cut}`,
+        `${feature.title}: ${count}, in drain order, on ${featureBranch}${broughtText(event)}`,
         ...stories.map(
           (story) => `  ${story.id.padEnd(width)}  ${story.title}`,
         ),
@@ -121,6 +121,28 @@ function eventText(event: DrainFeatureEvent): string {
   }
 }
 
+/** How the drain brought the feature branch up to date, if it had to. */
+function broughtText({
+  featureBranchCutFrom,
+  featureBranchMerged,
+}: Extract<DrainFeatureEvent, { kind: "drain-started" }>): string {
+  if (featureBranchCutFrom !== undefined) {
+    return `, cut from ${featureBranchCutFrom}`;
+  }
+  if (featureBranchMerged === undefined) return "";
+  const { from, by } = featureBranchMerged;
+  switch (by) {
+    case "merge-commit":
+      return `, with ${from} merged in`;
+    case "fast-forward":
+      return `, fast-forwarded to ${from}`;
+    default:
+      throw new Error(
+        `A merge of an unknown kind: ${JSON.stringify(by satisfies never)}`,
+      );
+  }
+}
+
 /** How an agent call ended, after the step's name. */
 function callText(
   call: Extract<DrainFeatureEvent, { kind: "step-ended" }>["call"],
@@ -145,8 +167,10 @@ function callText(
   }
 }
 
+/** How many stories drained, and where their work is. */
 function finishedText({
   feature,
+  featureBranch,
   storyRuns,
 }: Extract<DrainFeatureResult, { kind: "finished" }>): string {
   const drained = storyRuns.filter(
@@ -157,7 +181,22 @@ function finishedText({
   if (needHuman > 0) {
     counts.push(`${needHuman} ${needHuman === 1 ? "needs" : "need"} a human`);
   }
-  return lines([`${feature.title}: ${counts.join(", ")}`]);
+  return lines([`${feature.title}: ${counts.join(", ")}, on ${featureBranch}`]);
+}
+
+function conflictText(
+  feature: string,
+  {
+    featureBranch,
+    base,
+    files,
+  }: Extract<DrainFeatureResult, { kind: "conflict" }>,
+): string {
+  return lines([
+    `drain can't run ${feature}: merging ${base} into ${featureBranch} conflicts in:`,
+    ...files.map((file) => `  ${file}`),
+    `Merge ${base} into ${featureBranch} yourself, then run drain again.`,
+  ]);
 }
 
 function problemsText(feature: string, problems: readonly Problem[]): string {
