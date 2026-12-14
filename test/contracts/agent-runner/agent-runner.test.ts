@@ -25,6 +25,7 @@ import type { StubClaude } from "../../stub-claude/types/stub-claude.ts";
 import { createTestSandboxProvider } from "../../test-sandbox-provider/test-sandbox-provider.ts";
 import type { TestSandboxProvider } from "../../test-sandbox-provider/types/test-sandbox-provider.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
+import { flagValue } from "../../utils/flag-value.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
 
@@ -1486,12 +1487,6 @@ function stepFlags(args: readonly string[]) {
     maxBudgetUsd: flagValue(args, "--max-budget-usd"),
     settings: parsed,
   };
-}
-
-/** The value given after a flag on a command line. */
-function flagValue(args: readonly string[], flag: string): string | undefined {
-  const index = args.indexOf(flag);
-  return index === -1 ? undefined : args[index + 1];
 }
 
 /**

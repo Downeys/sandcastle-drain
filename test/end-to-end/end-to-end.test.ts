@@ -6,8 +6,10 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vitest";
+import { PRE_COMPACT_HOOK } from "../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
 import { installStubClaude } from "../stub-claude/stub-claude.ts";
 import type { ScratchRepo } from "../types/scratch-repo.ts";
+import { flagValue } from "../utils/flag-value.ts";
 import { runNode } from "../utils/run-node.ts";
 import { createScratchRepo } from "../utils/scratch-repo.ts";
 import { tempFolder } from "../utils/temp-folder.ts";
@@ -49,9 +51,17 @@ test(
       "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
       ...stories,
     });
-    // A file stored with CRLF, which the ledger's implementer edits.
     await commitOn(repo, "main", {
+      // A file stored with CRLF, which the ledger's implementer edits.
       "totals.csv": "story,tokens\r\nledger,0\r\n",
+      // The implementer's settings, over its defaults.
+      ".sandcastle-drain/config.yaml": [
+        "steps:",
+        "  implementer:",
+        "    maxTurns: 150",
+        "    compactAt: 300000",
+        "",
+      ].join("\n"),
     });
     await pushToOrigin(repo);
     // A person's work in progress, which the drain mustn't touch.
@@ -187,7 +197,28 @@ test(
     // The result retry resumed the session of the ledger's first agent call.
     const retryArgs =
       invocations.find(({ prompt }) => prompt.includes(RETRY_TEXT))?.args ?? [];
-    expect(retryArgs[retryArgs.indexOf("--resume") + 1]).toBe(LEDGER_SESSION);
+    expect(flagValue(retryArgs, "--resume")).toBe(LEDGER_SESSION);
+    // Every agent call, the result retry's included, ran with the
+    // implementer's settings: config.yaml's over the defaults.
+    const implementerSettings = {
+      model: "claude-opus-5-5",
+      effort: "xhigh",
+      maxTurns: "150",
+      maxBudgetUsd: undefined,
+      settings: {
+        autoCompactWindow: 300_000,
+        hooks: {
+          PreCompact: [
+            { hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] },
+          ],
+        },
+      },
+    };
+    expect(invocations.map(({ args }) => stepFlags(args))).toEqual([
+      implementerSettings,
+      implementerSettings,
+      implementerSettings,
+    ]);
 
     // The story run's logs hold what the implementer left uncommitted, in
     // the drain's folder, named for the time it started.
@@ -490,6 +521,20 @@ function drainLines(stdout: string): string[] {
         !line.startsWith("[implementer] Started on branch ") &&
         !/^\s+tail -f /.test(line),
     );
+}
+
+/** The flags of an agent call's command line that its step's settings set. */
+function stepFlags(args: readonly string[]) {
+  const settings = flagValue(args, "--settings");
+  const parsed: unknown =
+    settings === undefined ? undefined : JSON.parse(settings);
+  return {
+    model: flagValue(args, "--model"),
+    effort: flagValue(args, "--effort"),
+    maxTurns: flagValue(args, "--max-turns"),
+    maxBudgetUsd: flagValue(args, "--max-budget-usd"),
+    settings: parsed,
+  };
 }
 
 /** A story's file, ready and without dependencies unless it says otherwise. */
