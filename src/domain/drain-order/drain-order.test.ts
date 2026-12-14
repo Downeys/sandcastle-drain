@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { drainOrder } from "./drain-order.ts";
-import type { Story } from "./story.ts";
+import type { Story } from "../story/story.ts";
 
 test("stories without dependencies drain in number order", () => {
   const stories = [story(3, "third"), story(1, "first"), story(2, "second")];

@@ -1,4 +1,4 @@
-import type { Feature } from "../../domain/feature.ts";
+import type { Feature } from "../../domain/feature/feature.ts";
 import type { Problem } from "../problem.ts";
 
 /** Where a team keeps its features and stories (GLOSSARY.md). */

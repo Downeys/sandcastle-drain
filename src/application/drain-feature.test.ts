@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
-import type { Feature } from "../domain/feature.ts";
-import type { Story, StoryStatus } from "../domain/story.ts";
+import type { Feature } from "../domain/feature/feature.ts";
+import type { Story } from "../domain/story/story.ts";
+import type { StoryStatus } from "../domain/story/types/story-status.ts";
 import { drainFeature } from "./drain-feature.ts";
 import { FakeTracker } from "./ports/fakes/fake-tracker.ts";
 

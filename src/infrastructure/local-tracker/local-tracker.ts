@@ -3,7 +3,8 @@ import path from "node:path";
 import * as z from "zod";
 import type { Problem } from "../../application/problem.ts";
 import type { FeatureRead, Tracker } from "../../application/ports/tracker.ts";
-import { STORY_STATUSES, type Story } from "../../domain/story.ts";
+import { STORY_STATUSES } from "../../domain/story/constants/story-statuses.ts";
+import type { Story } from "../../domain/story/story.ts";
 import { acceptanceCriteria } from "./acceptance-criteria.ts";
 import { frontmatter } from "./frontmatter.ts";
 

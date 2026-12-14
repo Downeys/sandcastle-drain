@@ -1,4 +1,4 @@
-import type { Story } from "./story.ts";
+import type { Story } from "../story/story.ts";
 
 /** A goal delivered as one branch, made of stories. */
 export type Feature = {

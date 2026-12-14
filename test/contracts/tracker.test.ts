@@ -7,8 +7,8 @@ import { stringify } from "yaml";
 import { FakeTracker } from "../../src/application/ports/fakes/fake-tracker.ts";
 import type { Problem } from "../../src/application/problem.ts";
 import type { Tracker } from "../../src/application/ports/tracker.ts";
-import { drainOrder } from "../../src/domain/drain-order.ts";
-import type { StoryStatus } from "../../src/domain/story.ts";
+import { drainOrder } from "../../src/domain/drain-order/drain-order.ts";
+import type { StoryStatus } from "../../src/domain/story/types/story-status.ts";
 import { LocalTracker } from "../../src/infrastructure/local-tracker/local-tracker.ts";
 import { tempFolder } from "../support/temp-folder.ts";
 

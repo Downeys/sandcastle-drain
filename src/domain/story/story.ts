@@ -1,13 +1,4 @@
-/** The states a story moves through (GLOSSARY.md). */
-export const STORY_STATUSES = [
-  "draft",
-  "ready",
-  "in-progress",
-  "drained",
-  "needs-human",
-] as const;
-
-export type StoryStatus = (typeof STORY_STATUSES)[number];
+import type { StoryStatus } from "./types/story-status.ts";
 
 /** One slice of a feature, judged by its acceptance criteria. */
 export type Story = {

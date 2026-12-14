@@ -1,5 +1,6 @@
-import { drainOrder, type OrderProblem } from "../domain/drain-order.ts";
-import type { Story } from "../domain/story.ts";
+import { drainOrder } from "../domain/drain-order/drain-order.ts";
+import type { OrderProblem } from "../domain/drain-order/types/order-problem.ts";
+import type { Story } from "../domain/story/story.ts";
 import type { Problem } from "./problem.ts";
 import type { Tracker } from "./ports/tracker.ts";
 

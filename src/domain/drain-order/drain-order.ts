@@ -1,29 +1,12 @@
-import type { Story } from "./story.ts";
-
-export type DrainOrder =
-  | { readonly kind: "ordered"; readonly stories: readonly Story[] }
-  | {
-      readonly kind: "unorderable";
-      readonly problems: readonly OrderProblem[];
-    };
-
-/** Why a feature's stories can't be put in a drain order. */
-export type OrderProblem =
-  | {
-      readonly kind: "duplicate-id" | "duplicate-number" | "cycle";
-      readonly stories: readonly Story[];
-    }
-  | {
-      readonly kind: "unknown-dependency";
-      readonly story: Story;
-      readonly dependency: string;
-    };
+import type { Story } from "../story/story.ts";
+import type { DrainOrderResult } from "./types/drain-order-result.ts";
+import type { OrderProblem } from "./types/order-problem.ts";
 
 /**
  * The order a drain takes a feature's stories in (GLOSSARY.md): each story
  * after its dependencies, ties broken by the story's number.
  */
-export function drainOrder(stories: readonly Story[]): DrainOrder {
+export function drainOrder(stories: readonly Story[]): DrainOrderResult {
   const byNumber = stories.toSorted((a, b) => a.number - b.number);
 
   const problems: OrderProblem[] = [
