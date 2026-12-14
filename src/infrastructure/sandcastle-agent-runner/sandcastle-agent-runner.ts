@@ -9,8 +9,10 @@ import {
   type Sandbox,
   type SandboxRunResult,
 } from "@ai-hero/sandcastle";
+import type { ZodType } from "zod";
 import type { AgentRunner } from "../../application/contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
+import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { Step } from "../../domain/drain-event/types/step.ts";
@@ -23,10 +25,14 @@ import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { asAgentCall } from "./utils/as-agent-call.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
+import { resultRetryPrompt } from "./utils/result-retry-prompt.ts";
 import { withCleanTree } from "./utils/with-clean-tree.ts";
 
 // Story 08 makes each step's model a setting.
 const IMPLEMENTER_MODEL = "claude-opus-5-5";
+
+/** The tag of the block that holds the implementer's structured result. */
+const IMPLEMENTER_TAG = "implementer-result";
 
 /**
  * The folders in the target repo that drain's sandboxes write to, as
@@ -146,6 +152,7 @@ export class SandcastleAgentRunner implements AgentRunner {
       kind: "opened",
       sandbox: {
         runImplementer: (input) => runImplementer(open, input),
+        retryImplementer: (retry) => retryImplementer(open, retry),
         close: async () => {
           await sandbox.close();
         },
@@ -191,23 +198,69 @@ async function runImplementer(
   open: OpenSandbox,
   input: ImplementerInput,
 ): Promise<AgentCallOutcome<ImplementerResult>> {
-  // An inline prompt reaches the agent as it is. A prompt file would have
-  // sandcastle fill {{KEY}}s and run !`commands` in the story's text.
-  const prompt = await implementerPrompt(input);
-  const call = await agentCall(open, {
-    agent: asAgentCall(withCleanTree(claudeCode(IMPLEMENTER_MODEL))),
-    prompt,
+  return structuredCall(open, {
     step: "implementer",
+    tag: IMPLEMENTER_TAG,
+    schema: IMPLEMENTER_RESULT_SCHEMA,
+    agent: claudeCode(IMPLEMENTER_MODEL),
+    // An inline prompt reaches the agent as it is. A prompt file would have
+    // sandcastle fill {{KEY}}s and run !`commands` in the story's text.
+    prompt: await implementerPrompt(input),
+  });
+}
+
+/**
+ * A result retry of the implementer's (ADR 0004). drain passes `--resume`
+ * itself, and Claude finds the session in the story's Claude folder.
+ * sandcastle's own `resumeSession` would first look for the session's file
+ * on the host, where an isolated provider never puts it.
+ */
+async function retryImplementer(
+  open: OpenSandbox,
+  retry: ResultRetry,
+): Promise<AgentCallOutcome<ImplementerResult>> {
+  return structuredCall(open, {
+    step: "implementer",
+    tag: IMPLEMENTER_TAG,
+    schema: IMPLEMENTER_RESULT_SCHEMA,
+    agent: claudeCode(IMPLEMENTER_MODEL, {
+      extraArgs: ["--resume", retry.session],
+    }),
+    prompt: resultRetryPrompt(IMPLEMENTER_TAG, retry),
+  });
+}
+
+/**
+ * Runs an agent call that ends with a structured result, and reads the
+ * result as every step's is read (ADR 0004): the last block tagged for the
+ * step, checked against the step's schema.
+ */
+async function structuredCall<R>(
+  open: OpenSandbox,
+  {
+    step,
+    tag,
+    schema,
+    agent,
+    prompt,
+  }: {
+    readonly step: Step;
+    readonly tag: string;
+    readonly schema: ZodType<R>;
+    readonly agent: AgentProvider;
+    readonly prompt: string;
+  },
+): Promise<AgentCallOutcome<R>> {
+  const call = await agentCall(open, {
+    agent: asAgentCall(withCleanTree(agent)),
+    prompt,
+    step,
   });
   if (call.kind !== "ran") return call;
   const { run } = call;
   const commits = run.commits.length;
 
-  const parsed = parseTagged(
-    run.stdout,
-    "implementer-result",
-    IMPLEMENTER_RESULT_SCHEMA,
-  );
+  const parsed = parseTagged(run.stdout, tag, schema);
   switch (parsed.kind) {
     case "ok":
       return { kind: "returned", result: parsed.value, commits };

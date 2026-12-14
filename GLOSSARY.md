@@ -106,6 +106,10 @@ _Avoid_: agent run, turn
 An agent's conversation with its model, kept in its story's Claude folder, which a later agent call can resume.
 _Avoid_: conversation, thread, chat
 
+**Result retry**:
+An agent call that resumes the session of an agent call whose structured result was missing or invalid, to ask for the result again.
+_Avoid_: re-run, repair
+
 **Structured result**:
 The JSON an agent ends its agent call with, in a block tagged for its step, such as `<implementer-result>`. drain checks it against the step's schema before it trusts it.
 _Avoid_: output, response, report

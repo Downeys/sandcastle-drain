@@ -46,6 +46,26 @@ type Scenario = {
   readonly expected?: unknown;
 };
 
+/**
+ * A result retry's agent call, as a test arranges it. It follows an
+ * implementer that ends without a result, with one commit.
+ */
+type RetryScenario = {
+  readonly name: string;
+  /** What the retry does, for a runner that runs one. */
+  readonly retry: {
+    /** The text its reply ends with. */
+    readonly reply: string;
+    /** How many commits it makes. */
+    readonly commits: number;
+    readonly exitCode?: number;
+  };
+  /** What a runner that runs no retry gives in its place. */
+  readonly outcome: AgentCallOutcome<ImplementerResult>;
+  /** The outcome every runner gives, where it may differ in its details. */
+  readonly expected?: unknown;
+};
+
 type Implementation = {
   readonly name: string;
   /**
@@ -53,6 +73,11 @@ type Implementation = {
    * `story/accounting/ledger`, does what the scenario says.
    */
   readonly arrange: (scenario: Scenario) => Promise<AgentRunner>;
+  /**
+   * An agent runner on which the ledger story's implementer ends without a
+   * result, and its result retry does what the scenario says.
+   */
+  readonly arrangeRetry: (scenario: RetryScenario) => Promise<AgentRunner>;
 };
 
 const STORY_BRANCH = "story/accounting/ledger";
@@ -68,6 +93,19 @@ const implementations: readonly Implementation[] = [
     name: "FakeAgentRunner",
     arrange: async ({ outcome }) =>
       new FakeAgentRunner({ ledger: { kind: "opens", implementer: outcome } }),
+    arrangeRetry: async ({ outcome }) =>
+      new FakeAgentRunner({
+        ledger: {
+          kind: "opens",
+          implementer: {
+            kind: "no-result",
+            problem: { kind: "missing" },
+            commits: 1,
+            session: LEDGER_SESSION,
+          },
+          retries: [outcome],
+        },
+      }),
   },
   {
     name: "SandcastleAgentRunner",
@@ -93,8 +131,32 @@ const implementations: readonly Implementation[] = [
         ? withHostChange(runner, repo, "untracked")
         : runner;
     },
+    arrangeRetry: async ({ retry }) => {
+      const { runner } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
+          commits: [STEP_1],
+          stream: [{ text: "I'm done." }],
+        },
+        {
+          promptContains: RETRY_TEXT,
+          commits: Array.from({ length: retry.commits }, (_, index) => ({
+            message: `fix(ledger): retry ${index + 1}`,
+            files: { [`retry-${index + 1}.txt`]: `retry ${index + 1}\n` },
+          })),
+          stream: [{ text: retry.reply }],
+          ...(retry.exitCode === undefined ? {} : { exitCode: retry.exitCode }),
+        },
+      ]);
+      return runner;
+    },
   },
 ];
+
+/** Text that every result retry's prompt holds. */
+const RETRY_TEXT =
+  "Your previous response did not produce valid structured output.";
 
 const input: ImplementerInput = {
   feature: {
@@ -122,6 +184,13 @@ const criterion = {
   criterion: "Each agent call appends one line to the ledger.",
   met: true,
   evidence: "ledger.test.ts passes.",
+};
+
+/** An implementer's result for a story that's done, as its reply gives it. */
+const done = {
+  outcome: "done",
+  criteria: [criterion],
+  summary: "Each agent call appends a line to ledger.txt.",
 };
 
 const scenarios: readonly Scenario[] = [
@@ -323,7 +392,42 @@ const scenarios: readonly Scenario[] = [
 // Windows runs every sandbox command through Git for Windows' sh, which is slow to start.
 const SANDBOX_TIMEOUT = 60_000;
 
-describe.each(implementations)("$name", ({ arrange }) => {
+const retryScenarios: readonly RetryScenario[] = [
+  {
+    name: "returns a valid result",
+    retry: { reply: tagged(done), commits: 0 },
+    outcome: {
+      kind: "returned",
+      result: {
+        outcome: { kind: "done" },
+        criteria: [criterion],
+        summary: "Each agent call appends a line to ledger.txt.",
+      },
+      commits: 0,
+    },
+  },
+  {
+    name: "still gives no result",
+    retry: { reply: "Still done.", commits: 0 },
+    outcome: {
+      kind: "no-result",
+      problem: { kind: "missing" },
+      commits: 0,
+      session: LEDGER_SESSION,
+    },
+  },
+  {
+    name: "commits, and exits 1",
+    retry: { reply: "Interrupted.", commits: 1, exitCode: 1 },
+    outcome: {
+      kind: "failed",
+      reason: "claude-code exited with code 1: Interrupted.",
+    },
+    expected: { kind: "failed", reason: textContaining("exited with code 1") },
+  },
+];
+
+describe.each(implementations)("$name", ({ arrange, arrangeRetry }) => {
   test.each(scenarios)(
     "an implementer that $name",
     async (scenario) => {
@@ -332,6 +436,149 @@ describe.each(implementations)("$name", ({ arrange }) => {
       const call = await implementOnce(runner, input);
 
       expect(call).toEqual(scenario.expected ?? scenario.outcome);
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test.each(retryScenarios)(
+    "a result retry that $name",
+    async (scenario) => {
+      const runner = await arrangeRetry(scenario);
+
+      const { retry } = await implementAndRetry(runner, 1);
+
+      expect(retry).toEqual(scenario.expected ?? scenario.outcome);
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+describe("SandcastleAgentRunner, on a result retry", () => {
+  test.each([
+    {
+      problem: "no result",
+      reply: "I'm done.",
+      retriesLeft: 1,
+      prompt: [
+        "Your previous response did not produce valid structured output.",
+        "",
+        "Retries remaining after this attempt: 1.",
+        "",
+        "Problem:",
+        "Structured output tag <implementer-result> not found in agent output",
+        "",
+        "Parser detail:",
+        "(no parser detail)",
+        "",
+        "Previous matched output:",
+        "(no matching tag was emitted)",
+        "",
+        "Emit only a corrected <implementer-result> block. Do not change files or run commands.",
+      ].join("\n"),
+    },
+    {
+      problem: "a result that isn't JSON",
+      reply: '<implementer-result>{"outcome": "done",}</implementer-result>',
+      retriesLeft: 0,
+      prompt: [
+        "Your previous response did not produce valid structured output.",
+        "",
+        "Retries remaining after this attempt: 0.",
+        "",
+        "Problem:",
+        "Structured output tag <implementer-result> contains invalid JSON",
+        "",
+        "Parser detail:",
+        "Expected double-quoted property name in JSON at position 19 (line 1 column 20)",
+        "",
+        "Previous matched output:",
+        '{"outcome": "done",}',
+        "",
+        "Emit only a corrected <implementer-result> block. Do not change files or run commands.",
+      ].join("\n"),
+    },
+    {
+      problem: "a result that doesn't match its schema",
+      reply: tagged({ outcome: "done", criteria: [], summary: "Done." }),
+      retriesLeft: 1,
+      prompt: [
+        "Your previous response did not produce valid structured output.",
+        "",
+        "Retries remaining after this attempt: 1.",
+        "",
+        "Problem:",
+        "Structured output tag <implementer-result> failed schema validation",
+        "",
+        "Parser detail:",
+        "✖ Too small: expected array to have >=1 items",
+        "  → at criteria",
+        "",
+        "Previous matched output:",
+        "",
+        '{"outcome":"done","criteria":[],"summary":"Done."}',
+        "",
+        "",
+        "Emit only a corrected <implementer-result> block. Do not change files or run commands.",
+      ].join("\n"),
+    },
+  ])(
+    "after $problem, resumes the call's session and says what was wrong in sandcastle's words",
+    async ({ reply, retriesLeft, prompt }) => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
+          stream: [{ text: reply }],
+        },
+        { promptContains: RETRY_TEXT, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementAndRetry(runner, retriesLeft);
+
+      const retry = (await stub.invocations())[1];
+      expect({
+        resume: flagValue(retry?.args ?? [], "--resume"),
+        prompt: retry?.prompt,
+      }).toEqual({ resume: LEDGER_SESSION, prompt });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "is an agent call of its own: marked, numbered in the story run's logs, with what it left uncommitted saved",
+    async () => {
+      const commands: string[] = [];
+      const { runner, logs } = await sandcastleRunner(
+        [
+          {
+            promptContains: LEDGER_STORY,
+            sessionId: LEDGER_SESSION,
+            commits: [LEDGER_COMMIT],
+            stream: [{ text: "I'm done." }],
+          },
+          {
+            promptContains: RETRY_TEXT,
+            uncommitted: { "notes/retry.txt": "Left by the retry.\n" },
+            stream: [{ text: tagged(done) }],
+          },
+        ],
+        { onExec: (command) => commands.push(command) },
+      );
+
+      const { retry } = await implementAndRetry(runner, 1);
+
+      const patch = await readFile(
+        path.join(logs, "ledger", "2-implementer.uncommitted.patch"),
+        "utf8",
+      );
+      expect({
+        retry: retry.kind,
+        agentCalls: commands.filter(isAgentCall).length,
+        firstLeftNothing: existsSync(
+          path.join(logs, "ledger", "1-implementer.uncommitted.patch"),
+        ),
+      }).toEqual({ retry: "returned", agentCalls: 2, firstLeftNothing: false });
+      expect(patch).toContain("+Left by the retry.");
     },
     SANDBOX_TIMEOUT,
   );
@@ -937,12 +1184,6 @@ const LEFTOVERS = {
 /** A file that the target repo's .gitignore ignores, in tests that commit one. */
 const IGNORED = "node_modules/pkg/index.js";
 
-const done = {
-  outcome: "done",
-  criteria: [criterion],
-  summary: "Each agent call appends a line to ledger.txt.",
-};
-
 /** Opens the ledger story's sandbox, runs its implementer once, and closes it. */
 async function implementOnce(
   runner: AgentRunner,
@@ -958,6 +1199,42 @@ async function implementOnce(
   } finally {
     await opening.sandbox.close();
   }
+}
+
+/**
+ * Opens the ledger story's sandbox, runs its implementer, which must end
+ * without a valid result, retries the result once, and closes the sandbox.
+ */
+async function implementAndRetry(
+  runner: AgentRunner,
+  retriesLeft: number,
+): Promise<{
+  first: Extract<AgentCallOutcome<ImplementerResult>, { kind: "no-result" }>;
+  retry: AgentCallOutcome<ImplementerResult>;
+}> {
+  const opening = await runner.openSandbox({
+    id: "ledger",
+    branch: STORY_BRANCH,
+  });
+  if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+  try {
+    const first = await opening.sandbox.runImplementer(input);
+    if (first.kind !== "no-result") throw new Error(JSON.stringify(first));
+    const retry = await opening.sandbox.retryImplementer({
+      session: first.session,
+      problem: first.problem,
+      retriesLeft,
+    });
+    return { first, retry };
+  } finally {
+    await opening.sandbox.close();
+  }
+}
+
+/** The value given after a flag on a command line. */
+function flagValue(args: readonly string[], flag: string): string | undefined {
+  const index = args.indexOf(flag);
+  return index === -1 ? undefined : args[index + 1];
 }
 
 /**
