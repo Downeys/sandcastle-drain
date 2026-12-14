@@ -278,6 +278,46 @@ test("a story whose sandbox doesn't open needs a human, who gets the reason", as
   });
 });
 
+test("tells each implementer its feature, its story, and the summaries of the stories drained before it", async () => {
+  const stories = [
+    story(1, "ledger", "ready"),
+    story(2, "budget", "ready"),
+    story(3, "report", "ready"),
+  ];
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call.")),
+    budget: opens(asks("How large is a budget?")),
+    report: opens(done("Summed up a drain.")),
+  });
+
+  await drain({ tracker: new FakeTracker([feature(stories)]), agentRunner });
+
+  const inputs = agentRunner.calls.flatMap((call) =>
+    call.kind === "implemented" ? [call.input] : [],
+  );
+  expect(inputs).toEqual([
+    {
+      feature: { title: "Accounting", description: "Keep count." },
+      story: stories[0],
+      drainedStories: [],
+    },
+    {
+      feature: { title: "Accounting", description: "Keep count." },
+      story: stories[1],
+      drainedStories: [
+        { title: "Story ledger", summary: "Recorded every agent call." },
+      ],
+    },
+    {
+      feature: { title: "Accounting", description: "Keep count." },
+      story: stories[2],
+      drainedStories: [
+        { title: "Story ledger", summary: "Recorded every agent call." },
+      ],
+    },
+  ]);
+});
+
 /** An agent runner on which the ledger story drains. */
 function ledgerDrains(): FakeAgentRunner {
   return new FakeAgentRunner({

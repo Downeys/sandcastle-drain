@@ -5,6 +5,7 @@ import type { Feature } from "../../domain/feature/feature.ts";
 import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
+import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
 import type { Git } from "../contracts/git/git.ts";
 import type { Tracker } from "../contracts/tracker/tracker.ts";
 import type { Problem } from "../types/problem.ts";
@@ -66,11 +67,13 @@ export async function drainFeature(
   }
 
   const storyRuns = [];
+  const drainedStories: { title: string; summary: string }[] = [];
   for (const story of ready) {
     const storyBranch = `story/${slug}/${story.id}`;
     const outcome = await runStory(story, storyBranch, {
       feature,
       featureBranch,
+      drainedStories: [...drainedStories],
       git,
       agentRunner,
     });
@@ -79,6 +82,9 @@ export async function drainFeature(
       storyBranch,
       outcome,
     });
+    if (outcome.kind === "drained") {
+      drainedStories.push({ title: story.title, summary: outcome.summary });
+    }
   }
   return { kind: "finished", feature: heading, featureBranch, storyRuns };
 }
@@ -90,11 +96,13 @@ async function runStory(
   {
     feature,
     featureBranch,
+    drainedStories,
     git,
     agentRunner,
   }: {
     readonly feature: Feature;
     readonly featureBranch: string;
+    readonly drainedStories: ImplementerInput["drainedStories"];
     readonly git: Git;
     readonly agentRunner: AgentRunner;
   },
@@ -127,7 +135,7 @@ async function runStory(
   const call = await sandbox.runImplementer({
     feature: { title: feature.title, description: feature.description },
     story,
-    drainedStories: [],
+    drainedStories,
   });
   await sandbox.close();
   return afterImplementer(call);
