@@ -2,7 +2,8 @@
 // runner turns the same implementer's reply into the same outcome.
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { claudeCode, createSandbox } from "@ai-hero/sandcastle";
+import { describe, expect, onTestFinished, test } from "vitest";
 import type { AgentRunner } from "../../../src/application/contracts/agent-runner/agent-runner.ts";
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
@@ -10,6 +11,7 @@ import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/ag
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import type { SandboxProviderFactory } from "../../../src/infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
+import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
 import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
 import type { StubClaude } from "../../stub-claude/types/stub-claude.ts";
@@ -491,6 +493,61 @@ describe("SandcastleAgentRunner, when a sandbox won't open", () => {
       expect(opening.kind === "unavailable" && opening.reason).not.toContain(
         "\n",
       );
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+describe("drain's agent-call wrapper, through sandcastle", () => {
+  test(
+    "an agent call's variables reach the agent as they were given",
+    async () => {
+      // No value starts with / or looks like C:/, which MSYS on Windows
+      // rewrites on the way to node.exe.
+      const variables = {
+        DRAIN_QUOTES: `it's "quoted" 'twice'`,
+        DRAIN_DOLLARS: "$HOME, ${HOME} and $(echo no)",
+        DRAIN_BACKTICKS: "`echo no`",
+        DRAIN_BACKSLASH: String.raw`back\slash\n`,
+        DRAIN_SPACES: " two  spaces ",
+        DRAIN_NEWLINE: "one\ntwo\n",
+        DRAIN_EMPTY: "",
+      };
+      const repo = await createScratchRepo();
+      const stub = await installStubClaude({
+        calls: [{ promptContains: "Implement the story" }],
+      });
+      const sandboxProvider = await createTestSandboxProvider({
+        root: await tempFolder("drain-root-"),
+        stubBinDir: stub.binDir,
+      });
+      const sandbox = await createSandbox({
+        branch: STORY_BRANCH,
+        baseBranch: "main",
+        cwd: repo.path,
+        sandbox: sandboxProvider.forStory("ledger"),
+      });
+      // Registered after the temp folders, so it runs before they are removed.
+      onTestFinished(async () => {
+        await sandbox.close();
+      });
+
+      await sandbox.run({
+        agent: asAgentCall(claudeCode("claude-stub-5"), variables),
+        prompt: "Implement the story.",
+        logging: {
+          type: "file",
+          path: path.join(sandboxProvider.root, "sandcastle.log"),
+        },
+      });
+
+      const [invocation] = await stub.invocations();
+      const env: Readonly<Record<string, string>> = invocation?.env ?? {};
+      expect(
+        Object.fromEntries(
+          Object.keys(variables).map((name) => [name, env[name]]),
+        ),
+      ).toEqual(variables);
     },
     SANDBOX_TIMEOUT,
   );
