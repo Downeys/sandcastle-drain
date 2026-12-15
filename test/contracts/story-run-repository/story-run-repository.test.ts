@@ -1,7 +1,9 @@
 // The StoryRunRepository contract's suite (.claude/rules/testing.md): every
 // story run repository gives back each story's latest story run as it was
 // last saved.
-import { describe, expect, test } from "vitest";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { FakeStoryRunRepository } from "../../../src/application/contracts/story-run-repository/fakes/fake-story-run-repository.ts";
 import type { StoryRunRepository } from "../../../src/application/contracts/story-run-repository/story-run-repository.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
@@ -9,6 +11,24 @@ import type { ImplementerResult } from "../../../src/domain/implementer-result/i
 import type { StoryRun } from "../../../src/domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../../src/domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../../src/domain/story-run-outcome/story-run-outcome.ts";
+import { JsonStoryRunRepository } from "../../../src/infrastructure/json-story-run-repository/json-story-run-repository.ts";
+import { createScratchRepo } from "../../utils/scratch-repo.ts";
+
+// The file system, at the edge: each function does what the real one does,
+// unless a test makes it fail.
+vi.mock(import("node:fs/promises"), async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    writeFile: vi.fn<typeof real.writeFile>(real.writeFile),
+    rename: vi.fn<typeof real.rename>(real.rename),
+  };
+});
+
+afterEach(() => {
+  vi.mocked(writeFile).mockReset();
+  vi.mocked(rename).mockReset();
+});
 
 const STORY_BRANCH = "story/accounting/ledger";
 
@@ -238,6 +258,11 @@ const implementations: readonly Implementation[] = [
     name: "FakeStoryRunRepository",
     arrange: async () => new FakeStoryRunRepository(),
   },
+  {
+    name: "JsonStoryRunRepository",
+    arrange: async () =>
+      new JsonStoryRunRepository({ root: (await createScratchRepo()).path }),
+  },
 ];
 
 describe.each(implementations)("$name", ({ arrange }) => {
@@ -344,3 +369,248 @@ describe.each(implementations)("$name", ({ arrange }) => {
     });
   });
 });
+
+describe("JsonStoryRunRepository, at the edge", () => {
+  test("writes a story run's file with every key in a fixed order, nulls included, indented 2 spaces, with LF line ends", async () => {
+    const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+    // A story run in progress, its keys and its step's given in another order.
+    const shuffled: StoryRun = {
+      steps: [
+        {
+          outcome: {
+            commits: 1,
+            result: {
+              summary: "Each agent call appends a line to ledger.txt.",
+              criteria: [
+                {
+                  evidence: "ledger.test.ts passes.",
+                  met: true,
+                  criterion: CRITERION,
+                },
+              ],
+              outcome: { kind: "done" },
+            },
+            kind: "returned",
+          },
+          step: "implementer",
+        },
+      ],
+      storyBranch: STORY_BRANCH,
+      number: 1,
+      story: "ledger",
+      feature: "accounting",
+    };
+
+    await storyRuns.save(shuffled);
+
+    expect(await readFile(path.join(storyFolder, "1.json"), "utf8")).toBe(
+      [
+        "{",
+        '  "feature": "accounting",',
+        '  "story": "ledger",',
+        '  "number": 1,',
+        '  "storyBranch": "story/accounting/ledger",',
+        '  "steps": [',
+        "    {",
+        '      "step": "implementer",',
+        '      "session": null,',
+        '      "outcome": {',
+        '        "kind": "returned",',
+        '        "result": {',
+        '          "outcome": {',
+        '            "kind": "done"',
+        "          },",
+        '          "criteria": [',
+        "            {",
+        '              "criterion": "Each agent call appends one line to the ledger.",',
+        '              "met": true,',
+        '              "evidence": "ledger.test.ts passes."',
+        "            }",
+        "          ],",
+        '          "summary": "Each agent call appends a line to ledger.txt.",',
+        '          "subject": null',
+        "        },",
+        '        "commits": 1',
+        "      }",
+        "    }",
+        "  ],",
+        '  "outcome": null',
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("leaves a story run's last save as it was, and no other file, when a save is cut short", async () => {
+    const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+    const started = await storyRuns.start(LEDGER);
+    const real =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    // The disk fills halfway through the file.
+    vi.mocked(writeFile).mockImplementationOnce(async (file, data) => {
+      const text = typeof data === "string" ? data : "";
+      await real.writeFile(file, text.slice(0, text.length / 2));
+      throw fileSystemError("ENOSPC", "no space left on device, write");
+    });
+
+    await expect(
+      storyRuns.save({ ...started, steps: [implemented(DONE)] }),
+    ).rejects.toThrow("ENOSPC");
+
+    expect(await storyRuns.latest("accounting", "ledger")).toStrictEqual({
+      kind: "found",
+      storyRun: started,
+    });
+    expect(await readdir(storyFolder)).toEqual(["1.json"]);
+  });
+
+  test("passes over a temp file that a drain killed mid-save left, and any file not named for a story run", async () => {
+    const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+    const first = await storyRuns.start(LEDGER);
+    await writeFile(
+      path.join(storyFolder, ".2.json.0b5e7c1a.tmp"),
+      '{\n  "feature": "accou',
+    );
+    await writeFile(path.join(storyFolder, "3.json.orig"), "{}\n");
+    await writeFile(path.join(storyFolder, "notes.json"), "{}\n");
+
+    const read = await storyRuns.latest("accounting", "ledger");
+    const next = await storyRuns.start(LEDGER);
+
+    expect({ read, next: next.number }).toStrictEqual({
+      read: { kind: "found", storyRun: first },
+      next: 2,
+    });
+  });
+
+  test("saves a story run whose file is locked for a moment, as Windows' antivirus and indexer lock files", async () => {
+    const { storyRuns } = await jsonStoryRunRepository();
+    const started = await storyRuns.start(LEDGER);
+    const locked = fileSystemError("EPERM", "operation not permitted, rename");
+    vi.mocked(rename)
+      .mockRejectedValueOnce(locked)
+      .mockRejectedValueOnce(locked);
+    const next: StoryRun = { ...started, steps: [implemented(DONE)] };
+
+    await storyRuns.save(next);
+
+    expect(await storyRuns.latest("accounting", "ledger")).toStrictEqual({
+      kind: "found",
+      storyRun: next,
+    });
+  });
+
+  test("gives up on a story run whose file stays locked, and leaves its last save as it was, and no other file", async () => {
+    const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+    const started = await storyRuns.start(LEDGER);
+    vi.mocked(rename).mockRejectedValue(
+      fileSystemError("EPERM", "operation not permitted, rename"),
+    );
+
+    await expect(
+      storyRuns.save({ ...started, steps: [implemented(DONE)] }),
+    ).rejects.toThrow("EPERM");
+
+    vi.mocked(rename).mockReset();
+    expect(await storyRuns.latest("accounting", "ledger")).toStrictEqual({
+      kind: "found",
+      storyRun: started,
+    });
+    expect(await readdir(storyFolder)).toEqual(["1.json"]);
+  });
+
+  test.each([
+    ["isn't JSON", '{\n  "feature": "accounting",\n'],
+    ["isn't a story run", '{ "feature": "accounting", "story": "ledger" }\n'],
+  ])(
+    "reads a story run whose file %s as unreadable, naming the file",
+    async (_, text) => {
+      const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+      await mkdir(storyFolder, { recursive: true });
+      await writeFile(path.join(storyFolder, "1.json"), text);
+
+      const reason: unknown = expect.stringContaining(
+        path.join(
+          ".sandcastle-drain",
+          "runs",
+          "story-runs",
+          "accounting",
+          "ledger",
+          "1.json",
+        ),
+      );
+      expect(await storyRuns.latest("accounting", "ledger")).toEqual({
+        kind: "unreadable",
+        reason,
+      });
+    },
+  );
+
+  test("can't save a story run where its folder can't be made", async () => {
+    const { storyRuns, repo } = await jsonStoryRunRepository();
+    const runs = path.join(repo.path, ".sandcastle-drain", "runs");
+    await mkdir(runs, { recursive: true });
+    await writeFile(path.join(runs, "story-runs"), "");
+
+    await expect(storyRuns.start(LEDGER)).rejects.toThrow(/story-runs/u);
+  });
+
+  test("adds .sandcastle-drain/runs/ to the repo's info/exclude before its first save, and only once, over two drains", async () => {
+    const { storyRuns, repo } = await jsonStoryRunRepository();
+    const exclude = path.resolve(
+      repo.path,
+      await repo.git("rev-parse", "--git-path", "info/exclude"),
+    );
+    const real =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    let excludedAtFirstSave = "";
+    vi.mocked(writeFile).mockImplementationOnce(async (file, data, options) => {
+      excludedAtFirstSave = await readFile(exclude, "utf8");
+      await real.writeFile(file, data, options);
+    });
+
+    const started = await storyRuns.start(LEDGER);
+    await storyRuns.save({ ...started, outcome: NEEDS_HUMAN });
+    // The next drain's.
+    await new JsonStoryRunRepository({ root: repo.path }).start(LEDGER);
+
+    expect({
+      atFirstSave: excludedAtFirstSave
+        .split("\n")
+        .includes(".sandcastle-drain/runs/"),
+      times: (await readFile(exclude, "utf8"))
+        .split("\n")
+        .filter((line) => line === ".sandcastle-drain/runs/").length,
+      status: await repo.git("status", "--porcelain"),
+    }).toEqual({ atFirstSave: true, times: 1, status: "" });
+  });
+});
+
+/**
+ * A JsonStoryRunRepository on a scratch repo: `storyFolder` is the folder
+ * of the ledger story's story runs, which doesn't exist yet.
+ */
+async function jsonStoryRunRepository() {
+  const repo = await createScratchRepo();
+  return {
+    storyRuns: new JsonStoryRunRepository({ root: repo.path }),
+    repo,
+    storyFolder: path.join(
+      repo.path,
+      ".sandcastle-drain",
+      "runs",
+      "story-runs",
+      "accounting",
+      "ledger",
+    ),
+  };
+}
+
+/** A file system error with this code, as Node words it. */
+function fileSystemError(code: string, message: string): Error {
+  return Object.assign(new Error(`${code}: ${message}`), { code });
+}
