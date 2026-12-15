@@ -226,6 +226,14 @@ _Avoid_: ship mode, merge strategy
 The record of every agent call and check run, with its time and tokens.
 _Avoid_: log, telemetry, usage report
 
+**Ledger line**:
+One line of the ledger: one agent call's or one check run's time and tokens, and what it came to.
+_Avoid_: entry, record, row
+
+**Transcript**:
+The raw stream of one agent call, saved in its drain's folder. The agent call's ledger line points to it.
+_Avoid_: log, stream dump
+
 **Drain summary**:
 The Markdown file a drain writes beside its ledger: what became of each story, the time and tokens per story and step, and the findings left for a person. An implementer's summary of its story is something else.
 _Avoid_: report (the `report` command is something else), run log

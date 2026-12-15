@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story with its step settings, through sandcastle with a stub `claude`, land each drained story on the feature branch, and keep each story's status in its file. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story with its step settings, through sandcastle with a stub `claude`, land each drained story on the feature branch, keep each story's status in its file, and record every agent call in the drain's [ledger](#the-ledger). This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -47,13 +47,13 @@ By default every step runs Claude Opus 5.5 at `high` effort or more, so a drain 
 
 drain keeps what it needs in `.sandcastle-drain/`:
 
-| Path                | What it holds                                                                                                                       |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `config.yaml`       | Your checks and setup command, the delivery mode, and [each step's settings](#step-settings). A published JSON Schema validates it. |
-| `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                |
-| `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                    |
-| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                               |
-| `runs/`             | The ledger: the time and tokens of every agent call and check run. Gitignored.                                                      |
+| Path                | What it holds                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.yaml`       | Your checks and setup command, the delivery mode, and [each step's settings](#step-settings). A published JSON Schema validates it.           |
+| `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                          |
+| `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                              |
+| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                         |
+| `runs/<drain>/`     | One folder per drain: its [ledger](#the-ledger), each agent call's transcript, and a patch of anything an agent left uncommitted. Gitignored. |
 
 drain works on a repo in any language. Your config names the checks and the setup command, and your image supplies the toolchain. Agents follow your repo's own Claude configuration (`CLAUDE.md` and `.claude/`), and drain brings no coding principles of its own.
 
@@ -158,6 +158,46 @@ steps:
 A setting you leave out keeps its default. The limits apply to each agent call, result retries included. An agent call that reaches one ends early, and its story needs a human. Before each compaction, drain asks Claude Code to keep the story's acceptance criteria, with the status of each, the slices still to do and the decisions made so far.
 
 Before a drain starts, drain checks the file. It stops on every problem at once, naming each key, such as `steps.implementer has an unknown key "efort"`. Without the file, every step keeps its defaults.
+
+### The ledger
+
+Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and a folder in `.sandcastle-drain/runs/`. Its ledger, `ledger.jsonl`, gets one line for every agent call, result retries and failed calls included, and one for every check run. Here is an agent call's line, spread over several lines:
+
+```json
+{
+  "kind": "agent-call",
+  "drain": "2026-12-14T103205Z",
+  "feature": "accounting",
+  "story": "ledger",
+  "step": "implementer",
+  "model": "claude-opus-5-5",
+  "effort": "xhigh",
+  "label": "",
+  "startedAt": "2026-12-14T10:32:07.412Z",
+  "durationMs": 251873,
+  "tokens": {
+    "input": 1204,
+    "output": 18311,
+    "cacheRead": 402118,
+    "cacheWrite": 61870
+  },
+  "costUsd": 2.5,
+  "costBasis": "list",
+  "turns": 9,
+  "compactions": 0,
+  "outcome": "returned",
+  "terminalReason": "completed",
+  "transcript": "ledger/1-implementer.transcript.jsonl"
+}
+```
+
+- `tokens` and `costUsd` add up every model the agent call used, subagents and compaction included. The cost is an estimate at list prices, even on a subscription.
+- `outcome` is what drain made of the agent call: `returned`, `no-result`, `failed`, `ended-early` or `out-of-step`. `terminalReason` is the reason Claude Code gave for stopping.
+- A figure drain couldn't read, such as the tokens of an agent call that was cut off, is `null`.
+- `transcript` is the path, in the drain's folder, of the agent call's raw stream.
+- `label` is the drain's experiment label, from `drain run --label <name>`, which `drain report` compares drains by.
+
+While a drain runs, each agent call prints a line such as `ledger: implementer's agent call: 4 min 11 s, 483,503 tokens, ~$2.50`. A ledger line that can't be written is reported, and the drain carries on.
 
 ## Requirements
 

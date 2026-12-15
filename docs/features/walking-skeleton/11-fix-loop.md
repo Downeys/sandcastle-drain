@@ -34,4 +34,5 @@ A story is green only when the target repo's own checks pass ([ADR 0004](../../a
 
 - Checks run through `Sandbox.exec()`, which syncs nothing back. Only an agent call's `Sandbox.run()` brings commits to the host.
 - The fixer resumes its session with `--resume` in `claudeCode()`'s `extraArgs`, as story 06's retries do.
+- Check run lines join the ledger with `kind: "check-run"`, beside story 09's `kind: "agent-call"` lines. `LedgerLine` gains that variant, and the JSON Lines ledger writes its keys in a fixed order, as it does for agent calls.
 - Checks that need Docker or outside services stay in the repo's pull-request CI ([ADR 0004](../../adr/0004-story-pipeline-and-loop-limits.md)).
