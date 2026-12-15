@@ -1,6 +1,6 @@
 ---
 title: Save a story run's state after every step
-status: ready
+status: drained
 dependencies: [feature-branch]
 ---
 

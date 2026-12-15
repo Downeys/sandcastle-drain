@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story with its step settings, through sandcastle with a stub `claude`, land each drained story on the feature branch, keep each story's status in its file, and record every agent call in the drain's [ledger](#the-ledger). This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run the implementer on each ready story with its step settings, through sandcastle with a stub `claude`, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, and record every agent call in the drain's [ledger](#the-ledger). This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -54,6 +54,7 @@ drain keeps what it needs in `.sandcastle-drain/`:
 | `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                              |
 | `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                         |
 | `runs/<drain>/`     | One folder per drain: its [ledger](#the-ledger), each agent call's transcript, and a patch of anything an agent left uncommitted. Gitignored. |
+| `runs/story-runs/`  | Each story run's state, saved after every step so that the next drain can resume it, in `<feature>/<story>/<n>.json`. Gitignored.             |
 
 drain works on a repo in any language. Your config names the checks and the setup command, and your image supplies the toolchain. Agents follow your repo's own Claude configuration (`CLAUDE.md` and `.claude/`), and drain brings no coding principles of its own.
 

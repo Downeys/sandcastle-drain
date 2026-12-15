@@ -36,3 +36,4 @@ A story is green only when the target repo's own checks pass ([ADR 0004](../../a
 - The fixer resumes its session with `--resume` in `claudeCode()`'s `extraArgs`, as story 06's retries do.
 - Check run lines join the ledger with `kind: "check-run"`, beside story 09's `kind: "agent-call"` lines. `LedgerLine` gains that variant, and the JSON Lines ledger writes its keys in a fixed order, as it does for agent calls.
 - Checks that need Docker or outside services stay in the repo's pull-request CI ([ADR 0004](../../adr/0004-story-pipeline-and-loop-limits.md)).
+- Since story 10, each completed step saves the session of its last agent call, from `AgentCall.session`. The fixer's steps add theirs, and the fix loop's rounds and failure fingerprints join `StoryRun`.
