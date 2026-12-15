@@ -8,6 +8,7 @@ import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vitest";
 import { PRE_COMPACT_HOOK } from "../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
 import { installStubClaude } from "../stub-claude/stub-claude.ts";
+import type { ModelUsage } from "../stub-claude/types/model-usage.ts";
 import type { ScratchRepo } from "../types/scratch-repo.ts";
 import { flagValue } from "../utils/flag-value.ts";
 import { runNode } from "../utils/run-node.ts";
@@ -32,6 +33,32 @@ const LEDGER_SUBJECT = "feat(ledger): keep a ledger of agent calls";
 
 /** The session the ledger's implementer reports. */
 const LEDGER_SESSION = "1ed9e5e5-5e55-4c4e-8f00-000000000006";
+
+/** The implementer's model when the config sets none. */
+const MODEL = "claude-opus-5-5";
+
+/** What each agent call of the stub's took, by itself (ADR 0008). */
+const LEDGER_USAGE: ModelUsage = {
+  inputTokens: 1_204,
+  outputTokens: 18_311,
+  cacheReadInputTokens: 402_118,
+  cacheCreationInputTokens: 61_870,
+  costUSD: 2.5,
+};
+const RETRY_USAGE: ModelUsage = {
+  inputTokens: 310,
+  outputTokens: 1_250,
+  cacheReadInputTokens: 52_000,
+  cacheCreationInputTokens: 4_100,
+  costUSD: 0.25,
+};
+const REPORT_USAGE: ModelUsage = {
+  inputTokens: 2_048,
+  outputTokens: 9_216,
+  cacheReadInputTokens: 210_000,
+  cacheCreationInputTokens: 30_720,
+  costUSD: 1.75,
+};
 
 /** Text that every result retry's prompt holds. */
 const RETRY_TEXT =
@@ -90,6 +117,11 @@ test(
           sessionId: LEDGER_SESSION,
           // It forgets its result, so drain retries it.
           stream: [{ text: "Done." }],
+          result: {
+            num_turns: 9,
+            modelUsage: { [MODEL]: LEDGER_USAGE },
+            model_usage_since_last_result: { [MODEL]: LEDGER_USAGE },
+          },
         },
         {
           promptContains: RETRY_TEXT,
@@ -109,6 +141,20 @@ test(
               }),
             },
           ],
+          // The session's running total, which drain mustn't count again.
+          result: {
+            num_turns: 2,
+            modelUsage: {
+              [MODEL]: {
+                inputTokens: 1_514,
+                outputTokens: 19_561,
+                cacheReadInputTokens: 454_118,
+                cacheCreationInputTokens: 65_970,
+                costUSD: 2.75,
+              },
+            },
+            model_usage_since_last_result: { [MODEL]: RETRY_USAGE },
+          },
         },
         {
           promptContains: REPORT_TEXT,
@@ -122,6 +168,11 @@ test(
               }),
             },
           ],
+          result: {
+            num_turns: 5,
+            modelUsage: { [MODEL]: REPORT_USAGE },
+            model_usage_since_last_result: { [MODEL]: REPORT_USAGE },
+          },
         },
       ],
     });
@@ -145,11 +196,14 @@ test(
       "  total   Total each story's tokens",
       "ledger: started on story/accounting/ledger",
       "ledger: implementer started (claude-opus-5-5, effort xhigh)",
+      "ledger: implementer's agent call: <time>, 483,503 tokens, ~$2.50",
       "ledger: implementer returned no valid result, retry 1 of 2",
+      "ledger: implementer's agent call: <time>, 57,660 tokens, ~$0.25",
       "ledger: implementer returned done, with 1 commit",
       "ledger: drained",
       "report: started on story/accounting/report",
       "report: implementer started (claude-opus-5-5, effort xhigh)",
+      "report: implementer's agent call: <time>, 251,984 tokens, ~$1.75",
       "report: implementer returned needs-human",
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
       "total: skipped: it depends on report, which needs a human",
@@ -238,6 +292,86 @@ test(
     );
     expect(leftovers).toContain("diff --git a/scratch.txt b/scratch.txt");
     expect(leftovers).toContain("+Scratch work.");
+
+    // The drain's ledger holds a line for each agent call the stub answered,
+    // with the stub's tokens, and each line points to its call's transcript.
+    const anyTime: unknown = expect.stringMatching(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
+    );
+    const anyDuration: unknown = expect.any(Number);
+    const each = {
+      kind: "agent-call",
+      drain: drains[0],
+      feature: "accounting",
+      step: "implementer",
+      model: MODEL,
+      effort: "xhigh",
+      label: "",
+      startedAt: anyTime,
+      durationMs: anyDuration,
+      costBasis: "list",
+      compactions: 0,
+      terminalReason: "completed",
+    };
+    const lines = await ledgerLines(runs);
+    expect(lines).toEqual([
+      {
+        ...each,
+        story: "ledger",
+        tokens: {
+          input: 1_204,
+          output: 18_311,
+          cacheRead: 402_118,
+          cacheWrite: 61_870,
+        },
+        costUsd: 2.5,
+        turns: 9,
+        outcome: "no-result",
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+      {
+        ...each,
+        story: "ledger",
+        tokens: {
+          input: 310,
+          output: 1_250,
+          cacheRead: 52_000,
+          cacheWrite: 4_100,
+        },
+        costUsd: 0.25,
+        turns: 2,
+        outcome: "returned",
+        transcript: "ledger/2-implementer.transcript.jsonl",
+      },
+      {
+        ...each,
+        story: "report",
+        tokens: {
+          input: 2_048,
+          output: 9_216,
+          cacheRead: 210_000,
+          cacheWrite: 30_720,
+        },
+        costUsd: 1.75,
+        turns: 5,
+        outcome: "returned",
+        transcript: "report/1-implementer.transcript.jsonl",
+      },
+    ]);
+    for (const [line, turns] of [
+      [lines[0], 9],
+      [lines[1], 2],
+      [lines[2], 5],
+    ] as const) {
+      const transcript = await readFile(
+        path.join(runs, drains[0] ?? "", ...transcriptOf(line).split("/")),
+        "utf8",
+      );
+      const last: unknown = JSON.parse(
+        transcript.trimEnd().split("\n").at(-1) ?? "",
+      );
+      expect(last).toMatchObject({ type: "result", num_turns: turns });
+    }
     expect(
       await repo.git(
         "ls-tree",
@@ -297,6 +431,8 @@ test(
     expect(await storyFiles(repo)).toEqual(filesAfterFirst);
     expect(await stub.invocations()).toHaveLength(calls);
     expect(await untouched(repo)).toEqual(before);
+    // It ran no agent call, so it added no line to any ledger.
+    expect(await ledgerLines(runs)).toEqual(lines);
   },
   DRAIN_TIMEOUT,
 );
@@ -510,7 +646,8 @@ test(
 
 /**
  * drain's own lines of output, without the two lines that sandcastle logs
- * for each agent call, and without colours.
+ * for each agent call, and without colours. Each agent call's time, which
+ * varies from run to run, is written `<time>`.
  */
 function drainLines(stdout: string): string[] {
   return stripVTControlCharacters(stdout)
@@ -520,7 +657,36 @@ function drainLines(stdout: string): string[] {
         line !== "" &&
         !line.startsWith("[implementer] Started on branch ") &&
         !/^\s+tail -f /.test(line),
-    );
+    )
+    .map((line) => line.replace(/(agent call: )[^,]+,/u, "$1<time>,"));
+}
+
+/** The lines of every drain's ledger in the runs folder, oldest drain first. */
+async function ledgerLines(runs: string): Promise<unknown[]> {
+  const lines: unknown[] = [];
+  for (const drain of (await readdir(runs)).toSorted()) {
+    const text = await readFile(
+      path.join(runs, drain, "ledger.jsonl"),
+      "utf8",
+    ).catch(() => "");
+    for (const line of text.split("\n").filter((each) => each !== "")) {
+      lines.push(JSON.parse(line));
+    }
+  }
+  return lines;
+}
+
+/** A ledger line's transcript, a POSIX path from its drain's folder. */
+function transcriptOf(line: unknown): string {
+  if (
+    typeof line === "object" &&
+    line !== null &&
+    "transcript" in line &&
+    typeof line.transcript === "string"
+  ) {
+    return line.transcript;
+  }
+  throw new Error(`A ledger line with no transcript: ${JSON.stringify(line)}`);
 }
 
 /** The flags of an agent call's command line that its step's settings set. */

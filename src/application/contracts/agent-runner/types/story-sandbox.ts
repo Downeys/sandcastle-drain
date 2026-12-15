@@ -1,4 +1,4 @@
-import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
 import type { ImplementerInput } from "./implementer-input.ts";
@@ -9,6 +9,9 @@ import type { ResultRetry } from "./result-retry.ts";
  * call's commits reach the story branch on the host, even when the call
  * fails. When they can't, and the host no longer holds what the sandbox
  * holds, the call's outcome is `out-of-step`, whatever the call came to.
+ *
+ * Each agent call gives back what it took, and its transcript is saved in
+ * the drain's folder (ADR 0008), whatever its outcome.
  */
 export type StorySandbox = {
   /**
@@ -18,7 +21,7 @@ export type StorySandbox = {
   readonly runImplementer: (
     input: ImplementerInput,
     settings: StepSettings,
-  ) => Promise<AgentCallOutcome<ImplementerResult>>;
+  ) => Promise<AgentCall<ImplementerResult>>;
   /**
    * A result retry (GLOSSARY.md): resumes the session of an implementer's
    * agent call whose result was missing or invalid, tells it what was wrong,
@@ -28,7 +31,7 @@ export type StorySandbox = {
   readonly retryImplementer: (
     retry: ResultRetry,
     settings: StepSettings,
-  ) => Promise<AgentCallOutcome<ImplementerResult>>;
+  ) => Promise<AgentCall<ImplementerResult>>;
   /** Closes the sandbox. The story branch keeps the commits that reached it. */
   readonly close: () => Promise<void>;
 };

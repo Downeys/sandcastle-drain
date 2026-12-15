@@ -4,8 +4,9 @@
 import { drainFeature } from "./application/drain-feature/drain-feature.ts";
 import path from "node:path";
 import { HostGit } from "./infrastructure/host-git/host-git.ts";
+import { JsonLinesLedger } from "./infrastructure/json-lines-ledger/json-lines-ledger.ts";
 import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
-import { RUNS_FOLDER } from "./infrastructure/sandcastle-agent-runner/constants/runs-folder.ts";
+import { RUNS_FOLDER } from "./infrastructure/constants/runs-folder.ts";
 import { SandcastleAgentRunner } from "./infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import type { SandboxProviderFactory } from "./infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
 import { gitConfigEntries } from "./infrastructure/sandcastle-agent-runner/utils/git-config-entries.ts";
@@ -30,6 +31,10 @@ export async function main(
   );
 
   const root = process.cwd();
+  const drain = drainId(new Date());
+  // The drain's folder: its ledger, and its story runs' transcripts and
+  // patches.
+  const drainFolder = path.join(root, RUNS_FOLDER, drain);
   const config = new YamlConfigSource({ root });
   const tracker = new LocalTracker({ root, now: () => new Date() });
   const git = new HostGit({ root });
@@ -39,12 +44,20 @@ export async function main(
       : new SandcastleAgentRunner({
           root,
           sandboxProvider,
-          logs: path.join(root, RUNS_FOLDER, drainId(new Date())),
+          logs: drainFolder,
+          now: () => new Date(),
         });
+  const ledger = new JsonLinesLedger({
+    file: path.join(drainFolder, "ledger.jsonl"),
+  });
 
   return runCli(argv, {
     drainFeature: (feature, onEvent) =>
-      drainFeature(feature, { config, tracker, git, agentRunner }, onEvent),
+      drainFeature(
+        feature,
+        { config, tracker, git, agentRunner, drain, ledger },
+        onEvent,
+      ),
     stdout: process.stdout,
     stderr: process.stderr,
   });

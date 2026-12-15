@@ -9,6 +9,7 @@ import * as z from "zod";
 import type { AgentRunner } from "../../../src/application/contracts/agent-runner/agent-runner.ts";
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
+import type { AgentCall } from "../../../src/domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../src/domain/step-settings/step-settings.ts";
@@ -18,6 +19,7 @@ import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-r
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
+import type { ModelUsage } from "../../stub-claude/types/model-usage.ts";
 import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
 import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
 import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
@@ -77,6 +79,23 @@ type RetryScenario = {
   readonly expected?: unknown;
 };
 
+/**
+ * What an implementer's agent call took, and its result retry's if it has
+ * one, as a test arranges them.
+ */
+type FiguresScenario = {
+  readonly name: string;
+  /**
+   * What the stub answers, for a runner that runs agents: the implementer's
+   * call, then its result retry if there's one.
+   */
+  readonly script: readonly ScriptedCall[];
+  /** What a runner that runs no agent gives for each of those calls. */
+  readonly calls: readonly AgentCall<ImplementerResult>[];
+  /** What every runner gives for the last call, where it may differ in its details. */
+  readonly expected?: unknown;
+};
+
 type Implementation = {
   readonly name: string;
   /**
@@ -89,6 +108,8 @@ type Implementation = {
    * result, and its result retry does what the scenario says.
    */
   readonly arrangeRetry: (scenario: RetryScenario) => Promise<AgentRunner>;
+  /** An agent runner on which the ledger story's agent calls do what the scenario says. */
+  readonly arrangeFigures: (scenario: FiguresScenario) => Promise<AgentRunner>;
 };
 
 const STORY_BRANCH = "story/accounting/ledger";
@@ -124,6 +145,12 @@ const implementations: readonly Implementation[] = [
           retries: [outcome],
         },
       }),
+    arrangeFigures: async ({ calls: [implementer, ...retries] }) => {
+      if (implementer === undefined) throw new Error("No call to arrange.");
+      return new FakeAgentRunner({
+        ledger: { kind: "opens", implementer, retries },
+      });
+    },
   },
   {
     name: "SandcastleAgentRunner",
@@ -174,6 +201,8 @@ const implementations: readonly Implementation[] = [
       ]);
       return runner;
     },
+    arrangeFigures: async ({ script }) =>
+      (await sandcastleRunner(script)).runner,
   },
 ];
 
@@ -489,6 +518,257 @@ const scenarios: readonly Scenario[] = [
 // Windows runs every sandbox command through Git for Windows' sh, which is slow to start.
 const SANDBOX_TIMEOUT = 60_000;
 
+/** When the runner's clock starts. Each read moves it on 250 ms. */
+const CLOCK_START = "2026-12-14T10:32:07.000Z";
+
+const figuresScenarios: readonly FiguresScenario[] = [
+  {
+    name: "an implementer that's done",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [
+          { text: "Reading the story." },
+          { compaction: {} },
+          { text: "Writing the ledger." },
+          { compaction: {} },
+          { text: tagged(done) },
+        ],
+        result: {
+          num_turns: 7,
+          model_usage_since_last_result: {
+            "claude-stub-5": usageOf(1_200, 18_000, 400_000, 60_000, 2.25),
+            "claude-haiku-5-5": usageOf(3_000, 500, 20_000, 4_000, 0.125),
+          },
+          // What drain never reads them from.
+          usage: {
+            input_tokens: 9,
+            output_tokens: 9,
+            cache_read_input_tokens: 9,
+            cache_creation_input_tokens: 9,
+          },
+          modelUsage: {
+            "claude-stub-5": usageOf(9_000, 90_000, 900_000, 90_000, 9),
+          },
+          total_cost_usd: 99,
+        },
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "returned",
+          result: {
+            outcome: { kind: "done" },
+            criteria: [criterion],
+            summary: "Each agent call appends a line to ledger.txt.",
+          },
+          commits: 0,
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 4_200,
+          output: 18_500,
+          cacheRead: 420_000,
+          cacheWrite: 64_000,
+        },
+        costUsd: 2.375,
+        turns: 7,
+        terminalReason: "completed",
+        compactions: 2,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+    ],
+  },
+  {
+    name: "an implementer that reaches its turn limit",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [{ text: "Still working on the ledger." }],
+        result: {
+          ...TURN_LIMIT,
+          num_turns: 30,
+          model_usage_since_last_result: {
+            "claude-stub-5": usageOf(800, 9_000, 250_000, 30_000, 1.5),
+          },
+        },
+      },
+    ],
+    calls: [
+      {
+        outcome: { kind: "ended-early", terminalReason: "max_turns" },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 800,
+          output: 9_000,
+          cacheRead: 250_000,
+          cacheWrite: 30_000,
+        },
+        costUsd: 1.5,
+        turns: 30,
+        terminalReason: "max_turns",
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+    ],
+  },
+  {
+    // An older Claude Code prints no model_usage_since_last_result.
+    name: "a session's first call, whose result event has no usage of its own",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [{ text: tagged(done) }],
+        result: {
+          num_turns: 3,
+          modelUsage: {
+            "claude-stub-5": usageOf(2_000, 6_000, 150_000, 20_000, 0.75),
+            "claude-haiku-5-5": usageOf(500, 250, 0, 1_000, 0.25),
+          },
+        },
+        resultWithout: ["model_usage_since_last_result"],
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "returned",
+          result: {
+            outcome: { kind: "done" },
+            criteria: [criterion],
+            summary: "Each agent call appends a line to ledger.txt.",
+          },
+          commits: 0,
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 2_500,
+          output: 6_250,
+          cacheRead: 150_000,
+          cacheWrite: 21_000,
+        },
+        costUsd: 1,
+        turns: 3,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+    ],
+  },
+  {
+    name: "a result retry whose result event has no usage of its own",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [{ text: "I'm done." }],
+        result: {
+          num_turns: 12,
+          modelUsage: {
+            "claude-stub-5": usageOf(2_000, 6_000, 150_000, 20_000, 0.75),
+          },
+          model_usage_since_last_result: {
+            "claude-stub-5": usageOf(2_000, 6_000, 150_000, 20_000, 0.75),
+          },
+        },
+      },
+      {
+        promptContains: RETRY_TEXT,
+        stream: [{ text: tagged(done) }],
+        // The session's running total, a model the call before didn't use
+        // included.
+        result: {
+          num_turns: 1,
+          modelUsage: {
+            "claude-stub-5": usageOf(2_100, 6_400, 180_000, 20_500, 0.875),
+            "claude-haiku-5-5": usageOf(300, 50, 0, 200, 0.0625),
+          },
+        },
+        resultWithout: ["model_usage_since_last_result"],
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "no-result",
+          problem: { kind: "missing" },
+          commits: 0,
+          session: LEDGER_SESSION,
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 2_000,
+          output: 6_000,
+          cacheRead: 150_000,
+          cacheWrite: 20_000,
+        },
+        costUsd: 0.75,
+        turns: 12,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+      {
+        outcome: {
+          kind: "returned",
+          result: {
+            outcome: { kind: "done" },
+            criteria: [criterion],
+            summary: "Each agent call appends a line to ledger.txt.",
+          },
+          commits: 0,
+        },
+        startedAt: "2026-12-14T10:32:07.500Z",
+        durationMs: 250,
+        tokens: { input: 400, output: 450, cacheRead: 30_000, cacheWrite: 700 },
+        costUsd: 0.1875,
+        turns: 1,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/2-implementer.transcript.jsonl",
+      },
+    ],
+  },
+  {
+    name: "an implementer cut off before its result event",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [{ text: "Reading the story." }, { compaction: {} }],
+        cutOff: true,
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "failed",
+          reason: "claude-code exited with code 1: Reading the story.",
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        compactions: 1,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+    ],
+    expected: {
+      outcome: { kind: "failed", reason: textContaining("exited with code 1") },
+      startedAt: CLOCK_START,
+      durationMs: 250,
+      compactions: 1,
+      transcript: "ledger/1-implementer.transcript.jsonl",
+    },
+  },
+];
+
 const retryScenarios: readonly RetryScenario[] = [
   {
     name: "returns a valid result",
@@ -524,31 +804,48 @@ const retryScenarios: readonly RetryScenario[] = [
   },
 ];
 
-describe.each(implementations)("$name", ({ arrange, arrangeRetry }) => {
-  test.each(scenarios)(
-    "an implementer that $name",
-    async (scenario) => {
-      const runner = await arrange(scenario);
+describe.each(implementations)(
+  "$name",
+  ({ arrange, arrangeRetry, arrangeFigures }) => {
+    test.each(scenarios)(
+      "an implementer that $name",
+      async (scenario) => {
+        const runner = await arrange(scenario);
 
-      const call = await implementOnce(runner, input);
+        const call = await implementOnce(runner, input);
 
-      expect(call).toEqual(scenario.expected ?? scenario.outcome);
-    },
-    SANDBOX_TIMEOUT,
-  );
+        expect(call).toEqual(scenario.expected ?? scenario.outcome);
+      },
+      SANDBOX_TIMEOUT,
+    );
 
-  test.each(retryScenarios)(
-    "a result retry that $name",
-    async (scenario) => {
-      const runner = await arrangeRetry(scenario);
+    test.each(retryScenarios)(
+      "a result retry that $name",
+      async (scenario) => {
+        const runner = await arrangeRetry(scenario);
 
-      const { retry } = await implementAndRetry(runner, 1);
+        const { retry } = await implementAndRetry(runner, 1);
 
-      expect(retry).toEqual(scenario.expected ?? scenario.outcome);
-    },
-    SANDBOX_TIMEOUT,
-  );
-});
+        expect(retry).toEqual(scenario.expected ?? scenario.outcome);
+      },
+      SANDBOX_TIMEOUT,
+    );
+
+    test.each(figuresScenarios)(
+      "what $name took",
+      async (scenario) => {
+        const runner = await arrangeFigures(scenario);
+
+        const calls = await runCalls(runner, scenario.calls.length);
+
+        expect(calls.at(-1)).toEqual(
+          scenario.expected ?? scenario.calls.at(-1),
+        );
+      },
+      SANDBOX_TIMEOUT,
+    );
+  },
+);
 
 describe("SandcastleAgentRunner, on a result retry", () => {
   test.each([
@@ -827,6 +1124,48 @@ describe("SandcastleAgentRunner, at the edge", () => {
 
 describe("SandcastleAgentRunner, after each agent call", () => {
   test(
+    "the call's stream is saved line for line as its transcript, in the story run's logs",
+    async () => {
+      const { runner, logs } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
+          stream: [
+            { text: "Reading the story." },
+            { compaction: {} },
+            { text: tagged(done) },
+          ],
+        },
+      ]);
+
+      const [call] = await runCalls(runner, 1);
+
+      const text = await readFile(
+        path.join(logs, "ledger", "1-implementer.transcript.jsonl"),
+        "utf8",
+      );
+      expect(call?.transcript).toBe("ledger/1-implementer.transcript.jsonl");
+      expect(text.endsWith("}\n")).toBe(true);
+      expect(
+        text
+          .slice(0, -1)
+          .split("\n")
+          .map((line): unknown => JSON.parse(line)),
+      ).toMatchObject([
+        { type: "system", subtype: "init", session_id: LEDGER_SESSION },
+        {
+          type: "assistant",
+          message: { content: [{ text: "Reading the story." }] },
+        },
+        { type: "system", subtype: "compact_boundary" },
+        { type: "assistant", message: { content: [{ text: tagged(done) }] } },
+        { type: "result", result: tagged(done), session_id: LEDGER_SESSION },
+      ]);
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
     "what the implementer leaves uncommitted is saved as a patch in the story run's logs, then discarded, and ignored files stay",
     async () => {
       const { runner, repo, sandboxProvider, logs } = await sandcastleRunner(
@@ -934,7 +1273,10 @@ describe("SandcastleAgentRunner, after each agent call", () => {
       let second: AgentCallOutcome<ImplementerResult>;
       try {
         await opening.sandbox.runImplementer(input, SETTINGS);
-        second = await opening.sandbox.runImplementer(input, SETTINGS);
+        ({ outcome: second } = await opening.sandbox.runImplementer(
+          input,
+          SETTINGS,
+        ));
       } finally {
         await opening.sandbox.close();
       }
@@ -984,7 +1326,10 @@ describe("SandcastleAgentRunner, after a failed agent call", () => {
       let call: AgentCallOutcome<ImplementerResult>;
       let storyBranchChanges: string;
       try {
-        call = await opening.sandbox.runImplementer(input, SETTINGS);
+        ({ outcome: call } = await opening.sandbox.runImplementer(
+          input,
+          SETTINGS,
+        ));
         storyBranchChanges = await repo.git(
           "diff",
           "--name-only",
@@ -1031,7 +1376,10 @@ describe("SandcastleAgentRunner, after an early end", () => {
       let call: AgentCallOutcome<ImplementerResult>;
       let storyBranchChanges: string;
       try {
-        call = await opening.sandbox.runImplementer(input, SETTINGS);
+        ({ outcome: call } = await opening.sandbox.runImplementer(
+          input,
+          SETTINGS,
+        ));
         storyBranchChanges = await repo.git(
           "diff",
           "--name-only",
@@ -1165,7 +1513,12 @@ describe("SandcastleAgentRunner, in the target repo", () => {
       // Two drains, each with a runner of its own.
       const runners = [1, 2].map(
         () =>
-          new SandcastleAgentRunner({ root: repo.path, sandboxProvider, logs }),
+          new SandcastleAgentRunner({
+            root: repo.path,
+            sandboxProvider,
+            logs,
+            now: tickingClock(),
+          }),
       );
       for (const runner of runners) {
         const opening = await runner.openSandbox({
@@ -1430,7 +1783,45 @@ async function implementOnce(
   });
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
-    return await opening.sandbox.runImplementer(implementerInput, settings);
+    return (await opening.sandbox.runImplementer(implementerInput, settings))
+      .outcome;
+  } finally {
+    await opening.sandbox.close();
+  }
+}
+
+/**
+ * Opens the ledger story's sandbox, runs its implementer, then a result
+ * retry after each call until `count` calls have run, and closes the
+ * sandbox. Every call but the last must end without a valid result.
+ */
+async function runCalls(
+  runner: AgentRunner,
+  count: number,
+): Promise<AgentCall<ImplementerResult>[]> {
+  const opening = await runner.openSandbox({
+    id: "ledger",
+    branch: STORY_BRANCH,
+  });
+  if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+  try {
+    const calls = [await opening.sandbox.runImplementer(input, SETTINGS)];
+    for (let retry = 1; retry < count; retry += 1) {
+      const { outcome } = calls.at(-1) ?? {};
+      if (outcome?.kind !== "no-result")
+        throw new Error(JSON.stringify(outcome));
+      calls.push(
+        await opening.sandbox.retryImplementer(
+          {
+            session: outcome.session,
+            problem: outcome.problem,
+            retriesLeft: count - 1 - retry,
+          },
+          SETTINGS,
+        ),
+      );
+    }
+    return calls;
   } finally {
     await opening.sandbox.close();
   }
@@ -1454,13 +1845,14 @@ async function implementAndRetry(
   });
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
-    const first = await opening.sandbox.runImplementer(input, settings);
+    const first = (await opening.sandbox.runImplementer(input, settings))
+      .outcome;
     if (first.kind !== "no-result") throw new Error(JSON.stringify(first));
     const retry = await opening.sandbox.retryImplementer(
       { session: first.session, problem: first.problem, retriesLeft },
       settings,
     );
-    return { first, retry };
+    return { first, retry: retry.outcome };
   } finally {
     await opening.sandbox.close();
   }
@@ -1533,11 +1925,39 @@ async function sandcastleRunner(
       root: repo.path,
       sandboxProvider,
       logs,
+      now: tickingClock(),
     }),
     repo,
     stub,
     sandboxProvider,
     logs,
+  };
+}
+
+/** One model's tokens and cost in a `result` event's usage maps. */
+function usageOf(
+  inputTokens: number,
+  outputTokens: number,
+  cacheReadInputTokens: number,
+  cacheCreationInputTokens: number,
+  costUSD: number,
+): ModelUsage {
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadInputTokens,
+    cacheCreationInputTokens,
+    costUSD,
+  };
+}
+
+/** A clock that reads CLOCK_START, then moves on 250 ms each time it's read. */
+function tickingClock(): () => Date {
+  let next = Date.parse(CLOCK_START);
+  return () => {
+    const now = new Date(next);
+    next += 250;
+    return now;
   };
 }
 

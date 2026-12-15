@@ -19,7 +19,7 @@ export function streamEvents(
   return [
     init(context),
     ...steps.map((step) => streamStep(step, context)),
-    result(call, text, context),
+    ...(call.cutOff === true ? [] : [result(call, text, context)]),
   ];
 }
 
@@ -127,7 +127,7 @@ function result(
   context: CallContext,
 ): StreamEvent {
   const usage = { [context.model]: modelUsage() };
-  return {
+  const event: Record<string, unknown> = {
     type: "result",
     subtype: "success",
     is_error: false,
@@ -142,6 +142,8 @@ function result(
     uuid: randomUUID(),
     ...call.result,
   };
+  for (const field of call.resultWithout ?? []) delete event[field];
+  return event;
 }
 
 function modelUsage(): StreamEvent {

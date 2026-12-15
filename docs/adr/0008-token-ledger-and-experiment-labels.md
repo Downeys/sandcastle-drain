@@ -8,13 +8,24 @@ To choose a model and effort for each step, you need each step's time and tokens
 
 ## Decision
 
-- **The ledger.** drain writes a ledger to `.sandcastle-drain/runs/` as JSON Lines, with one line per agent call and one per check run.
+- **The ledger.** Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and a folder, `.sandcastle-drain/runs/<drain>/`. Its ledger is `ledger.jsonl` in that folder, in JSON Lines, with one line per agent call and one per check run.
   - **An agent call line records:** drain, feature, story, step, model, effort, experiment label, start time, duration, tokens (input, output, cache reads and cache writes), cost estimate, turns, compactions and outcome.
-    - A retry of a structured result is an agent call of its own ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), with its own line.
+    - Its keys, in this order: `kind` (`"agent-call"`), `drain`, `feature`, `story`, `step`, `model`, `effort`, `label`, `startedAt`, `durationMs`, `tokens` (`input`, `output`, `cacheRead`, `cacheWrite`), `costUsd`, `costBasis`, `turns`, `compactions`, `outcome`, `terminalReason` and `transcript`.
+    - Every key is always there. A figure drain couldn't read, such as the tokens of an agent call that printed no `result` event, is `null`. So `jq` and `drain report` never have to tell a missing key from a missing figure.
+    - `outcome` is what drain made of the agent call: `returned`, `no-result`, `failed`, `ended-early` or `out-of-step`. `terminalReason` keeps Claude Code's own `terminal_reason`, such as `completed` or `max_turns`, or `null`.
+    - A retry of a structured result is an agent call of its own ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), with its own line. So is an agent call that failed.
   - **A check run line records:** check, tier, duration, result and failure fingerprint.
+- **Transcripts.** drain keeps each agent call's raw stream, line for line, and writes it once the call ends, to `<story>/<n>-<step>.transcript.jsonl` in the drain's folder. The patch of anything the agent left uncommitted goes beside it ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
+  - The line's `transcript` is that path, relative to the drain's folder and with `/` on every host, so the drain summary beside the ledger can link it.
+  - A transcript that can't be written stops the drain, as a patch that can't be written does.
+- **Writing the ledger.** After each agent call, the use case emits an `agent-call-ended` domain event with the step's settings and the call's figures. A subscriber turns it into a ledger line.
+  - The pipeline never waits on a write. The ledger keeps its lines in the order they came, and the use case waits for the writes still pending only when the drain ends, however it ends.
+  - A write that fails emits `ledger-not-written`, which the CLI reports, and the drain carries on.
+  - After each agent call, the CLI prints its time, its tokens of every kind added up, and its cost estimate: `ledger: implementer's agent call: 4 min 11 s, 483,503 tokens, ~$2.50`.
 - **Token totals** come from the `result` event that Claude Code emits at the end of each agent call. drain reads it through its own wrapper of the agent's `parseStreamLine`, which sandcastle calls on every line of the stream. sandcastle's `logging.onAgentStreamEvent` fires only with file logging, which prints two lines to stdout on every agent call. Spike 4 found which of its fields to use:
-  - Tokens and the cost estimate come from `model_usage_since_last_result`. It holds each model's tokens and cost for this agent call alone, compaction included.
-  - Claude Code doesn't document that field. If it's missing, drain subtracts the session's previous `modelUsage` from this one.
+  - Tokens and the cost estimate come from `model_usage_since_last_result`. It holds each model's tokens and cost for this agent call alone, compaction included. drain adds up every model in it, subagents' models included, and keeps no breakdown per model.
+  - Claude Code doesn't document that field. If it's missing, drain subtracts the session's previous `modelUsage` from this one, model by model. A model new to the session counts from zero.
+  - drain reads each figure on its own. A figure that's missing or of the wrong type is `null` in the ledger, and the agent call keeps its outcome.
   - Not `usage`: it counts the main loop only. In one Opus agent call, two compactions added 84,000 input and 200,000 cache-read tokens that it didn't show.
   - Not `modelUsage` or `total_cost_usd`: they add up every agent call in a resumed session, so the fixer's later rounds and every retry would count the earlier calls again.
   - The cost is an estimate at list prices (`costBasis: "list"`), even on a subscription.
@@ -22,7 +33,7 @@ To choose a model and effort for each step, you need each step's time and tokens
   - The stream's assistant events carry snapshots taken partway through each message, so adding them up undercounts.
 - **Effort.** The ledger records the effort drain passed. Claude Code lowers an effort a model doesn't support without saying so, and the `result` event doesn't report effort. Hooks see the effort that took effect, as `effort.level`. Spike 4 saw no lowering of `xhigh` or `max` on Claude Opus 5.5 or Claude Haiku 5.5.
 - **The drain summary.** Each drain also writes a drain summary, a short Markdown file beside the ledger, with time and tokens per story and step. It links to transcripts rather than copying them, and old transcripts are pruned.
-- **Experiment labels.** `run --label <name>` tags a drain's ledger lines. `report --label <name> --since <date>` compares drains by label, for example one effort setting against another.
+- **Experiment labels.** `run --label <name>` tags a drain's ledger lines. A drain without one has `label: ""`. `report --label <name> --since <date>` compares drains by label, for example one effort setting against another.
 
 ## Considered options
 

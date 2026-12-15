@@ -1,6 +1,6 @@
 ---
 title: Record every agent call in the ledger
-status: ready
+status: drained
 dependencies: [step-settings]
 ---
 

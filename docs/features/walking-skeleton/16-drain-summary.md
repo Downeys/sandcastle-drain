@@ -21,3 +21,7 @@ In `branch` mode there's no pull request, so a person learns from the drain summ
 
 - **Building the drain summary**, from story runs and ledger lines that fakes provide: catches a missing outcome, finding or total.
 - **The end-to-end test**: catches a drain summary that's never written, or written somewhere else.
+
+## Notes
+
+- Since story 09, each `agent-call-ended` event and each ledger line carries its agent call's time, tokens, cost estimate and transcript. The transcript's path is relative to the drain's folder, where `summary.md` goes, so the summary can link it as it is.

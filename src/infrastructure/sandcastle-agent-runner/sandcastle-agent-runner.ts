@@ -14,22 +14,25 @@ import type { AgentRunner } from "../../application/contracts/agent-runner/agent
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
 import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
+import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
-import type { Step } from "../../domain/drain-event/types/step.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
+import type { Step } from "../../domain/types/step.ts";
+import { RUNS_FOLDER } from "../constants/runs-folder.ts";
 import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
 import { PRE_COMPACT_HOOK } from "./constants/pre-compact-hook.ts";
-import { RUNS_FOLDER } from "./constants/runs-folder.ts";
+import type { ModelUsage } from "./types/model-usage.ts";
 import type { ResultEvent } from "./types/result-event.ts";
 import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts";
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { asAgentCall } from "./utils/as-agent-call.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
 import { resultRetryPrompt } from "./utils/result-retry-prompt.ts";
-import { watchingResult } from "./utils/watching-result.ts";
+import { thisCallSpend } from "./utils/this-call-spend.ts";
+import { watchingStream } from "./utils/watching-stream.ts";
 import { withCleanTree } from "./utils/with-clean-tree.ts";
 
 /** The tag of the block that holds the implementer's structured result. */
@@ -64,18 +67,27 @@ type OpenSandbox = {
   readonly sandbox: Sandbox;
   /** The target repo. */
   readonly root: string;
+  /** The story's id. */
+  readonly story: string;
   /** The story branch. */
   readonly branch: string;
   /** The commit at `HEAD` in the sandbox when it opened. */
   readonly openingHead: string;
-  /** The story run's logs folder. */
+  /** The story run's logs folder, in the drain's folder. */
   readonly logs: string;
+  /** The runner's clock. */
+  readonly now: () => Date;
   /** How many agent calls the sandbox has run so far. */
   calls: number;
+  /**
+   * The latest `modelUsage` of each session in the sandbox, by session id,
+   * for a call whose `result` event lacks its own usage (ADR 0008).
+   */
+  readonly sessionUsage: Map<string, ModelUsage>;
 };
 
 /** What an agent call came to, before drain reads its result. */
-type AgentCall =
+type CallEnd =
   | { readonly kind: "ran"; readonly run: SandboxRunResult }
   | Extract<
       AgentCallOutcome<never>,
@@ -91,24 +103,29 @@ export class SandcastleAgentRunner implements AgentRunner {
   readonly #root: string;
   readonly #sandboxProvider: SandboxProviderFactory;
   readonly #logs: string;
+  readonly #now: () => Date;
   #excluded: Promise<void> | undefined;
 
   constructor({
     root,
     sandboxProvider,
     logs,
+    now,
   }: {
     readonly root: string;
     readonly sandboxProvider: SandboxProviderFactory;
     /**
-     * The drain's logs folder, which holds a folder for each story run's
-     * logs. It's made when a log is first written.
+     * The drain's folder, which holds a folder for each story run's
+     * transcripts and patches. It's made when one is first written.
      */
     readonly logs: string;
+    /** The clock that times each agent call. */
+    readonly now: () => Date;
   }) {
     this.#root = root;
     this.#sandboxProvider = sandboxProvider;
     this.#logs = logs;
+    this.#now = now;
   }
 
   readonly openSandbox = async (story: {
@@ -146,10 +163,13 @@ export class SandcastleAgentRunner implements AgentRunner {
     const open: OpenSandbox = {
       sandbox,
       root: this.#root,
+      story: story.id,
       branch: story.branch,
       openingHead,
       logs: path.join(this.#logs, story.id),
+      now: this.#now,
       calls: 0,
+      sessionUsage: new Map(),
     };
     return {
       kind: "opened",
@@ -203,7 +223,7 @@ async function runImplementer(
   open: OpenSandbox,
   input: ImplementerInput,
   settings: StepSettings,
-): Promise<AgentCallOutcome<ImplementerResult>> {
+): Promise<AgentCall<ImplementerResult>> {
   return structuredCall(open, {
     step: "implementer",
     tag: IMPLEMENTER_TAG,
@@ -225,7 +245,7 @@ async function retryImplementer(
   open: OpenSandbox,
   retry: ResultRetry,
   settings: StepSettings,
-): Promise<AgentCallOutcome<ImplementerResult>> {
+): Promise<AgentCall<ImplementerResult>> {
   return structuredCall(open, {
     step: "implementer",
     tag: IMPLEMENTER_TAG,
@@ -265,7 +285,8 @@ function agentFor(
 /**
  * Runs an agent call that ends with a structured result, and reads the
  * result as every step's is read (ADR 0004): the last block tagged for the
- * step, checked against the step's schema.
+ * step, checked against the step's schema. It gives back the call with what
+ * it took (ADR 0008).
  */
 async function structuredCall<R>(
   open: OpenSandbox,
@@ -282,16 +303,42 @@ async function structuredCall<R>(
     readonly agent: AgentProvider;
     readonly prompt: string;
   },
-): Promise<AgentCallOutcome<R>> {
-  const watched = watchingResult(agent);
-  const call = await agentCall(open, {
-    agent: asAgentCall(withCleanTree(watched.agent)),
-    result: watched.result,
-    prompt,
-    step,
-  });
-  if (call.kind !== "ran") return call;
-  const { run } = call;
+): Promise<AgentCall<R>> {
+  const call = await runCall(open, { agent, prompt, step });
+  const { result } = call;
+  const session = result?.sessionId;
+  const spend =
+    result === undefined
+      ? undefined
+      : thisCallSpend(
+          result,
+          session === undefined ? undefined : open.sessionUsage.get(session),
+        );
+  if (session !== undefined && result?.modelUsage !== undefined) {
+    open.sessionUsage.set(session, result.modelUsage);
+  }
+  return {
+    outcome: outcomeOf(call.end, tag, schema),
+    startedAt: call.startedAt,
+    durationMs: call.durationMs,
+    ...spend,
+    ...(result?.turns === undefined ? {} : { turns: result.turns }),
+    ...(result?.terminalReason === undefined
+      ? {}
+      : { terminalReason: result.terminalReason }),
+    compactions: call.compactions,
+    transcript: call.transcript,
+  };
+}
+
+/** What a call came to, with the structured result read from its reply. */
+function outcomeOf<R>(
+  end: CallEnd,
+  tag: string,
+  schema: ZodType<R>,
+): AgentCallOutcome<R> {
+  if (end.kind !== "ran") return end;
+  const { run } = end;
   const commits = run.commits.length;
 
   const parsed = parseTagged(run.stdout, tag, schema);
@@ -338,15 +385,16 @@ function sessionOf(run: SandboxRunResult): string {
 
 /**
  * Runs one agent call in the story's sandbox, and checks that the story
- * branch on the host then holds what the sandbox holds (ADR 0003). The agent
- * must be wrapped in `withCleanTree`, and `result` gives its last `result`
- * event.
+ * branch on the host then holds what the sandbox holds (ADR 0003). It times
+ * the call by the runner's clock, which it reads right before and right
+ * after the call, and gives back what the call's stream showed.
  *
  * A call that sandcastle says failed ended early when its `result` event's
  * `terminal_reason` says so (ADR 0004). An exit 1 after `completed`, a call
  * with no `result` event and a call that went silent stay failed.
  *
- * 1. What the agent left uncommitted goes in the story run's logs, as
+ * 1. The call's stream goes in the story run's logs as its transcript,
+ *    `<n>-<step>.transcript.jsonl`, and what the agent left uncommitted as
  *    `<n>-<step>.uncommitted.patch`.
  * 2. sandcastle brings commits back only after a call succeeds, so after a
  *    call that fails or ends early, a run that does nothing brings them back.
@@ -356,42 +404,82 @@ function sessionOf(run: SandboxRunResult): string {
  *    the logs as `<n>-<step>.sandbox-commits.patch`, and the reason names
  *    that file. Out of step wins over the call's own outcome.
  */
-async function agentCall(
+async function runCall(
   open: OpenSandbox,
   {
     agent,
-    result,
     prompt,
     step,
   }: {
     readonly agent: AgentProvider;
-    readonly result: () => ResultEvent | undefined;
     readonly prompt: string;
     readonly step: Step;
   },
-): Promise<AgentCall> {
+): Promise<{
+  readonly end: CallEnd;
+  /** When the call started, in ISO 8601 UTC. */
+  readonly startedAt: string;
+  readonly durationMs: number;
+  /** The call's last `result` event, if it printed one. */
+  readonly result?: ResultEvent;
+  readonly compactions: number;
+  /** The call's transcript, as a POSIX path from the drain's folder. */
+  readonly transcript: string;
+}> {
   open.calls += 1;
   const call = `${open.calls}-${step}`;
-  let outcome: AgentCall;
+  const stream = watchingStream(agent);
+  const wrapped = asAgentCall(withCleanTree(stream.agent));
+  let end: CallEnd;
+  const started = open.now();
   try {
-    outcome = {
+    end = {
       kind: "ran",
-      run: await open.sandbox.run({ agent, prompt, name: step }),
+      run: await open.sandbox.run({ agent: wrapped, prompt, name: step }),
     };
   } catch (error) {
     if (isTagged(error, ["AgentError"])) {
-      outcome = earlyEnd(result()) ?? {
+      end = earlyEnd(stream.watched().result) ?? {
         kind: "failed",
         reason: oneLine(error.message),
       };
     } else if (isTagged(error, ["AgentIdleTimeoutError"])) {
-      outcome = { kind: "failed", reason: oneLine(error.message) };
+      end = { kind: "failed", reason: oneLine(error.message) };
     } else if (isTagged(error, SYNC_ERRORS)) {
-      outcome = { kind: "out-of-step", reason: syncFailure(error) };
+      end = { kind: "out-of-step", reason: syncFailure(error) };
     } else {
       throw error;
     }
   }
+  const ended = open.now();
+  const { result, compactions, lines } = stream.watched();
+  const transcript = `${call}.transcript.jsonl`;
+  await mkdir(open.logs, { recursive: true });
+  await writeFile(
+    path.join(open.logs, transcript),
+    lines.map((line) => `${line}\n`).join(""),
+  );
+  return {
+    end: await afterCall(open, call, end),
+    startedAt: started.toISOString(),
+    durationMs: ended.getTime() - started.getTime(),
+    ...(result === undefined ? {} : { result }),
+    compactions,
+    transcript: `${open.story}/${transcript}`,
+  };
+}
+
+/**
+ * Steps 1 to 4 of `runCall`, after the call itself: saves what it left
+ * uncommitted, brings back a failed call's commits, and checks the host is
+ * in step.
+ */
+async function afterCall(
+  open: OpenSandbox,
+  call: string,
+  end: CallEnd,
+): Promise<CallEnd> {
+  let outcome = end;
   // Right away, before a later run can overwrite the patch.
   await collectLeftovers(open, `${call}.uncommitted.patch`);
   if (outcome.kind === "failed" || outcome.kind === "ended-early") {
@@ -424,7 +512,7 @@ async function agentCall(
  * `terminal_reason` other than `completed`. sandcastle's own error then holds
  * only stream lines (ADR 0004), so the event's text is the detail.
  */
-function earlyEnd(event: ResultEvent | undefined): AgentCall | undefined {
+function earlyEnd(event: ResultEvent | undefined): CallEnd | undefined {
   const terminalReason = event?.terminalReason;
   if (terminalReason === undefined || terminalReason === "completed") {
     return undefined;

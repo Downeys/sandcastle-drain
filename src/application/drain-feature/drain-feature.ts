@@ -1,4 +1,5 @@
 import { afterImplementer } from "../../domain/after-implementer/after-implementer.ts";
+import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
 import type { DrainEvent } from "../../domain/drain-event/drain-event.ts";
@@ -19,11 +20,13 @@ import type { ImplementerInput } from "../contracts/agent-runner/types/implement
 import type { ResultRetry } from "../contracts/agent-runner/types/result-retry.ts";
 import type { ConfigSource } from "../contracts/config-source/config-source.ts";
 import type { Git } from "../contracts/git/git.ts";
+import type { Ledger } from "../contracts/ledger/ledger.ts";
 import type { Tracker } from "../contracts/tracker/tracker.ts";
 import type { StatusWrite } from "../contracts/tracker/types/status-write.ts";
 import type { Problem } from "../types/problem.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
+import { ledgerSubscriber } from "./utils/ledger-subscriber.ts";
 
 /** How many result retries a step's agent call gets (ADR 0004). */
 const RESULT_RETRIES = 2;
@@ -39,6 +42,9 @@ const RESULT_RETRIES = 2;
  * no sandbox.
  *
  * It hands each event to `onEvent` as it happens, and doesn't wait on it.
+ * Each agent call gets a line in the ledger, through a subscriber the drain
+ * doesn't wait on either (ADR 0008), until it ends: before it returns or
+ * throws, it waits for the ledger's writes still running.
  */
 export async function drainFeature(
   slug: string,
@@ -47,11 +53,16 @@ export async function drainFeature(
     tracker,
     git,
     agentRunner,
+    drain,
+    ledger,
   }: {
     readonly config: ConfigSource;
     readonly tracker: Tracker;
     readonly git: Git;
     readonly agentRunner: AgentRunner | undefined;
+    /** The drain's id, the UTC time it started, such as `2026-12-14T103205Z`. */
+    readonly drain: string;
+    readonly ledger: Ledger;
   },
   onEvent: (event: DrainFeatureEvent) => void,
 ): Promise<DrainFeatureResult> {
@@ -150,6 +161,59 @@ export async function drainFeature(
     }
   }
 
+  const subscriber = ledgerSubscriber(
+    ledger,
+    // The experiment label arrives with `run --label` in stage 4.
+    { drain, feature: slug, label: "" },
+    onEvent,
+  );
+  const emit = (event: DrainFeatureEvent): void => {
+    onEvent(event);
+    subscriber.hear(event);
+  };
+  try {
+    return await runStories(feature, ready, {
+      featureBranch,
+      brought,
+      settings: configRead.config.steps.implementer,
+      tracker,
+      git,
+      agentRunner,
+      onEvent: emit,
+    });
+  } finally {
+    // Also when a story run throws, so every line comes before the drain's
+    // last word.
+    await subscriber.settled();
+  }
+}
+
+/** Gives each ready story, in drain order, a story run, or skips it. */
+async function runStories(
+  feature: Feature,
+  ready: readonly Story[],
+  {
+    featureBranch,
+    brought,
+    settings,
+    tracker,
+    git,
+    agentRunner,
+    onEvent,
+  }: {
+    readonly featureBranch: string;
+    /** How the drain brought the feature branch up to date. */
+    readonly brought: Partial<Extract<DrainEvent, { kind: "drain-started" }>>;
+    /** The implementer's step settings. */
+    readonly settings: StepSettings;
+    readonly tracker: Tracker;
+    readonly git: Git;
+    readonly agentRunner: AgentRunner;
+    readonly onEvent: (event: DrainFeatureEvent) => void;
+  },
+): Promise<DrainFeatureResult> {
+  const { slug } = feature;
+  const heading = { slug, title: feature.title };
   onEvent({
     kind: "drain-started",
     feature: heading,
@@ -223,7 +287,7 @@ export async function drainFeature(
         title: titles.get(id) ?? id,
         summary,
       })),
-      settings: configRead.config.steps.implementer,
+      settings,
       git,
       agentRunner,
       onEvent,
@@ -349,15 +413,26 @@ async function runStory(
           settings,
         ),
       (retry) => sandbox.retryImplementer(retry, settings),
-      (retry, problem) => {
-        onEvent({
-          kind: "result-retry-started",
-          story: heading,
-          step: "implementer",
-          retry,
-          retries: RESULT_RETRIES,
-          problem,
-        });
+      {
+        onCall: (agentCall) => {
+          onEvent({
+            kind: "agent-call-ended",
+            story: heading,
+            step: "implementer",
+            settings,
+            call: agentCall,
+          });
+        },
+        onRetry: (retry, problem) => {
+          onEvent({
+            kind: "result-retry-started",
+            story: heading,
+            step: "implementer",
+            retry,
+            retries: RESULT_RETRIES,
+            problem,
+          });
+        },
       },
     );
     onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
@@ -425,16 +500,25 @@ async function keepEarlierAttempt(
 /**
  * Runs an agent call that ends with a structured result, then a result retry
  * (GLOSSARY.md) for each result that's missing or invalid, up to
- * `RESULT_RETRIES` of them (ADR 0004). Each retry resumes the session of the
- * call before it, and `onRetry` hears of it first. Returns the last call's
- * outcome, with the commits of all the calls.
+ * `RESULT_RETRIES` of them (ADR 0004). `onCall` hears of each call as it
+ * ends. Each retry resumes the session of the call before it, and `onRetry`
+ * hears of it first. Returns the last call's outcome, with the commits of
+ * all the calls.
  */
 async function withResultRetries<R>(
-  first: () => Promise<AgentCallOutcome<R>>,
-  retry: (retry: ResultRetry) => Promise<AgentCallOutcome<R>>,
-  onRetry: (retry: number, problem: ResultProblem) => void,
+  first: () => Promise<AgentCall<R>>,
+  retry: (retry: ResultRetry) => Promise<AgentCall<R>>,
+  {
+    onCall,
+    onRetry,
+  }: {
+    readonly onCall: (call: AgentCall<R>) => void;
+    readonly onRetry: (retry: number, problem: ResultProblem) => void;
+  },
 ): Promise<AgentCallOutcome<R>> {
-  let call = await first();
+  const firstCall = await first();
+  onCall(firstCall);
+  let call = firstCall.outcome;
   let commits = commitsOf(call);
   for (
     let number = 1;
@@ -442,11 +526,13 @@ async function withResultRetries<R>(
     number += 1
   ) {
     onRetry(number, call.problem);
-    call = await retry({
+    const retried = await retry({
       session: call.session,
       problem: call.problem,
       retriesLeft: RESULT_RETRIES - number,
     });
+    onCall(retried);
+    call = retried.outcome;
     commits += commitsOf(call);
   }
   return call.kind === "returned" || call.kind === "no-result"
