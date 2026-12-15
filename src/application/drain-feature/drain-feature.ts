@@ -9,6 +9,8 @@ import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
 import { squashCommitFor } from "../../domain/squash-commit-for/squash-commit-for.ts";
+import type { StoryRun } from "../../domain/story-run/story-run.ts";
+import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { waitingOn } from "../../domain/waiting-on/waiting-on.ts";
@@ -21,6 +23,7 @@ import type { ResultRetry } from "../contracts/agent-runner/types/result-retry.t
 import type { ConfigSource } from "../contracts/config-source/config-source.ts";
 import type { Git } from "../contracts/git/git.ts";
 import type { Ledger } from "../contracts/ledger/ledger.ts";
+import type { StoryRunRepository } from "../contracts/story-run-repository/story-run-repository.ts";
 import type { Tracker } from "../contracts/tracker/tracker.ts";
 import type { StatusWrite } from "../contracts/tracker/types/status-write.ts";
 import type { Problem } from "../types/problem.ts";
@@ -41,6 +44,10 @@ const RESULT_RETRIES = 2;
  * isn't ready. Without an agent runner it stops before git, since drain has
  * no sandbox.
  *
+ * Each story run's state is saved as it starts, after each step and as it
+ * ends (ADR 0004), so the next drain can resume it. A save that fails stops
+ * the drain, and the story stays in progress.
+ *
  * It hands each event to `onEvent` as it happens, and doesn't wait on it.
  * Each agent call gets a line in the ledger, through a subscriber the drain
  * doesn't wait on either (ADR 0008), until it ends: before it returns or
@@ -55,6 +62,7 @@ export async function drainFeature(
     agentRunner,
     drain,
     ledger,
+    storyRuns,
   }: {
     readonly config: ConfigSource;
     readonly tracker: Tracker;
@@ -63,6 +71,7 @@ export async function drainFeature(
     /** The drain's id, the UTC time it started, such as `2026-12-14T103205Z`. */
     readonly drain: string;
     readonly ledger: Ledger;
+    readonly storyRuns: StoryRunRepository;
   },
   onEvent: (event: DrainFeatureEvent) => void,
 ): Promise<DrainFeatureResult> {
@@ -179,6 +188,7 @@ export async function drainFeature(
       tracker,
       git,
       agentRunner,
+      storyRuns,
       onEvent: emit,
     });
   } finally {
@@ -199,6 +209,7 @@ async function runStories(
     tracker,
     git,
     agentRunner,
+    storyRuns,
     onEvent,
   }: {
     readonly featureBranch: string;
@@ -209,6 +220,7 @@ async function runStories(
     readonly tracker: Tracker;
     readonly git: Git;
     readonly agentRunner: AgentRunner;
+    readonly storyRuns: StoryRunRepository;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<DrainFeatureResult> {
@@ -223,7 +235,7 @@ async function runStories(
   });
 
   const titles = new Map(feature.stories.map(({ id, title }) => [id, title]));
-  const storyRuns = [];
+  const runs = [];
   const skipped: { story: StoryHeading; reason: SkipReason }[] = [];
   // Each story's status as this drain moves it, so a story waits on what
   // became of the stories before it.
@@ -277,6 +289,10 @@ async function runStories(
     }
 
     onEvent({ kind: "story-run-started", story: storyHeading, storyBranch });
+    const state = savedAsItGoes(
+      storyRuns,
+      await storyRuns.start({ feature: slug, story: story.id, storyBranch }),
+    );
     // The feature branch holds every story drained so far, in this drain or
     // an earlier one. A story that has since left the tracker keeps its id.
     const landed = await git.landedStories(featureBranch, "main");
@@ -290,8 +306,10 @@ async function runStories(
       settings,
       git,
       agentRunner,
+      state,
       onEvent,
     });
+    await state.ended(outcome);
     current.set(story.id, outcome.kind);
     // A story run that throws stops the drain, and its story stays in
     // progress.
@@ -314,13 +332,13 @@ async function runStories(
       storyBranch,
       outcome,
     });
-    storyRuns.push({ story: storyHeading, storyBranch, outcome });
+    runs.push({ story: storyHeading, storyBranch, outcome });
   }
   return {
     kind: "finished",
     feature: heading,
     featureBranch,
-    storyRuns,
+    storyRuns: runs,
     skipped,
   };
 }
@@ -336,6 +354,7 @@ async function runStory(
     settings,
     git,
     agentRunner,
+    state,
     onEvent,
   }: {
     readonly feature: Feature;
@@ -345,6 +364,8 @@ async function runStory(
     readonly settings: StepSettings;
     readonly git: Git;
     readonly agentRunner: AgentRunner;
+    /** The story run's state, which saves each step it completes. */
+    readonly state: StoryRunState;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<StoryRunOutcome> {
@@ -402,7 +423,7 @@ async function runStory(
       step: "implementer",
       settings,
     });
-    const call = await withResultRetries(
+    const { outcome: call, session } = await withResultRetries(
       () =>
         sandbox.runImplementer(
           {
@@ -436,6 +457,11 @@ async function runStory(
       },
     );
     onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
+    await state.completed({
+      step: "implementer",
+      outcome: call,
+      ...(session === undefined ? {} : { session }),
+    });
     outcome = afterImplementer(call);
   } finally {
     // Also when the implementer throws: the error stops the drain.
@@ -503,7 +529,7 @@ async function keepEarlierAttempt(
  * `RESULT_RETRIES` of them (ADR 0004). `onCall` hears of each call as it
  * ends. Each retry resumes the session of the call before it, and `onRetry`
  * hears of it first. Returns the last call's outcome, with the commits of
- * all the calls.
+ * all the calls, and the last call's session.
  */
 async function withResultRetries<R>(
   first: () => Promise<AgentCall<R>>,
@@ -515,10 +541,13 @@ async function withResultRetries<R>(
     readonly onCall: (call: AgentCall<R>) => void;
     readonly onRetry: (retry: number, problem: ResultProblem) => void;
   },
-): Promise<AgentCallOutcome<R>> {
-  const firstCall = await first();
-  onCall(firstCall);
-  let call = firstCall.outcome;
+): Promise<{
+  readonly outcome: AgentCallOutcome<R>;
+  readonly session?: string;
+}> {
+  let last = await first();
+  onCall(last);
+  let call = last.outcome;
   let commits = commitsOf(call);
   for (
     let number = 1;
@@ -526,18 +555,22 @@ async function withResultRetries<R>(
     number += 1
   ) {
     onRetry(number, call.problem);
-    const retried = await retry({
+    last = await retry({
       session: call.session,
       problem: call.problem,
       retriesLeft: RESULT_RETRIES - number,
     });
-    onCall(retried);
-    call = retried.outcome;
+    onCall(last);
+    call = last.outcome;
     commits += commitsOf(call);
   }
-  return call.kind === "returned" || call.kind === "no-result"
-    ? { ...call, commits }
-    : call;
+  return {
+    outcome:
+      call.kind === "returned" || call.kind === "no-result"
+        ? { ...call, commits }
+        : call,
+    ...(last.session === undefined ? {} : { session: last.session }),
+  };
 }
 
 /** The commits of an agent call that reached the story branch on the host. */
@@ -545,6 +578,31 @@ function commitsOf(call: AgentCallOutcome<unknown>): number {
   return call.kind === "returned" || call.kind === "no-result"
     ? call.commits
     : 0;
+}
+
+/** A story run's state as it goes, which saves itself whole at each change. */
+type StoryRunState = {
+  /** Saves the story run with this step completed after its others. */
+  readonly completed: (step: CompletedStep) => Promise<void>;
+  /** Saves the story run with how it ended. */
+  readonly ended: (outcome: StoryRunOutcome) => Promise<void>;
+};
+
+/** The state of a story run that has started, saved at each change. */
+function savedAsItGoes(
+  storyRuns: StoryRunRepository,
+  started: StoryRun,
+): StoryRunState {
+  let storyRun = started;
+  const save = async (next: StoryRun): Promise<void> => {
+    await storyRuns.save(next);
+    storyRun = next;
+  };
+  return {
+    completed: (step) =>
+      save({ ...storyRun, steps: [...storyRun.steps, step] }),
+    ended: (outcome) => save({ ...storyRun, outcome }),
+  };
 }
 
 /** Why the tracker didn't write a status, after the status drain meant. */

@@ -275,9 +275,12 @@ test(
     ]);
 
     // The story run's logs hold what the implementer left uncommitted, in
-    // the drain's folder, named for the time it started.
+    // the drain's folder, named for the time it started. Beside it is the
+    // story runs' state.
     const runs = path.join(repo.path, ".sandcastle-drain", "runs");
-    const drains = await readdir(runs);
+    const drains = (await readdir(runs)).filter(
+      (name) => name !== "story-runs",
+    );
     expect(drains).toEqual([
       expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
     ]);
@@ -381,6 +384,77 @@ test(
       ),
     ).toBe("");
 
+    // Each story that ran has its story run's state, with its implementer's
+    // step and how it ended, in files with LF line ends. The skipped story
+    // has none.
+    const states = await storyRunFiles(runs);
+    expect(Object.keys(states)).toEqual([
+      "accounting/ledger/1.json",
+      "accounting/report/1.json",
+    ]);
+    expect(Object.values(states).join("")).not.toContain("\r");
+    const ledgerResult = {
+      outcome: { kind: "done" },
+      criteria: [
+        {
+          criterion: "It works.",
+          met: true,
+          evidence: "ledger.txt has a line.",
+        },
+      ],
+      summary: LEDGER_SUMMARY,
+      subject: LEDGER_SUBJECT,
+    };
+    expect(JSON.parse(states["accounting/ledger/1.json"] ?? "")).toEqual({
+      feature: "accounting",
+      story: "ledger",
+      number: 1,
+      storyBranch: "story/accounting/ledger",
+      steps: [
+        {
+          step: "implementer",
+          // The result retry's, which resumed the first call's.
+          session: LEDGER_SESSION,
+          outcome: { kind: "returned", result: ledgerResult, commits: 1 },
+        },
+      ],
+      outcome: {
+        kind: "drained",
+        summary: LEDGER_SUMMARY,
+        subject: LEDGER_SUBJECT,
+      },
+    });
+    const anySession: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/u);
+    expect(JSON.parse(states["accounting/report/1.json"] ?? "")).toEqual({
+      feature: "accounting",
+      story: "report",
+      number: 1,
+      storyBranch: "story/accounting/report",
+      steps: [
+        {
+          step: "implementer",
+          session: anySession,
+          outcome: {
+            kind: "returned",
+            result: {
+              outcome: {
+                kind: "needs-human",
+                question: "Which currency should totals use?",
+              },
+              criteria: [],
+              summary: "Stopped before summing.",
+              subject: null,
+            },
+            commits: 0,
+          },
+        },
+      ],
+      outcome: {
+        kind: "needs-human",
+        reason: "the implementer asks: Which currency should totals use?",
+      },
+    });
+
     expect(await excluded(repo)).toContain(".sandcastle/");
     expect(await excluded(repo)).toContain(".sandcastle-drain/runs/");
     expect(await repo.git("worktree", "list", "--porcelain")).not.toContain(
@@ -431,8 +505,10 @@ test(
     expect(await storyFiles(repo)).toEqual(filesAfterFirst);
     expect(await stub.invocations()).toHaveLength(calls);
     expect(await untouched(repo)).toEqual(before);
-    // It ran no agent call, so it added no line to any ledger.
+    // It ran no agent call, so it added no line to any ledger, and started
+    // no story run.
     expect(await ledgerLines(runs)).toEqual(lines);
+    expect(await storyRunFiles(runs)).toEqual(states);
   },
   DRAIN_TIMEOUT,
 );
@@ -674,6 +750,35 @@ async function ledgerLines(runs: string): Promise<unknown[]> {
     }
   }
   return lines;
+}
+
+/**
+ * Each file of the story runs' state in the runs folder, by its POSIX path
+ * from `story-runs/`, in order, with its text.
+ */
+async function storyRunFiles(runs: string): Promise<Record<string, string>> {
+  const folder = path.join(runs, "story-runs");
+  const entries = await readdir(folder, {
+    recursive: true,
+    withFileTypes: true,
+  });
+  const files = entries
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path
+        .relative(folder, path.join(entry.parentPath, entry.name))
+        .split(path.sep)
+        .join("/"),
+    )
+    .toSorted();
+  return Object.fromEntries(
+    await Promise.all(
+      files.map(async (file): Promise<[string, string]> => [
+        file,
+        await readFile(path.join(folder, ...file.split("/")), "utf8"),
+      ]),
+    ),
+  );
 }
 
 /** A ledger line's transcript, a POSIX path from its drain's folder. */
