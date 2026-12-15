@@ -5,7 +5,7 @@ import type { StepSettings } from "../step-settings/step-settings.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../story/types/story-status.ts";
 import type { SkipReason } from "./types/skip-reason.ts";
-import type { Step } from "./types/step.ts";
+import type { Step } from "../types/step.ts";
 import type { StoryHeading } from "./types/story-heading.ts";
 
 /**

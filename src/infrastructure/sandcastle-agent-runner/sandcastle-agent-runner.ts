@@ -15,7 +15,7 @@ import type { ImplementerInput } from "../../application/contracts/agent-runner/
 import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
-import type { Step } from "../../domain/drain-event/types/step.ts";
+import type { Step } from "../../domain/types/step.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
