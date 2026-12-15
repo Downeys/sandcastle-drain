@@ -2,10 +2,12 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { expect, test } from "vitest";
 import { watchingStream } from "./watching-stream.ts";
 
+const SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000001";
+
 const INIT = JSON.stringify({
   type: "system",
   subtype: "init",
-  session_id: "5e55a0b1-1ed9-4c4e-8f00-000000000001",
+  session_id: SESSION,
 });
 
 const COMPACT_BOUNDARY = JSON.stringify({
@@ -55,6 +57,83 @@ test("reads a result event without a terminal reason or text, and with no error 
   stream.agent.parseStreamLine(resultLine({}));
 
   expect(stream.watched().result).toEqual({ isError: false });
+});
+
+test("reads the result event's session and turns, and each model's tokens and cost, for the session and for this call", () => {
+  const stream = watchingStream(inner());
+
+  stream.agent.parseStreamLine(
+    resultLine({
+      is_error: false,
+      terminal_reason: "completed",
+      result: "Done.",
+      session_id: SESSION,
+      num_turns: 7,
+      modelUsage: {
+        "claude-opus-5-5": modelUsage(5_000, 40_000, 900_000, 120_000, 6.5),
+        "claude-haiku-5-5": modelUsage(3_000, 500, 20_000, 4_000, 0.125),
+      },
+      model_usage_since_last_result: {
+        "claude-opus-5-5": modelUsage(1_200, 18_000, 400_000, 60_000, 2.25),
+      },
+    }),
+  );
+
+  expect(stream.watched().result).toEqual({
+    terminalReason: "completed",
+    isError: false,
+    text: "Done.",
+    sessionId: SESSION,
+    turns: 7,
+    modelUsage: {
+      "claude-opus-5-5": {
+        input: 5_000,
+        output: 40_000,
+        cacheRead: 900_000,
+        cacheWrite: 120_000,
+        costUsd: 6.5,
+      },
+      "claude-haiku-5-5": {
+        input: 3_000,
+        output: 500,
+        cacheRead: 20_000,
+        cacheWrite: 4_000,
+        costUsd: 0.125,
+      },
+    },
+    sinceLastResult: {
+      "claude-opus-5-5": {
+        input: 1_200,
+        output: 18_000,
+        cacheRead: 400_000,
+        cacheWrite: 60_000,
+        costUsd: 2.25,
+      },
+    },
+  });
+});
+
+test("drops the figures of a result event that have the wrong shape, and keeps its terminal reason, error flag and text", () => {
+  const stream = watchingStream(inner());
+
+  stream.agent.parseStreamLine(
+    resultLine({
+      subtype: "error_max_turns",
+      is_error: true,
+      terminal_reason: "max_turns",
+      result: "Stopped.",
+      session_id: 5,
+      num_turns: "thirty",
+      modelUsage: { "claude-opus-5-5": { inputTokens: "many" } },
+      model_usage_since_last_result: [modelUsage(1, 2, 3, 4, 0.5)],
+    }),
+  );
+
+  expect(stream.watched().result).toEqual({
+    terminalReason: "max_turns",
+    isError: true,
+    text: "Stopped.",
+  });
 });
 
 test("counts the stream's compactions, and nothing else", () => {
@@ -155,4 +234,27 @@ function inner(): AgentProvider {
 /** A `result` event's line, as Claude Code prints it, with these fields. */
 function resultLine(fields: Readonly<Record<string, unknown>>): string {
   return JSON.stringify({ type: "result", ...fields });
+}
+
+/**
+ * One model's entry in a `result` event's usage maps, as Claude Code prints
+ * it, with keys drain doesn't read among them.
+ */
+function modelUsage(
+  inputTokens: number,
+  outputTokens: number,
+  cacheReadInputTokens: number,
+  cacheCreationInputTokens: number,
+  costUSD: number,
+) {
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadInputTokens,
+    cacheCreationInputTokens,
+    webSearchRequests: 0,
+    costUSD,
+    contextWindow: 200_000,
+    maxOutputTokens: 32_000,
+  };
 }

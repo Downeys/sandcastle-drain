@@ -24,12 +24,14 @@ import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
 import { PRE_COMPACT_HOOK } from "./constants/pre-compact-hook.ts";
+import type { ModelUsage } from "./types/model-usage.ts";
 import type { ResultEvent } from "./types/result-event.ts";
 import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts";
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { asAgentCall } from "./utils/as-agent-call.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
 import { resultRetryPrompt } from "./utils/result-retry-prompt.ts";
+import { thisCallSpend } from "./utils/this-call-spend.ts";
 import { watchingStream } from "./utils/watching-stream.ts";
 import { withCleanTree } from "./utils/with-clean-tree.ts";
 
@@ -77,6 +79,11 @@ type OpenSandbox = {
   readonly now: () => Date;
   /** How many agent calls the sandbox has run so far. */
   calls: number;
+  /**
+   * The latest `modelUsage` of each session in the sandbox, by session id,
+   * for a call whose `result` event lacks its own usage (ADR 0008).
+   */
+  readonly sessionUsage: Map<string, ModelUsage>;
 };
 
 /** What an agent call came to, before drain reads its result. */
@@ -162,6 +169,7 @@ export class SandcastleAgentRunner implements AgentRunner {
       logs: path.join(this.#logs, story.id),
       now: this.#now,
       calls: 0,
+      sessionUsage: new Map(),
     };
     return {
       kind: "opened",
@@ -297,10 +305,27 @@ async function structuredCall<R>(
   },
 ): Promise<AgentCall<R>> {
   const call = await runCall(open, { agent, prompt, step });
+  const { result } = call;
+  const session = result?.sessionId;
+  const spend =
+    result === undefined
+      ? undefined
+      : thisCallSpend(
+          result,
+          session === undefined ? undefined : open.sessionUsage.get(session),
+        );
+  if (session !== undefined && result?.modelUsage !== undefined) {
+    open.sessionUsage.set(session, result.modelUsage);
+  }
   return {
     outcome: outcomeOf(call.end, tag, schema),
     startedAt: call.startedAt,
     durationMs: call.durationMs,
+    ...spend,
+    ...(result?.turns === undefined ? {} : { turns: result.turns }),
+    ...(result?.terminalReason === undefined
+      ? {}
+      : { terminalReason: result.terminalReason }),
     compactions: call.compactions,
     transcript: call.transcript,
   };
@@ -395,6 +420,8 @@ async function runCall(
   /** When the call started, in ISO 8601 UTC. */
   readonly startedAt: string;
   readonly durationMs: number;
+  /** The call's last `result` event, if it printed one. */
+  readonly result?: ResultEvent;
   readonly compactions: number;
   /** The call's transcript, as a POSIX path from the drain's folder. */
   readonly transcript: string;
@@ -425,7 +452,7 @@ async function runCall(
     }
   }
   const ended = open.now();
-  const { compactions, lines } = stream.watched();
+  const { result, compactions, lines } = stream.watched();
   const transcript = `${call}.transcript.jsonl`;
   await mkdir(open.logs, { recursive: true });
   await writeFile(
@@ -436,6 +463,7 @@ async function runCall(
     end: await afterCall(open, call, end),
     startedAt: started.toISOString(),
     durationMs: ended.getTime() - started.getTime(),
+    ...(result === undefined ? {} : { result }),
     compactions,
     transcript: `${open.story}/${transcript}`,
   };

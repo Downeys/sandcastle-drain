@@ -1,13 +1,49 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import * as z from "zod";
+import type { ModelUsage } from "../types/model-usage.ts";
 import type { ResultEvent } from "../types/result-event.ts";
 
-/** The fields drain reads from Claude Code's `result` event, and no others. */
+/** One model's entry in a `result` event's usage maps, in Claude Code's names. */
+const MODEL_USAGE_ENTRY = z.looseObject({
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  cacheReadInputTokens: z.number(),
+  cacheCreationInputTokens: z.number(),
+  costUSD: z.number(),
+});
+
+/** A usage map, by model's name, normalized to drain's names. */
+const USAGE_MAP = z
+  .record(z.string(), MODEL_USAGE_ENTRY)
+  .transform((map): ModelUsage =>
+    Object.fromEntries(
+      Object.entries(map).map(([model, usage]) => [
+        model,
+        {
+          input: usage.inputTokens,
+          output: usage.outputTokens,
+          cacheRead: usage.cacheReadInputTokens,
+          cacheWrite: usage.cacheCreationInputTokens,
+          costUsd: usage.costUSD,
+        },
+      ]),
+    ),
+  );
+
+/**
+ * The fields drain reads from Claude Code's `result` event, and no others. A
+ * figure of the wrong shape is dropped, rather than the event, so an early
+ * end is still told from a failure.
+ */
 const RESULT_LINE = z.looseObject({
   type: z.literal("result"),
   terminal_reason: z.string().optional(),
   is_error: z.boolean().optional(),
   result: z.string().optional(),
+  session_id: z.string().optional().catch(undefined),
+  num_turns: z.number().optional().catch(undefined),
+  modelUsage: USAGE_MAP.optional().catch(undefined),
+  model_usage_since_last_result: USAGE_MAP.optional().catch(undefined),
 });
 
 /** A `compact_boundary` event, which Claude Code prints for each compaction. */
@@ -64,13 +100,27 @@ function resultEvent(line: string): ResultEvent | undefined {
   if (!line.includes('"type":"result"')) return undefined;
   const parsed = RESULT_LINE.safeParse(json(line));
   if (!parsed.success) return undefined;
-  const { terminal_reason, is_error, result } = parsed.data;
+  const {
+    terminal_reason,
+    is_error,
+    result,
+    session_id,
+    num_turns,
+    modelUsage,
+    model_usage_since_last_result,
+  } = parsed.data;
   return {
     ...(terminal_reason === undefined
       ? {}
       : { terminalReason: terminal_reason }),
     isError: is_error ?? false,
     ...(result === undefined ? {} : { text: result }),
+    ...(session_id === undefined ? {} : { sessionId: session_id }),
+    ...(num_turns === undefined ? {} : { turns: num_turns }),
+    ...(modelUsage === undefined ? {} : { modelUsage }),
+    ...(model_usage_since_last_result === undefined
+      ? {}
+      : { sinceLastResult: model_usage_since_last_result }),
   };
 }
 

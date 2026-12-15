@@ -19,6 +19,7 @@ import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-r
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
+import type { ModelUsage } from "../../stub-claude/types/model-usage.ts";
 import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
 import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
 import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
@@ -521,6 +522,221 @@ const SANDBOX_TIMEOUT = 60_000;
 const CLOCK_START = "2026-12-14T10:32:07.000Z";
 
 const figuresScenarios: readonly FiguresScenario[] = [
+  {
+    name: "an implementer that's done",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [
+          { text: "Reading the story." },
+          { compaction: {} },
+          { text: "Writing the ledger." },
+          { compaction: {} },
+          { text: tagged(done) },
+        ],
+        result: {
+          num_turns: 7,
+          model_usage_since_last_result: {
+            "claude-stub-5": usageOf(1_200, 18_000, 400_000, 60_000, 2.25),
+            "claude-haiku-5-5": usageOf(3_000, 500, 20_000, 4_000, 0.125),
+          },
+          // What drain never reads them from.
+          usage: {
+            input_tokens: 9,
+            output_tokens: 9,
+            cache_read_input_tokens: 9,
+            cache_creation_input_tokens: 9,
+          },
+          modelUsage: {
+            "claude-stub-5": usageOf(9_000, 90_000, 900_000, 90_000, 9),
+          },
+          total_cost_usd: 99,
+        },
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "returned",
+          result: {
+            outcome: { kind: "done" },
+            criteria: [criterion],
+            summary: "Each agent call appends a line to ledger.txt.",
+          },
+          commits: 0,
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 4_200,
+          output: 18_500,
+          cacheRead: 420_000,
+          cacheWrite: 64_000,
+        },
+        costUsd: 2.375,
+        turns: 7,
+        terminalReason: "completed",
+        compactions: 2,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+    ],
+  },
+  {
+    name: "an implementer that reaches its turn limit",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [{ text: "Still working on the ledger." }],
+        result: {
+          ...TURN_LIMIT,
+          num_turns: 30,
+          model_usage_since_last_result: {
+            "claude-stub-5": usageOf(800, 9_000, 250_000, 30_000, 1.5),
+          },
+        },
+      },
+    ],
+    calls: [
+      {
+        outcome: { kind: "ended-early", terminalReason: "max_turns" },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 800,
+          output: 9_000,
+          cacheRead: 250_000,
+          cacheWrite: 30_000,
+        },
+        costUsd: 1.5,
+        turns: 30,
+        terminalReason: "max_turns",
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+    ],
+  },
+  {
+    // An older Claude Code prints no model_usage_since_last_result.
+    name: "a session's first call, whose result event has no usage of its own",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [{ text: tagged(done) }],
+        result: {
+          num_turns: 3,
+          modelUsage: {
+            "claude-stub-5": usageOf(2_000, 6_000, 150_000, 20_000, 0.75),
+            "claude-haiku-5-5": usageOf(500, 250, 0, 1_000, 0.25),
+          },
+        },
+        resultWithout: ["model_usage_since_last_result"],
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "returned",
+          result: {
+            outcome: { kind: "done" },
+            criteria: [criterion],
+            summary: "Each agent call appends a line to ledger.txt.",
+          },
+          commits: 0,
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 2_500,
+          output: 6_250,
+          cacheRead: 150_000,
+          cacheWrite: 21_000,
+        },
+        costUsd: 1,
+        turns: 3,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+    ],
+  },
+  {
+    name: "a result retry whose result event has no usage of its own",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [{ text: "I'm done." }],
+        result: {
+          num_turns: 12,
+          modelUsage: {
+            "claude-stub-5": usageOf(2_000, 6_000, 150_000, 20_000, 0.75),
+          },
+          model_usage_since_last_result: {
+            "claude-stub-5": usageOf(2_000, 6_000, 150_000, 20_000, 0.75),
+          },
+        },
+      },
+      {
+        promptContains: RETRY_TEXT,
+        stream: [{ text: tagged(done) }],
+        // The session's running total, a model the call before didn't use
+        // included.
+        result: {
+          num_turns: 1,
+          modelUsage: {
+            "claude-stub-5": usageOf(2_100, 6_400, 180_000, 20_500, 0.875),
+            "claude-haiku-5-5": usageOf(300, 50, 0, 200, 0.0625),
+          },
+        },
+        resultWithout: ["model_usage_since_last_result"],
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "no-result",
+          problem: { kind: "missing" },
+          commits: 0,
+          session: LEDGER_SESSION,
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 2_000,
+          output: 6_000,
+          cacheRead: 150_000,
+          cacheWrite: 20_000,
+        },
+        costUsd: 0.75,
+        turns: 12,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+      {
+        outcome: {
+          kind: "returned",
+          result: {
+            outcome: { kind: "done" },
+            criteria: [criterion],
+            summary: "Each agent call appends a line to ledger.txt.",
+          },
+          commits: 0,
+        },
+        startedAt: "2026-12-14T10:32:07.500Z",
+        durationMs: 250,
+        tokens: { input: 400, output: 450, cacheRead: 30_000, cacheWrite: 700 },
+        costUsd: 0.1875,
+        turns: 1,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/2-implementer.transcript.jsonl",
+      },
+    ],
+  },
   {
     name: "an implementer cut off before its result event",
     script: [
@@ -1715,6 +1931,23 @@ async function sandcastleRunner(
     stub,
     sandboxProvider,
     logs,
+  };
+}
+
+/** One model's tokens and cost in a `result` event's usage maps. */
+function usageOf(
+  inputTokens: number,
+  outputTokens: number,
+  cacheReadInputTokens: number,
+  cacheCreationInputTokens: number,
+  costUSD: number,
+): ModelUsage {
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadInputTokens,
+    cacheCreationInputTokens,
+    costUSD,
   };
 }
 
