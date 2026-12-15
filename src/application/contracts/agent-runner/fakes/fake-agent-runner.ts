@@ -1,3 +1,4 @@
+import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
@@ -6,8 +7,12 @@ import type { ImplementerInput } from "../types/implementer-input.ts";
 import type { ResultRetry } from "../types/result-retry.ts";
 import type { SandboxOpening } from "../types/sandbox-opening.ts";
 
-/** What one agent call comes to, or the error it throws. */
-type ScriptedCall = AgentCallOutcome<ImplementerResult> | Error;
+/**
+ * What one agent call comes to, with what it took, or the error it throws.
+ * A call given as an outcome alone takes the default figures.
+ */
+type ScriptedCall =
+  AgentCall<ImplementerResult> | AgentCallOutcome<ImplementerResult> | Error;
 
 /**
  * What happens to one story: its sandbox doesn't open, or it opens and its
@@ -71,10 +76,14 @@ export class FakeAgentRunner implements AgentRunner {
     }
     this.#calls.push({ kind: "opened", story: story.id, branch: story.branch });
     const retries = [...(scripted.retries ?? [])];
-    const replay = (call: ScriptedCall) => {
+    let calls = 0;
+    const replay = (call: ScriptedCall): AgentCall<ImplementerResult> => {
+      calls += 1;
       scripted.whileRunning?.();
       if (call instanceof Error) throw call;
-      return call;
+      return "kind" in call
+        ? withDefaultFigures(call, `${story.id}/${calls}-implementer`)
+        : call;
     };
     return {
       kind: "opened",
@@ -108,5 +117,32 @@ export class FakeAgentRunner implements AgentRunner {
         },
       },
     };
+  };
+}
+
+/**
+ * An agent call that came to this outcome, with small, fixed figures, and
+ * its transcript named as the sandcastle agent runner names it.
+ */
+function withDefaultFigures(
+  outcome: AgentCallOutcome<ImplementerResult>,
+  name: string,
+): AgentCall<ImplementerResult> {
+  const terminalReason =
+    outcome.kind === "ended-early"
+      ? outcome.terminalReason
+      : outcome.kind === "failed"
+        ? undefined
+        : "completed";
+  return {
+    outcome,
+    startedAt: "2026-12-14T10:32:07.000Z",
+    durationMs: 1000,
+    tokens: { input: 10, output: 20, cacheRead: 300, cacheWrite: 40 },
+    costUsd: 0.01,
+    turns: 1,
+    ...(terminalReason === undefined ? {} : { terminalReason }),
+    compactions: 0,
+    transcript: `${name}.transcript.jsonl`,
   };
 }

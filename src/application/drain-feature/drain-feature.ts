@@ -339,16 +339,22 @@ async function runStory(
       settings,
     });
     const call = await withResultRetries(
-      () =>
-        sandbox.runImplementer(
-          {
-            feature: { title: feature.title, description: feature.description },
-            story,
-            drainedStories,
-          },
-          settings,
-        ),
-      (retry) => sandbox.retryImplementer(retry, settings),
+      async () =>
+        (
+          await sandbox.runImplementer(
+            {
+              feature: {
+                title: feature.title,
+                description: feature.description,
+              },
+              story,
+              drainedStories,
+            },
+            settings,
+          )
+        ).outcome,
+      async (retry) =>
+        (await sandbox.retryImplementer(retry, settings)).outcome,
       (retry, problem) => {
         onEvent({
           kind: "result-retry-started",

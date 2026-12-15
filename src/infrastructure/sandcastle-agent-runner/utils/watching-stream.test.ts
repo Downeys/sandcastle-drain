@@ -1,6 +1,6 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { expect, test } from "vitest";
-import { watchingResult } from "./watching-result.ts";
+import { watchingStream } from "./watching-stream.ts";
 
 const INIT = JSON.stringify({
   type: "system",
@@ -8,16 +8,22 @@ const INIT = JSON.stringify({
   session_id: "5e55a0b1-1ed9-4c4e-8f00-000000000001",
 });
 
+const COMPACT_BOUNDARY = JSON.stringify({
+  type: "system",
+  subtype: "compact_boundary",
+  compact_metadata: { trigger: "auto", pre_tokens: 160_000 },
+});
+
 test("gives undefined before the agent call's stream has a result event", () => {
-  const watched = watchingResult(inner());
+  const stream = watchingStream(inner());
 
-  watched.agent.parseStreamLine(INIT);
+  stream.agent.parseStreamLine(INIT);
 
-  expect(watched.result()).toBeUndefined();
+  expect(stream.watched().result).toBeUndefined();
 });
 
 test("keeps the last result event of the stream, with its terminal reason, error flag and text", () => {
-  const watched = watchingResult(inner());
+  const stream = watchingStream(inner());
 
   for (const line of [
     INIT,
@@ -33,10 +39,10 @@ test("keeps the last result event of the stream, with its terminal reason, error
       result: "",
     }),
   ]) {
-    watched.agent.parseStreamLine(line);
+    stream.agent.parseStreamLine(line);
   }
 
-  expect(watched.result()).toEqual({
+  expect(stream.watched().result).toEqual({
     terminalReason: "max_turns",
     isError: true,
     text: "",
@@ -44,11 +50,43 @@ test("keeps the last result event of the stream, with its terminal reason, error
 });
 
 test("reads a result event without a terminal reason or text, and with no error flag, as no error", () => {
-  const watched = watchingResult(inner());
+  const stream = watchingStream(inner());
 
-  watched.agent.parseStreamLine(resultLine({}));
+  stream.agent.parseStreamLine(resultLine({}));
 
-  expect(watched.result()).toEqual({ isError: false });
+  expect(stream.watched().result).toEqual({ isError: false });
+});
+
+test("counts the stream's compactions, and nothing else", () => {
+  const stream = watchingStream(inner());
+
+  for (const line of [
+    INIT,
+    COMPACT_BOUNDARY,
+    JSON.stringify({ type: "assistant", message: { content: [] } }),
+    COMPACT_BOUNDARY,
+    JSON.stringify({ type: "system", subtype: "status", status: "compacting" }),
+    resultLine({ terminal_reason: "completed" }),
+  ]) {
+    stream.agent.parseStreamLine(line);
+  }
+
+  expect(stream.watched().compactions).toBe(2);
+});
+
+test("keeps every line of the stream as it was given, in order, JSON or not", () => {
+  const stream = watchingStream(inner());
+  const lines = [
+    INIT,
+    COMPACT_BOUNDARY,
+    "Interrupted.",
+    "",
+    resultLine({ terminal_reason: "completed", result: "Done." }),
+  ];
+
+  for (const line of lines) stream.agent.parseStreamLine(line);
+
+  expect(stream.watched().lines).toEqual(lines);
 });
 
 test.each([
@@ -64,21 +102,21 @@ test.each([
   ],
   ["JSON that isn't an object", '[{"type":"result"}]'],
 ])("passes over %s", (_, line) => {
-  const watched = watchingResult(inner());
+  const stream = watchingStream(inner());
 
-  watched.agent.parseStreamLine(line);
+  stream.agent.parseStreamLine(line);
 
-  expect(watched.result()).toBeUndefined();
+  expect(stream.watched().result).toBeUndefined();
 });
 
 test("hands each line to the agent's own parser, and gives back what it parsed", () => {
-  const watched = watchingResult(inner());
+  const stream = watchingStream(inner());
   const line = resultLine({ terminal_reason: "completed", result: "Done." });
 
-  expect(watched.agent.parseStreamLine(line)).toEqual([
+  expect(stream.agent.parseStreamLine(line)).toEqual([
     { type: "text", text: line },
   ]);
-  expect(watched.agent.parseStreamLine("Interrupted.")).toEqual([
+  expect(stream.agent.parseStreamLine("Interrupted.")).toEqual([
     { type: "text", text: "Interrupted." },
   ]);
 });
@@ -86,7 +124,7 @@ test("hands each line to the agent's own parser, and gives back what it parsed",
 test("keeps the rest of the agent as it was", () => {
   const agent = inner();
 
-  const watched = watchingResult(agent).agent;
+  const watched = watchingStream(agent).agent;
 
   expect({
     name: watched.name,

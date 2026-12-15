@@ -5,7 +5,7 @@ import { drainFeature } from "./application/drain-feature/drain-feature.ts";
 import path from "node:path";
 import { HostGit } from "./infrastructure/host-git/host-git.ts";
 import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
-import { RUNS_FOLDER } from "./infrastructure/sandcastle-agent-runner/constants/runs-folder.ts";
+import { RUNS_FOLDER } from "./infrastructure/constants/runs-folder.ts";
 import { SandcastleAgentRunner } from "./infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import type { SandboxProviderFactory } from "./infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
 import { gitConfigEntries } from "./infrastructure/sandcastle-agent-runner/utils/git-config-entries.ts";
@@ -40,6 +40,7 @@ export async function main(
           root,
           sandboxProvider,
           logs: path.join(root, RUNS_FOLDER, drainId(new Date())),
+          now: () => new Date(),
         });
 
   return runCli(argv, {
