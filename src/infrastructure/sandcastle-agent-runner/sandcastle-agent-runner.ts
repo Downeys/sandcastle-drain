@@ -328,6 +328,7 @@ async function structuredCall<R>(
       : { terminalReason: result.terminalReason }),
     compactions: call.compactions,
     transcript: call.transcript,
+    ...(call.session === undefined ? {} : { session: call.session }),
   };
 }
 
@@ -422,6 +423,8 @@ async function runCall(
   readonly durationMs: number;
   /** The call's last `result` event, if it printed one. */
   readonly result?: ResultEvent;
+  /** The call's session, if its stream showed one. */
+  readonly session?: string;
   readonly compactions: number;
   /** The call's transcript, as a POSIX path from the drain's folder. */
   readonly transcript: string;
@@ -452,7 +455,7 @@ async function runCall(
     }
   }
   const ended = open.now();
-  const { result, compactions, lines } = stream.watched();
+  const { result, session, compactions, lines } = stream.watched();
   const transcript = `${call}.transcript.jsonl`;
   await mkdir(open.logs, { recursive: true });
   await writeFile(
@@ -464,6 +467,7 @@ async function runCall(
     startedAt: started.toISOString(),
     durationMs: ended.getTime() - started.getTime(),
     ...(result === undefined ? {} : { result }),
+    ...(session === undefined ? {} : { session }),
     compactions,
     transcript: `${open.story}/${transcript}`,
   };

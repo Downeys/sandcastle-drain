@@ -13,6 +13,7 @@ export function streamEvents(
   call: ScriptedCall,
   context: CallContext,
 ): StreamEvent[] {
+  if (call.failsToStart === true) return [];
   const steps = call.stream ?? [{ text: call.result?.result ?? "" }];
   const lastText = steps.findLast((step) => "text" in step);
   const text = lastText === undefined ? "" : lastText.text;

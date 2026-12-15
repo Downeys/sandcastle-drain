@@ -25,4 +25,9 @@ export type AgentCall<R> = {
    * from the drain's folder, such as `ledger/1-implementer.transcript.jsonl`.
    */
   readonly transcript: string;
+  /**
+   * The call's session (GLOSSARY.md), which a later agent call can resume.
+   * Missing when the call's stream reported none.
+   */
+  readonly session?: string;
 };

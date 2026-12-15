@@ -579,6 +579,7 @@ const figuresScenarios: readonly FiguresScenario[] = [
         terminalReason: "completed",
         compactions: 2,
         transcript: "ledger/1-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
       },
     ],
   },
@@ -614,6 +615,7 @@ const figuresScenarios: readonly FiguresScenario[] = [
         terminalReason: "max_turns",
         compactions: 0,
         transcript: "ledger/1-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
       },
     ],
   },
@@ -659,6 +661,7 @@ const figuresScenarios: readonly FiguresScenario[] = [
         terminalReason: "completed",
         compactions: 0,
         transcript: "ledger/1-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
       },
     ],
   },
@@ -715,6 +718,7 @@ const figuresScenarios: readonly FiguresScenario[] = [
         terminalReason: "completed",
         compactions: 0,
         transcript: "ledger/1-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
       },
       {
         outcome: {
@@ -734,6 +738,7 @@ const figuresScenarios: readonly FiguresScenario[] = [
         terminalReason: "completed",
         compactions: 0,
         transcript: "ledger/2-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
       },
     ],
   },
@@ -757,6 +762,7 @@ const figuresScenarios: readonly FiguresScenario[] = [
         durationMs: 250,
         compactions: 1,
         transcript: "ledger/1-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
       },
     ],
     expected: {
@@ -764,6 +770,33 @@ const figuresScenarios: readonly FiguresScenario[] = [
       startedAt: CLOCK_START,
       durationMs: 250,
       compactions: 1,
+      transcript: "ledger/1-implementer.transcript.jsonl",
+      session: LEDGER_SESSION,
+    },
+  },
+  {
+    name: "an implementer whose stream showed no session",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        failsToStart: true,
+      },
+    ],
+    calls: [
+      {
+        outcome: { kind: "failed", reason: "claude-code exited with code 1:" },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+    ],
+    expected: {
+      outcome: { kind: "failed", reason: textContaining("exited with code 1") },
+      startedAt: CLOCK_START,
+      durationMs: 250,
+      compactions: 0,
       transcript: "ledger/1-implementer.transcript.jsonl",
     },
   },
@@ -820,13 +853,16 @@ describe.each(implementations)(
     );
 
     test.each(retryScenarios)(
-      "a result retry that $name",
+      "a result retry that $name, in the session it resumes",
       async (scenario) => {
         const runner = await arrangeRetry(scenario);
 
-        const { retry } = await implementAndRetry(runner, 1);
+        const { retry, retrySession } = await implementAndRetry(runner, 1);
 
-        expect(retry).toEqual(scenario.expected ?? scenario.outcome);
+        expect({ retry, retrySession }).toEqual({
+          retry: scenario.expected ?? scenario.outcome,
+          retrySession: LEDGER_SESSION,
+        });
       },
       SANDBOX_TIMEOUT,
     );
@@ -1838,6 +1874,8 @@ async function implementAndRetry(
 ): Promise<{
   first: Extract<AgentCallOutcome<ImplementerResult>, { kind: "no-result" }>;
   retry: AgentCallOutcome<ImplementerResult>;
+  /** The session the retry reported, if any. */
+  retrySession: string | undefined;
 }> {
   const opening = await runner.openSandbox({
     id: "ledger",
@@ -1852,7 +1890,7 @@ async function implementAndRetry(
       { session: first.session, problem: first.problem, retriesLeft },
       settings,
     );
-    return { first, retry: retry.outcome };
+    return { first, retry: retry.outcome, retrySession: retry.session };
   } finally {
     await opening.sandbox.close();
   }

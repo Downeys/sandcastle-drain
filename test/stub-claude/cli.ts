@@ -72,7 +72,11 @@ async function answer(): Promise<number> {
   );
   return (
     call.exitCode ??
-    (call.cutOff === true || call.result?.is_error === true ? 1 : 0)
+    (call.failsToStart === true ||
+    call.cutOff === true ||
+    call.result?.is_error === true
+      ? 1
+      : 0)
   );
 }
 

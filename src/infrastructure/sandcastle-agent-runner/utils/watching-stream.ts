@@ -52,6 +52,13 @@ const COMPACT_BOUNDARY_LINE = z.looseObject({
   subtype: z.literal("compact_boundary"),
 });
 
+/** A `system`/`init` event, which opens every stream with the call's session. */
+const INIT_LINE = z.looseObject({
+  type: z.literal("system"),
+  subtype: z.literal("init"),
+  session_id: z.string().min(1),
+});
+
 /**
  * An agent whose agent call's stream the runner can read (ADR 0004, ADR
  * 0008). sandcastle reads the `result` event but keeps only its text, and
@@ -67,6 +74,11 @@ export function watchingStream(agent: AgentProvider): {
   readonly watched: () => {
     /** The last `result` event, if there's been one. */
     readonly result?: ResultEvent;
+    /**
+     * The call's session (GLOSSARY.md), as its `system`/`init` event gives
+     * it, or failing that its last `result` event, if the stream has shown it.
+     */
+    readonly session?: string;
     /** How many times Claude Code compacted the call's context. */
     readonly compactions: number;
     /** Every line of the stream, in order, as it was given. */
@@ -74,6 +86,7 @@ export function watchingStream(agent: AgentProvider): {
   };
 } {
   let last: ResultEvent | undefined;
+  let init: string | undefined;
   let compactions = 0;
   const lines: string[] = [];
   return {
@@ -82,15 +95,20 @@ export function watchingStream(agent: AgentProvider): {
       parseStreamLine: (line) => {
         lines.push(line);
         last = resultEvent(line) ?? last;
+        init ??= initSession(line);
         if (isCompaction(line)) compactions += 1;
         return agent.parseStreamLine(line);
       },
     },
-    watched: () => ({
-      ...(last === undefined ? {} : { result: last }),
-      compactions,
-      lines: [...lines],
-    }),
+    watched: () => {
+      const session = init ?? last?.sessionId;
+      return {
+        ...(last === undefined ? {} : { result: last }),
+        ...(session === undefined ? {} : { session }),
+        compactions,
+        lines: [...lines],
+      };
+    },
   };
 }
 
@@ -122,6 +140,13 @@ function resultEvent(line: string): ResultEvent | undefined {
       ? {}
       : { sinceLastResult: model_usage_since_last_result }),
   };
+}
+
+/** The session of a line's `system`/`init` event, if it is one. */
+function initSession(line: string): string | undefined {
+  if (!line.includes('"init"')) return undefined;
+  const parsed = INIT_LINE.safeParse(json(line));
+  return parsed.success ? parsed.data.session_id : undefined;
 }
 
 /** Whether a line is a `compact_boundary` event. */
