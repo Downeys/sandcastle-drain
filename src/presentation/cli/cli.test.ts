@@ -177,6 +177,94 @@ test("says when a step's agent call ended early, and why", async () => {
   expect(stdout[0]).toBe("ledger: implementer ended early (max_turns)");
 });
 
+/** An implementer's agent call that took 4.25 s, as its event gives it. */
+function agentCallEnded(
+  call: Partial<
+    Extract<DrainFeatureEvent, { kind: "agent-call-ended" }>["call"]
+  > = {},
+): DrainFeatureEvent {
+  return {
+    kind: "agent-call-ended",
+    story: LEDGER,
+    step: "implementer",
+    settings: SETTINGS,
+    call: {
+      outcome: { kind: "ended-early", terminalReason: "max_turns" },
+      startedAt: "2026-12-14T10:32:07.250Z",
+      durationMs: 4_250,
+      tokens: {
+        input: 1_204,
+        output: 18_311,
+        cacheRead: 402_118,
+        cacheWrite: 61_870,
+      },
+      costUsd: 2.4637,
+      turns: 41,
+      terminalReason: "max_turns",
+      compactions: 1,
+      transcript: "ledger/1-implementer.transcript.jsonl",
+      ...call,
+    },
+  };
+}
+
+test.each([
+  [4_250, "4.2 s"],
+  [59_999, "59.9 s"],
+  [60_000, "1 min 0 s"],
+  [125_900, "2 min 5 s"],
+  [3_599_999, "59 min 59 s"],
+  [3_725_000, "1 h 2 min"],
+])(
+  "says what an agent call of %i ms took: its time, all its tokens and its cost",
+  async (durationMs, time) => {
+    const stdout = await stdoutOf([agentCallEnded({ durationMs })]);
+
+    expect(stdout[0]).toBe(
+      `ledger: implementer's agent call: ${time}, 483,503 tokens, ~$2.46`,
+    );
+  },
+);
+
+test("says when an agent call's tokens aren't known", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "agent-call-ended",
+      story: LEDGER,
+      step: "implementer",
+      settings: SETTINGS,
+      // Cut off before its `result` event.
+      call: {
+        outcome: { kind: "failed", reason: "claude-code exited with code 1" },
+        startedAt: "2026-12-14T10:36:30.000Z",
+        durationMs: 3_750,
+        compactions: 0,
+        transcript: "ledger/2-implementer.transcript.jsonl",
+      },
+    },
+  ]);
+
+  expect(stdout[0]).toBe(
+    "ledger: implementer's agent call: 3.7 s, tokens unknown",
+  );
+});
+
+test("says when an agent call isn't in the ledger, and why", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "ledger-not-written",
+      story: LEDGER,
+      step: "implementer",
+      reason:
+        "ENOSPC: no space left on device,\n  write '.sandcastle-drain/runs/2026-12-14T103205Z/ledger.jsonl'",
+    },
+  ]);
+
+  expect(stdout[0]).toBe(
+    "ledger: an agent call of the implementer isn't in the ledger: ENOSPC: no space left on device, write '.sandcastle-drain/runs/2026-12-14T103205Z/ledger.jsonl'",
+  );
+});
+
 const TOTAL = { id: "total", title: "Total each story's tokens" };
 const REPORT = { id: "report", title: "Sum up a drain" };
 const BUDGET = { id: "budget", title: "Set a budget" };

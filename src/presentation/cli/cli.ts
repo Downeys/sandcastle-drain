@@ -125,6 +125,14 @@ function eventText(event: DrainFeatureEvent): string {
       return lines([
         `${event.story.id}: ${event.step} returned no valid result, retry ${event.retry} of ${event.retries}`,
       ]);
+    case "agent-call-ended":
+      return lines([
+        `${event.story.id}: ${event.step}'s agent call: ${tookText(event.call)}`,
+      ]);
+    case "ledger-not-written":
+      return lines([
+        `${event.story.id}: an agent call of the ${event.step} isn't in the ledger: ${oneLine(event.reason)}`,
+      ]);
     case "step-ended":
       return lines([
         `${event.story.id}: ${event.step} ${callText(event.call)}`,
@@ -237,6 +245,36 @@ function callText(
         `An agent call of an unknown kind: ${JSON.stringify(call satisfies never)}`,
       );
   }
+}
+
+/** Tokens as every machine prints them, such as `18,683`. */
+const TOKENS = new Intl.NumberFormat("en-US");
+
+/** What an agent call took: its time, all its tokens and its cost. */
+function tookText({
+  durationMs,
+  tokens,
+  costUsd,
+}: Extract<DrainFeatureEvent, { kind: "agent-call-ended" }>["call"]): string {
+  const time = durationText(durationMs);
+  if (tokens === undefined) return `${time}, tokens unknown`;
+  const { input, output, cacheRead, cacheWrite } = tokens;
+  const total = `${TOKENS.format(input + output + cacheRead + cacheWrite)} tokens`;
+  return costUsd === undefined
+    ? `${time}, ${total}`
+    : `${time}, ${total}, ~$${costUsd.toFixed(2)}`;
+}
+
+/**
+ * A duration, rounded down: tenths of a second under a minute, such as
+ * `4.2 s`, then `2 min 5 s`, then `1 h 2 min`.
+ */
+function durationText(ms: number): string {
+  const seconds = Math.floor(ms / 1_000);
+  if (seconds < 60) return `${(Math.floor(ms / 100) / 10).toFixed(1)} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ${seconds % 60} s`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 /** How many stories drained, needed a human or were skipped, and where their work is. */

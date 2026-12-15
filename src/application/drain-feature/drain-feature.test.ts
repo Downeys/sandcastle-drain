@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
 import { DEFAULT_CONFIG } from "../../domain/config/constants/default-config.ts";
 import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
@@ -10,6 +11,7 @@ import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
 import { FakeConfigSource } from "../contracts/config-source/fakes/fake-config-source.ts";
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
+import { FakeLedger } from "../contracts/ledger/fakes/fake-ledger.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { drainFeature } from "./drain-feature.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
@@ -1250,7 +1252,8 @@ test("reports each story run and step as it starts and ends, and an earlier stor
 
   const ledger = { id: "ledger", title: "Story ledger" };
   const report = { id: "report", title: "Story report" };
-  expect(events).toEqual([
+  // Each agent call's own event has a test of its own.
+  expect(events.filter(({ kind }) => kind !== "agent-call-ended")).toEqual([
     {
       kind: "drain-started",
       feature: { slug: "accounting", title: "Accounting" },
@@ -1370,6 +1373,279 @@ test.each([
   },
 );
 
+/** The implementer's step settings in the ledger's tests, none of them a default. */
+const IMPLEMENTER: StepSettings = {
+  model: "claude-sonnet-5-5",
+  effort: "max",
+  maxTurns: 40,
+  compactAt: 250_000,
+};
+
+test("records a line in the ledger for every agent call, result retries and failed calls included, with the drain, the story and the step's settings", async () => {
+  const ledger = new FakeLedger();
+
+  await drain({
+    config: new FakeConfigSource({
+      kind: "read",
+      config: {
+        steps: { ...DEFAULT_CONFIG.steps, implementer: IMPLEMENTER },
+      },
+    }),
+    tracker: new FakeTracker([
+      feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
+    ]),
+    agentRunner: new FakeAgentRunner({
+      ledger: {
+        kind: "opens",
+        implementer: agentCall("ledger", 1, noResult({ kind: "missing" })),
+        retries: [
+          agentCall("ledger", 2, noResult({ kind: "missing" }, 0)),
+          agentCall("ledger", 3, done("Recorded every agent call.")),
+        ],
+      },
+      report: opens(CUT_OFF),
+    }),
+    ledger,
+  });
+
+  const each = {
+    kind: "agent-call",
+    drain: "2026-12-14T103205Z",
+    feature: "accounting",
+    step: "implementer",
+    model: "claude-sonnet-5-5",
+    effort: "max",
+    label: "",
+    costBasis: "list",
+  } as const;
+  expect(ledger.lines).toEqual([
+    {
+      ...each,
+      story: "ledger",
+      startedAt: "2026-12-14T10:31:00.000Z",
+      durationMs: 1_000,
+      tokens: { input: 1, output: 10, cacheRead: 100, cacheWrite: 1_000 },
+      costUsd: 0.25,
+      turns: 2,
+      compactions: 0,
+      outcome: "no-result",
+      terminalReason: "completed",
+      transcript: "ledger/1-implementer.transcript.jsonl",
+    },
+    {
+      ...each,
+      story: "ledger",
+      startedAt: "2026-12-14T10:32:00.000Z",
+      durationMs: 2_000,
+      tokens: { input: 2, output: 20, cacheRead: 200, cacheWrite: 2_000 },
+      costUsd: 0.5,
+      turns: 4,
+      compactions: 1,
+      outcome: "no-result",
+      terminalReason: "completed",
+      transcript: "ledger/2-implementer.transcript.jsonl",
+    },
+    {
+      ...each,
+      story: "ledger",
+      startedAt: "2026-12-14T10:33:00.000Z",
+      durationMs: 3_000,
+      tokens: { input: 3, output: 30, cacheRead: 300, cacheWrite: 3_000 },
+      costUsd: 0.75,
+      turns: 6,
+      compactions: 2,
+      outcome: "returned",
+      terminalReason: "completed",
+      transcript: "ledger/3-implementer.transcript.jsonl",
+    },
+    {
+      ...each,
+      story: "report",
+      startedAt: "2026-12-14T10:36:30.000Z",
+      durationMs: 3_750,
+      tokens: null,
+      costUsd: null,
+      turns: null,
+      compactions: 1,
+      outcome: "failed",
+      terminalReason: null,
+      transcript: "report/1-implementer.transcript.jsonl",
+    },
+  ]);
+});
+
+test("reports each agent call as it ends, result retries included, with the step's settings, before the step ends", async () => {
+  const events: DrainFeatureEvent[] = [];
+  const first = agentCall("ledger", 1, noResult({ kind: "missing" }));
+  const retried = agentCall("ledger", 2, done("Recorded every agent call."));
+
+  await drain(
+    {
+      config: new FakeConfigSource({
+        kind: "read",
+        config: {
+          steps: { ...DEFAULT_CONFIG.steps, implementer: IMPLEMENTER },
+        },
+      }),
+      agentRunner: new FakeAgentRunner({
+        ledger: { kind: "opens", implementer: first, retries: [retried] },
+      }),
+    },
+    (event) => events.push(event),
+  );
+
+  const ledger = { id: "ledger", title: "Story ledger" };
+  expect(
+    events
+      .filter(
+        ({ kind }) => kind !== "drain-started" && !kind.startsWith("story-run"),
+      )
+      .map((event) => event.kind),
+  ).toEqual([
+    "step-started",
+    "agent-call-ended",
+    "result-retry-started",
+    "agent-call-ended",
+    "step-ended",
+  ]);
+  expect(events.filter(({ kind }) => kind === "agent-call-ended")).toEqual([
+    {
+      kind: "agent-call-ended",
+      story: ledger,
+      step: "implementer",
+      settings: IMPLEMENTER,
+      call: first,
+    },
+    {
+      kind: "agent-call-ended",
+      story: ledger,
+      step: "implementer",
+      settings: IMPLEMENTER,
+      call: retried,
+    },
+  ]);
+});
+
+test("never waits on the ledger while it runs, and waits for its writes before it finishes", async () => {
+  const ledger = new FakeLedger({ held: true });
+  const pendingWhileRunning: number[] = [];
+  let finished = false;
+
+  const drained = drain({
+    agentRunner: new FakeAgentRunner({
+      ledger: {
+        kind: "opens",
+        implementer: noResult({ kind: "missing" }),
+        retries: [done("Recorded every agent call.")],
+        whileRunning: () => pendingWhileRunning.push(ledger.pending),
+      },
+    }),
+    ledger,
+  }).finally(() => {
+    finished = true;
+  });
+  // Every other fake answers at once, so by now only the ledger holds the
+  // drain up.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const finishedWhileHeld = finished;
+  ledger.release();
+
+  expect(await drained).toMatchObject({
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+  // The retry ran while the first call's line was still being written.
+  expect(pendingWhileRunning).toEqual([0, 1]);
+  expect(finishedWhileHeld).toBe(false);
+  expect(ledger.lines.map(({ outcome }) => outcome)).toEqual([
+    "no-result",
+    "returned",
+  ]);
+});
+
+test.each([
+  ["can't be written", new FakeLedger({ unwritable: "the disk is full" })],
+  ["throws", new FakeLedger({ rejects: new Error("the disk is full") })],
+])(
+  "says, for each agent call, when the ledger %s, and drains the story all the same",
+  async (_, ledger) => {
+    const events: DrainFeatureEvent[] = [];
+
+    const result = await drain(
+      {
+        agentRunner: new FakeAgentRunner({
+          ledger: {
+            kind: "opens",
+            implementer: noResult({ kind: "missing" }),
+            retries: [done("Recorded every agent call.")],
+          },
+        }),
+        ledger,
+      },
+      (event) => events.push(event),
+    );
+
+    const notWritten = {
+      kind: "ledger-not-written",
+      story: { id: "ledger", title: "Story ledger" },
+      step: "implementer",
+      reason: "the disk is full",
+    };
+    expect(events.filter(({ kind }) => kind === "ledger-not-written")).toEqual([
+      notWritten,
+      notWritten,
+    ]);
+    expect(result).toMatchObject({
+      kind: "finished",
+      storyRuns: [{ outcome: { kind: "drained" } }],
+    });
+  },
+);
+
+test("waits for the ledger's writes before it stops on an error, so the lines of the calls before it come first", async () => {
+  const ledger = new FakeLedger({ held: true });
+  let stopped = false;
+
+  const drained = drain({
+    agentRunner: new FakeAgentRunner({
+      ledger: {
+        kind: "opens",
+        implementer: noResult({ kind: "missing" }),
+        retries: [new Error("The sandbox broke.")],
+      },
+    }),
+    ledger,
+  }).catch((error: unknown) => {
+    stopped = true;
+    throw error;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const stoppedWhileHeld = stopped;
+  ledger.release();
+
+  await expect(drained).rejects.toThrow("The sandbox broke.");
+  expect(stoppedWhileHeld).toBe(false);
+  expect(ledger.lines.map(({ outcome }) => outcome)).toEqual(["no-result"]);
+});
+
+test.each([
+  [
+    "no story is ready",
+    new FakeTracker([feature([story(1, "ledger", "drained")])]),
+  ],
+  [
+    "the feature can't be read",
+    new FakeTracker([], {
+      accounting: [{ source: "accounting/feature.md", reason: "has no title" }],
+    }),
+  ],
+])("records nothing in the ledger when %s", async (_, tracker) => {
+  const ledger = new FakeLedger();
+
+  await drain({ tracker, agentRunner: ledgerDrains(), ledger });
+
+  expect(ledger.lines).toEqual([]);
+});
+
 /** An agent runner on which the ledger story drains. */
 function ledgerDrains(): FakeAgentRunner {
   return new FakeAgentRunner({
@@ -1382,7 +1658,8 @@ function ledgerDrains(): FakeAgentRunner {
  * `whileRunning` runs.
  */
 function opens(
-  implementer: AgentCallOutcome<ImplementerResult> | Error,
+  implementer:
+    AgentCall<ImplementerResult> | AgentCallOutcome<ImplementerResult> | Error,
   whileRunning?: () => void,
 ) {
   return {
@@ -1440,6 +1717,42 @@ function noResult(
   return { kind: "no-result", problem, commits, session: SESSION };
 }
 
+/**
+ * The implementer's `n`th agent call in its story's sandbox, which came to
+ * this outcome, with figures that grow with `n`.
+ */
+function agentCall(
+  storyId: string,
+  n: number,
+  outcome: AgentCallOutcome<ImplementerResult>,
+): AgentCall<ImplementerResult> {
+  return {
+    outcome,
+    startedAt: `2026-12-14T10:3${n}:00.000Z`,
+    durationMs: n * 1_000,
+    tokens: {
+      input: n,
+      output: n * 10,
+      cacheRead: n * 100,
+      cacheWrite: n * 1_000,
+    },
+    costUsd: n / 4,
+    turns: n * 2,
+    terminalReason: "completed",
+    compactions: n - 1,
+    transcript: `${storyId}/${n}-implementer.transcript.jsonl`,
+  };
+}
+
+/** The report story's implementer, cut off before its `result` event. */
+const CUT_OFF: AgentCall<ImplementerResult> = {
+  outcome: { kind: "failed", reason: "claude-code exited with code 1" },
+  startedAt: "2026-12-14T10:36:30.000Z",
+  durationMs: 3_750,
+  compactions: 1,
+  transcript: "report/1-implementer.transcript.jsonl",
+};
+
 /** An implementer that asks a person a question. */
 function asks(question: string): AgentCallOutcome<ImplementerResult> {
   return {
@@ -1469,6 +1782,8 @@ function drain(
       tracker: new FakeTracker([feature([story(1, "ledger", "ready")])]),
       git: new FakeGit(),
       agentRunner: undefined,
+      drain: "2026-12-14T103205Z",
+      ledger: new FakeLedger(),
       ...deps,
     },
     onEvent,

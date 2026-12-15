@@ -145,11 +145,14 @@ test(
       "  total   Total each story's tokens",
       "ledger: started on story/accounting/ledger",
       "ledger: implementer started (claude-opus-5-5, effort xhigh)",
+      "ledger: implementer's agent call: <time>, 0 tokens, ~$0.00",
       "ledger: implementer returned no valid result, retry 1 of 2",
+      "ledger: implementer's agent call: <time>, 0 tokens, ~$0.00",
       "ledger: implementer returned done, with 1 commit",
       "ledger: drained",
       "report: started on story/accounting/report",
       "report: implementer started (claude-opus-5-5, effort xhigh)",
+      "report: implementer's agent call: <time>, 0 tokens, ~$0.00",
       "report: implementer returned needs-human",
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
       "total: skipped: it depends on report, which needs a human",
@@ -510,7 +513,8 @@ test(
 
 /**
  * drain's own lines of output, without the two lines that sandcastle logs
- * for each agent call, and without colours.
+ * for each agent call, and without colours. Each agent call's time, which
+ * varies from run to run, is written `<time>`.
  */
 function drainLines(stdout: string): string[] {
   return stripVTControlCharacters(stdout)
@@ -520,7 +524,8 @@ function drainLines(stdout: string): string[] {
         line !== "" &&
         !line.startsWith("[implementer] Started on branch ") &&
         !/^\s+tail -f /.test(line),
-    );
+    )
+    .map((line) => line.replace(/(agent call: )[^,]+,/u, "$1<time>,"));
 }
 
 /** The flags of an agent call's command line that its step's settings set. */

@@ -1,3 +1,4 @@
+import type { AgentCall } from "../agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
@@ -71,6 +72,25 @@ export type DrainEvent =
       readonly retries: number;
       /** What was wrong with the result before it. */
       readonly problem: ResultProblem;
+    }
+  | {
+      /**
+       * One of the step's agent calls ended, a result retry included, with
+       * what it took (ADR 0008).
+       */
+      readonly kind: "agent-call-ended";
+      readonly story: StoryHeading;
+      readonly step: Step;
+      /** What the call ran with. */
+      readonly settings: StepSettings;
+      readonly call: AgentCall<ImplementerResult>;
+    }
+  | {
+      /** The ledger didn't take an agent call's line, and the drain carries on. */
+      readonly kind: "ledger-not-written";
+      readonly story: StoryHeading;
+      readonly step: Step;
+      readonly reason: string;
     }
   | {
       readonly kind: "step-ended";
