@@ -46,7 +46,9 @@ After the last story, the **feature review** runs once over the whole feature (`
 ## Steps are configurable
 
 - Every step has its own model, effort and limits (turns, budget, `compactAt`). The steps are the implementer, the fixer, each lens and the polisher.
-- These are set in config and can be overridden for one drain with `--set <step>.<key>=<value>`.
+- These are set in `.sandcastle-drain/config.yaml` as `steps.<step>.<key>`, with each lens under its own name, such as `steps.security.effort`. They can be overridden for one drain with `--set <step>.<key>=<value>`.
+  - drain checks the file with zod before a drain starts, and stops on every problem at once, naming each key. It refuses an unknown step or key, a key with no value, and a `compactAt` under 100,000 tokens, which Claude Code ignores ([ADR 0007](0007-compact-early-instead-of-splitting.md)).
+  - The turn limit and the budget apply to each agent call, result retries included, since Claude Code counts them per invocation.
 - Every step defaults to Claude Opus 5.5. Effort defaults to `xhigh` for the implementer, `max` for the security lens and `high` for the rest. Expect several times the tokens of 0.5.0, which ran at `medium`.
   - drain passes the effort on every agent call. Without `--effort`, Claude Code runs at `medium`.
   - Spike 4 confirmed that `xhigh` and `max` take effect in print mode.
@@ -75,6 +77,8 @@ After the last story, the **feature review** runs once over the whole feature (`
   - `max_turns` or `budget_exhausted` when the step's limits stop it. The budget works on a subscription and is counted at list prices.
   - `rapid_refill_breaker` when compaction keeps refilling the context ([ADR 0007](0007-compact-early-instead-of-splitting.md)). That call's `subtype` is `success`, so `subtype` alone isn't enough.
   - sandcastle's error doesn't say why: when the `result` event has no text, the error holds raw stream lines.
+  - So drain reads the `result` event itself, through its wrapper of the agent's `parseStreamLine`, which sandcastle calls on every line of the stream. A call that sandcastle says failed, whose `terminal_reason` is anything but `completed`, has ended early. A failed call with `completed`, or with no `result` event, has failed, and drain trusts a call that sandcastle says succeeded.
+  - A story whose agent call ended early needs a human. Its reason names the `terminal_reason` and what it means for the step's settings, such as "it reached its maxTurns limit".
 
 ## Lenses in parallel
 

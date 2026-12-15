@@ -1,6 +1,7 @@
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
+import type { StepSettings } from "../step-settings/step-settings.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../story/types/story-status.ts";
 import type { SkipReason } from "./types/skip-reason.ts";
@@ -56,6 +57,8 @@ export type DrainEvent =
       readonly kind: "step-started";
       readonly story: StoryHeading;
       readonly step: Step;
+      /** What every agent call of the step runs with. */
+      readonly settings: StepSettings;
     }
   | {
       /** A result retry (GLOSSARY.md) of the step's starts. */

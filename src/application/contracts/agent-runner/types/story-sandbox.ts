@@ -1,5 +1,6 @@
 import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
+import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
 import type { ImplementerInput } from "./implementer-input.ts";
 import type { ResultRetry } from "./result-retry.ts";
 
@@ -10,17 +11,23 @@ import type { ResultRetry } from "./result-retry.ts";
  * holds, the call's outcome is `out-of-step`, whatever the call came to.
  */
 export type StorySandbox = {
-  /** Runs the implementer on the story, and reads its structured result. */
+  /**
+   * Runs the implementer on the story, with the implementer's step settings,
+   * and reads its structured result.
+   */
   readonly runImplementer: (
     input: ImplementerInput,
+    settings: StepSettings,
   ) => Promise<AgentCallOutcome<ImplementerResult>>;
   /**
    * A result retry (GLOSSARY.md): resumes the session of an implementer's
    * agent call whose result was missing or invalid, tells it what was wrong,
-   * and reads its structured result again.
+   * and reads its structured result again. It runs with the implementer's
+   * step settings, whose limits apply to it afresh.
    */
   readonly retryImplementer: (
     retry: ResultRetry,
+    settings: StepSettings,
   ) => Promise<AgentCallOutcome<ImplementerResult>>;
   /** Closes the sandbox. The story branch keeps the commits that reached it. */
   readonly close: () => Promise<void>;

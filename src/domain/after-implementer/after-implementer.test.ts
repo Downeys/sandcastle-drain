@@ -104,6 +104,50 @@ test("a story whose implementer's agent call failed needs a human, who gets the 
   });
 });
 
+test.each<[string, string, string | undefined, string]>([
+  [
+    "at its turn limit",
+    "max_turns",
+    undefined,
+    "the implementer's agent call ended early (max_turns): it reached its maxTurns limit",
+  ],
+  [
+    "at its budget",
+    "budget_exhausted",
+    undefined,
+    "the implementer's agent call ended early (budget_exhausted): it reached its maxBudgetUsd limit",
+  ],
+  [
+    "as its context refilled right after each compaction",
+    "rapid_refill_breaker",
+    "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.",
+    "the implementer's agent call ended early (rapid_refill_breaker): its context refilled right after each compaction, so its compactAt may be too small for its tool output",
+  ],
+  [
+    "for a reason drain doesn't know, with a detail",
+    "prompt_too_long",
+    "Prompt is too long",
+    "the implementer's agent call ended early (prompt_too_long): Prompt is too long",
+  ],
+  [
+    "for a reason drain doesn't know, without one",
+    "prompt_too_long",
+    undefined,
+    "the implementer's agent call ended early (prompt_too_long)",
+  ],
+])(
+  "a story whose implementer's agent call ended early, %s, needs a human, who learns why",
+  (_, terminalReason, detail, reason) => {
+    const call: AgentCallOutcome<ImplementerResult> = {
+      kind: "ended-early",
+      terminalReason,
+      ...(detail === undefined ? {} : { detail }),
+    };
+
+    expect(afterImplementer(call)).toEqual({ kind: "needs-human", reason });
+  },
+);
+
 test("a story whose sandbox ended out of step with the host needs a human, who gets the reason", () => {
   const call: AgentCallOutcome<ImplementerResult> = {
     kind: "out-of-step",

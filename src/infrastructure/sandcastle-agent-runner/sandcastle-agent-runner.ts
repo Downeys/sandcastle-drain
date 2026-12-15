@@ -17,19 +17,20 @@ import type { SandboxOpening } from "../../application/contracts/agent-runner/ty
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { Step } from "../../domain/drain-event/types/step.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
+import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
+import { PRE_COMPACT_HOOK } from "./constants/pre-compact-hook.ts";
 import { RUNS_FOLDER } from "./constants/runs-folder.ts";
+import type { ResultEvent } from "./types/result-event.ts";
 import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts";
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { asAgentCall } from "./utils/as-agent-call.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
 import { resultRetryPrompt } from "./utils/result-retry-prompt.ts";
+import { watchingResult } from "./utils/watching-result.ts";
 import { withCleanTree } from "./utils/with-clean-tree.ts";
-
-// Story 08 makes each step's model a setting.
-const IMPLEMENTER_MODEL = "claude-opus-5-5";
 
 /** The tag of the block that holds the implementer's structured result. */
 const IMPLEMENTER_TAG = "implementer-result";
@@ -76,8 +77,10 @@ type OpenSandbox = {
 /** What an agent call came to, before drain reads its result. */
 type AgentCall =
   | { readonly kind: "ran"; readonly run: SandboxRunResult }
-  | { readonly kind: "failed"; readonly reason: string }
-  | { readonly kind: "out-of-step"; readonly reason: string };
+  | Extract<
+      AgentCallOutcome<never>,
+      { readonly kind: "failed" | "ended-early" | "out-of-step" }
+    >;
 
 /**
  * Runs a story's agents through sandcastle (ADR 0001), each story in a
@@ -151,8 +154,10 @@ export class SandcastleAgentRunner implements AgentRunner {
     return {
       kind: "opened",
       sandbox: {
-        runImplementer: (input) => runImplementer(open, input),
-        retryImplementer: (retry) => retryImplementer(open, retry),
+        runImplementer: (input, settings) =>
+          runImplementer(open, input, settings),
+        retryImplementer: (retry, settings) =>
+          retryImplementer(open, retry, settings),
         close: async () => {
           await sandbox.close();
         },
@@ -197,12 +202,13 @@ async function excludeFolders(
 async function runImplementer(
   open: OpenSandbox,
   input: ImplementerInput,
+  settings: StepSettings,
 ): Promise<AgentCallOutcome<ImplementerResult>> {
   return structuredCall(open, {
     step: "implementer",
     tag: IMPLEMENTER_TAG,
     schema: IMPLEMENTER_RESULT_SCHEMA,
-    agent: claudeCode(IMPLEMENTER_MODEL),
+    agent: agentFor(settings),
     // An inline prompt reaches the agent as it is. A prompt file would have
     // sandcastle fill {{KEY}}s and run !`commands` in the story's text.
     prompt: await implementerPrompt(input),
@@ -218,15 +224,41 @@ async function runImplementer(
 async function retryImplementer(
   open: OpenSandbox,
   retry: ResultRetry,
+  settings: StepSettings,
 ): Promise<AgentCallOutcome<ImplementerResult>> {
   return structuredCall(open, {
     step: "implementer",
     tag: IMPLEMENTER_TAG,
     schema: IMPLEMENTER_RESULT_SCHEMA,
-    agent: claudeCode(IMPLEMENTER_MODEL, {
-      extraArgs: ["--resume", retry.session],
-    }),
+    agent: agentFor(settings, ["--resume", retry.session]),
     prompt: resultRetryPrompt(IMPLEMENTER_TAG, retry),
+  });
+}
+
+/**
+ * Claude Code with a step's settings (ADR 0004, ADR 0007): its model and
+ * effort, its limits when they're set, and in its `--settings` the
+ * compaction window and the `PreCompact` hook. Without `--effort`, Claude
+ * Code runs at `medium`, and without a window it picks its own.
+ */
+function agentFor(
+  settings: StepSettings,
+  extraArgs?: readonly string[],
+): AgentProvider {
+  const { model, effort, maxTurns, maxBudgetUsd, compactAt } = settings;
+  return claudeCode(model, {
+    effort,
+    ...(maxTurns === undefined ? {} : { maxTurns }),
+    ...(maxBudgetUsd === undefined ? {} : { maxBudgetUsd }),
+    config: {
+      autoCompactWindow: compactAt,
+      hooks: {
+        PreCompact: [
+          { hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] },
+        ],
+      },
+    },
+    ...(extraArgs === undefined ? {} : { extraArgs }),
   });
 }
 
@@ -251,8 +283,10 @@ async function structuredCall<R>(
     readonly prompt: string;
   },
 ): Promise<AgentCallOutcome<R>> {
+  const watched = watchingResult(agent);
   const call = await agentCall(open, {
-    agent: asAgentCall(withCleanTree(agent)),
+    agent: asAgentCall(withCleanTree(watched.agent)),
+    result: watched.result,
     prompt,
     step,
   });
@@ -305,12 +339,17 @@ function sessionOf(run: SandboxRunResult): string {
 /**
  * Runs one agent call in the story's sandbox, and checks that the story
  * branch on the host then holds what the sandbox holds (ADR 0003). The agent
- * must be wrapped in `withCleanTree`.
+ * must be wrapped in `withCleanTree`, and `result` gives its last `result`
+ * event.
+ *
+ * A call that sandcastle says failed ended early when its `result` event's
+ * `terminal_reason` says so (ADR 0004). An exit 1 after `completed`, a call
+ * with no `result` event and a call that went silent stay failed.
  *
  * 1. What the agent left uncommitted goes in the story run's logs, as
  *    `<n>-<step>.uncommitted.patch`.
  * 2. sandcastle brings commits back only after a call succeeds, so after a
- *    call that fails, a run that does nothing brings them back.
+ *    call that fails or ends early, a run that does nothing brings them back.
  * 3. The tree of the story branch on the host must match the tree at `HEAD`
  *    in the sandbox. sandcastle's sync can fail without an error.
  * 4. If the host is out of step, the sandbox's commits since it opened go in
@@ -321,10 +360,12 @@ async function agentCall(
   open: OpenSandbox,
   {
     agent,
+    result,
     prompt,
     step,
   }: {
     readonly agent: AgentProvider;
+    readonly result: () => ResultEvent | undefined;
     readonly prompt: string;
     readonly step: Step;
   },
@@ -338,7 +379,12 @@ async function agentCall(
       run: await open.sandbox.run({ agent, prompt, name: step }),
     };
   } catch (error) {
-    if (isTagged(error, ["AgentError", "AgentIdleTimeoutError"])) {
+    if (isTagged(error, ["AgentError"])) {
+      outcome = earlyEnd(result()) ?? {
+        kind: "failed",
+        reason: oneLine(error.message),
+      };
+    } else if (isTagged(error, ["AgentIdleTimeoutError"])) {
       outcome = { kind: "failed", reason: oneLine(error.message) };
     } else if (isTagged(error, SYNC_ERRORS)) {
       outcome = { kind: "out-of-step", reason: syncFailure(error) };
@@ -348,7 +394,7 @@ async function agentCall(
   }
   // Right away, before a later run can overwrite the patch.
   await collectLeftovers(open, `${call}.uncommitted.patch`);
-  if (outcome.kind === "failed") {
+  if (outcome.kind === "failed" || outcome.kind === "ended-early") {
     const failure = await bringBack(open);
     // Files changed after the failed call's own clean-up, such as by a
     // process it left running, are saved apart.
@@ -371,6 +417,24 @@ async function agentCall(
     return { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` };
   }
   return outcome;
+}
+
+/**
+ * An early end (GLOSSARY.md), if a failed call's `result` event names a
+ * `terminal_reason` other than `completed`. sandcastle's own error then holds
+ * only stream lines (ADR 0004), so the event's text is the detail.
+ */
+function earlyEnd(event: ResultEvent | undefined): AgentCall | undefined {
+  const terminalReason = event?.terminalReason;
+  if (terminalReason === undefined || terminalReason === "completed") {
+    return undefined;
+  }
+  const detail = oneLine(event?.text ?? "");
+  return {
+    kind: "ended-early",
+    terminalReason,
+    ...(detail === "" ? {} : { detail }),
+  };
 }
 
 /**

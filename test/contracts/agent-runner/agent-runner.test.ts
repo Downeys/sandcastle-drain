@@ -5,20 +5,27 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { claudeCode, createSandbox } from "@ai-hero/sandcastle";
 import { describe, expect, onTestFinished, test } from "vitest";
+import * as z from "zod";
 import type { AgentRunner } from "../../../src/application/contracts/agent-runner/agent-runner.ts";
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
+import type { StepSettings } from "../../../src/domain/step-settings/step-settings.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
+import { COMPACT_INSTRUCTIONS } from "../../../src/infrastructure/sandcastle-agent-runner/constants/compact-instructions.ts";
+import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
 import { SandcastleAgentRunner } from "../../../src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import { asAgentCall } from "../../../src/infrastructure/sandcastle-agent-runner/utils/as-agent-call.ts";
 import { installStubClaude } from "../../stub-claude/stub-claude.ts";
+import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
 import type { ScriptedCall } from "../../stub-claude/types/scripted-call.ts";
+import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
 import type { StubClaude } from "../../stub-claude/types/stub-claude.ts";
 import { createTestSandboxProvider } from "../../test-sandbox-provider/test-sandbox-provider.ts";
 import type { TestSandboxProvider } from "../../test-sandbox-provider/types/test-sandbox-provider.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
+import { flagValue } from "../../utils/flag-value.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
 
@@ -29,11 +36,15 @@ type Scenario = {
   readonly implementer: {
     /** The text its reply ends with. */
     readonly reply: string;
+    /** Its stream's events, in place of the reply alone. */
+    readonly stream?: readonly StreamStep[];
     /** How many commits it makes. */
     readonly commits: number;
     readonly exitCode?: number;
     /** Whether its `result` event reports an error. */
     readonly isError?: boolean;
+    /** Its `result` event's fields, over the stub's defaults. */
+    readonly result?: ResultFields;
   };
   /**
    * Whether the story branch on the host has a change, once the sandbox
@@ -88,6 +99,13 @@ const LEDGER_STORY = "Record every agent call in the ledger";
 /** The session the ledger story's implementer reports. */
 const LEDGER_SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000001";
 
+/** The implementer's step settings, unless a test gives its own. */
+const SETTINGS: StepSettings = {
+  model: "claude-stub-5",
+  effort: "high",
+  compactAt: 200_000,
+};
+
 const implementations: readonly Implementation[] = [
   {
     name: "FakeAgentRunner",
@@ -118,9 +136,14 @@ const implementations: readonly Implementation[] = [
             message: `feat(ledger): step ${index + 1}`,
             files: { [`ledger-${index + 1}.txt`]: `step ${index + 1}\n` },
           })),
-          stream: [{ text: implementer.reply }],
-          ...(implementer.isError === true
-            ? { result: { is_error: true } }
+          stream: implementer.stream ?? [{ text: implementer.reply }],
+          ...(implementer.isError === true || implementer.result !== undefined
+            ? {
+                result: {
+                  ...(implementer.isError === true ? { is_error: true } : {}),
+                  ...implementer.result,
+                },
+              }
             : {}),
           ...(implementer.exitCode === undefined
             ? {}
@@ -192,6 +215,21 @@ const done = {
   criteria: [criterion],
   summary: "Each agent call appends a line to ledger.txt.",
 };
+
+/** The `result` event of an agent call that reached its turn limit. */
+const TURN_LIMIT: ResultFields = {
+  subtype: "error_max_turns",
+  is_error: true,
+  terminal_reason: "max_turns",
+  result: "",
+};
+
+/** Claude Code's text when compaction keeps refilling the context. */
+const THRASHING =
+  "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.";
+
+/** Claude Code's text in place of a reply, once the subscription limit is reached. */
+const SESSION_LIMIT = "You've hit your session limit · resets 4:30am (UTC)";
 
 const scenarios: readonly Scenario[] = [
   {
@@ -368,6 +406,65 @@ const scenarios: readonly Scenario[] = [
       kind: "failed",
       reason: textContaining("API Error: 500 Internal server error"),
     },
+  },
+  {
+    name: "reaches its turn limit",
+    implementer: {
+      reply: "Still working on the ledger.",
+      commits: 1,
+      result: TURN_LIMIT,
+    },
+    outcome: { kind: "ended-early", terminalReason: "max_turns" },
+  },
+  {
+    name: "reaches its budget",
+    implementer: {
+      reply: "Still working on the ledger.",
+      commits: 1,
+      result: {
+        subtype: "error_max_budget_usd",
+        is_error: true,
+        terminal_reason: "budget_exhausted",
+        result: "",
+      },
+    },
+    outcome: { kind: "ended-early", terminalReason: "budget_exhausted" },
+  },
+  {
+    // Claude Code ends such a call with a `subtype` of `success` (ADR 0004).
+    name: "thrashes after compacting",
+    implementer: {
+      reply: "Reading part 3.",
+      stream: [{ compaction: {} }, { text: "Reading part 3." }],
+      commits: 1,
+      result: {
+        subtype: "success",
+        is_error: true,
+        terminal_reason: "rapid_refill_breaker",
+        result: THRASHING,
+      },
+    },
+    outcome: {
+      kind: "ended-early",
+      terminalReason: "rapid_refill_breaker",
+      detail: THRASHING,
+    },
+  },
+  {
+    // Story 17 waits for the reset. Until then it fails, as the stub's
+    // `terminal_reason` stays `completed`.
+    name: "hits the subscription limit",
+    implementer: {
+      reply: SESSION_LIMIT,
+      stream: [{ rateLimitError: SESSION_LIMIT }],
+      commits: 0,
+      result: { is_error: true, result: SESSION_LIMIT },
+    },
+    outcome: {
+      kind: "failed",
+      reason: `claude-code exited with code 1: ${SESSION_LIMIT}`,
+    },
+    expected: { kind: "failed", reason: textContaining(SESSION_LIMIT) },
   },
   {
     name: "leaves the host out of step",
@@ -750,7 +847,7 @@ describe("SandcastleAgentRunner, after each agent call", () => {
       if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
       let ignoredStayed: boolean;
       try {
-        await opening.sandbox.runImplementer(input);
+        await opening.sandbox.runImplementer(input, SETTINGS);
         ignoredStayed = existsSync(
           path.join(sandboxProvider.root, "s", "ledger", "repo", IGNORED),
         );
@@ -836,8 +933,8 @@ describe("SandcastleAgentRunner, after each agent call", () => {
       if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
       let second: AgentCallOutcome<ImplementerResult>;
       try {
-        await opening.sandbox.runImplementer(input);
-        second = await opening.sandbox.runImplementer(input);
+        await opening.sandbox.runImplementer(input, SETTINGS);
+        second = await opening.sandbox.runImplementer(input, SETTINGS);
       } finally {
         await opening.sandbox.close();
       }
@@ -887,7 +984,7 @@ describe("SandcastleAgentRunner, after a failed agent call", () => {
       let call: AgentCallOutcome<ImplementerResult>;
       let storyBranchChanges: string;
       try {
-        call = await opening.sandbox.runImplementer(input);
+        call = await opening.sandbox.runImplementer(input, SETTINGS);
         storyBranchChanges = await repo.git(
           "diff",
           "--name-only",
@@ -908,6 +1005,46 @@ describe("SandcastleAgentRunner, after a failed agent call", () => {
         storyBranchChanges: "ledger.txt",
         claudeRuns: 1,
         agentCalls: 1,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+describe("SandcastleAgentRunner, after an early end", () => {
+  test(
+    "the call's commits reach the story branch on the host before the sandbox closes",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          commits: [LEDGER_COMMIT],
+          stream: [{ text: "Still working on the ledger." }],
+          result: TURN_LIMIT,
+        },
+      ]);
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let call: AgentCallOutcome<ImplementerResult>;
+      let storyBranchChanges: string;
+      try {
+        call = await opening.sandbox.runImplementer(input, SETTINGS);
+        storyBranchChanges = await repo.git(
+          "diff",
+          "--name-only",
+          "main",
+          STORY_BRANCH,
+        );
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect({ call, storyBranchChanges }).toEqual({
+        call: { kind: "ended-early", terminalReason: "max_turns" },
+        storyBranchChanges: "ledger.txt",
       });
     },
     SANDBOX_TIMEOUT,
@@ -1098,6 +1235,103 @@ describe("SandcastleAgentRunner, when a sandbox won't open", () => {
   );
 });
 
+describe("SandcastleAgentRunner, with a step's settings", () => {
+  test(
+    "passes the step's model, effort, limits and compaction window, with the PreCompact hook, on the implementer's agent call and on its result retry",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
+          stream: [{ text: "I'm done." }],
+        },
+        { promptContains: RETRY_TEXT, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementAndRetry(runner, 1, {
+        model: "claude-stub-5",
+        effort: "max",
+        maxTurns: 40,
+        maxBudgetUsd: 2.5,
+        compactAt: 250_000,
+      });
+
+      const passed = {
+        model: "claude-stub-5",
+        effort: "max",
+        maxTurns: "40",
+        maxBudgetUsd: "2.5",
+        settings: {
+          autoCompactWindow: 250_000,
+          hooks: {
+            PreCompact: [
+              { hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] },
+            ],
+          },
+        },
+      };
+      expect(
+        (await stub.invocations()).map(({ args }) => stepFlags(args)),
+      ).toEqual([passed, passed]);
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "passes no turn limit or budget for a step that sets neither",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementOnce(runner, input, {
+        model: "claude-stub-5",
+        effort: "low",
+        compactAt: 100_000,
+      });
+
+      const [invocation] = await stub.invocations();
+      const args = invocation?.args ?? [];
+      expect({
+        maxTurns: args.includes("--max-turns"),
+        maxBudgetUsd: args.includes("--max-budget-usd"),
+        effort: flagValue(args, "--effort"),
+      }).toEqual({ maxTurns: false, maxBudgetUsd: false, effort: "low" });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the PreCompact hook prints the compaction instructions in the sandbox's shell",
+    async () => {
+      const { runner, repo, stub, sandboxProvider } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+      await implementOnce(runner, input);
+      const [invocation] = await stub.invocations();
+      const command = HOOKED.parse(stepFlags(invocation?.args ?? []).settings)
+        .hooks.PreCompact[0].hooks[0].command;
+      const sandbox = await createSandbox({
+        branch: STORY_BRANCH,
+        cwd: repo.path,
+        sandbox: sandboxProvider.forStory("ledger"),
+      });
+      // Registered after the temp folders, so it runs before they are removed.
+      onTestFinished(async () => {
+        await sandbox.close();
+      });
+
+      const { stdout, exitCode } = await sandbox.exec(command);
+
+      expect({ stdout, exitCode }).toEqual({
+        stdout: `${COMPACT_INSTRUCTIONS}\n`,
+        exitCode: 0,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 describe("drain's agent-call wrapper, through sandcastle", () => {
   test(
     "an agent call's variables reach the agent as they were given",
@@ -1188,6 +1422,7 @@ const IGNORED = "node_modules/pkg/index.js";
 async function implementOnce(
   runner: AgentRunner,
   implementerInput: ImplementerInput,
+  settings: StepSettings = SETTINGS,
 ): Promise<AgentCallOutcome<ImplementerResult>> {
   const opening = await runner.openSandbox({
     id: "ledger",
@@ -1195,7 +1430,7 @@ async function implementOnce(
   });
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
-    return await opening.sandbox.runImplementer(implementerInput);
+    return await opening.sandbox.runImplementer(implementerInput, settings);
   } finally {
     await opening.sandbox.close();
   }
@@ -1208,6 +1443,7 @@ async function implementOnce(
 async function implementAndRetry(
   runner: AgentRunner,
   retriesLeft: number,
+  settings: StepSettings = SETTINGS,
 ): Promise<{
   first: Extract<AgentCallOutcome<ImplementerResult>, { kind: "no-result" }>;
   retry: AgentCallOutcome<ImplementerResult>;
@@ -1218,23 +1454,39 @@ async function implementAndRetry(
   });
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
-    const first = await opening.sandbox.runImplementer(input);
+    const first = await opening.sandbox.runImplementer(input, settings);
     if (first.kind !== "no-result") throw new Error(JSON.stringify(first));
-    const retry = await opening.sandbox.retryImplementer({
-      session: first.session,
-      problem: first.problem,
-      retriesLeft,
-    });
+    const retry = await opening.sandbox.retryImplementer(
+      { session: first.session, problem: first.problem, retriesLeft },
+      settings,
+    );
     return { first, retry };
   } finally {
     await opening.sandbox.close();
   }
 }
 
-/** The value given after a flag on a command line. */
-function flagValue(args: readonly string[], flag: string): string | undefined {
-  const index = args.indexOf(flag);
-  return index === -1 ? undefined : args[index + 1];
+/** The shape of `--settings` that holds a single `PreCompact` hook. */
+const HOOKED = z.object({
+  hooks: z.object({
+    PreCompact: z.tuple([
+      z.object({ hooks: z.tuple([z.object({ command: z.string() })]) }),
+    ]),
+  }),
+});
+
+/** The flags of an agent call's command line that its step's settings set. */
+function stepFlags(args: readonly string[]) {
+  const settings = flagValue(args, "--settings");
+  const parsed: unknown =
+    settings === undefined ? undefined : JSON.parse(settings);
+  return {
+    model: flagValue(args, "--model"),
+    effort: flagValue(args, "--effort"),
+    maxTurns: flagValue(args, "--max-turns"),
+    maxBudgetUsd: flagValue(args, "--max-budget-usd"),
+    settings: parsed,
+  };
 }
 
 /**

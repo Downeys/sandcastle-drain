@@ -25,7 +25,7 @@ Files are laid out by concept ([ADR 0009](../../docs/adr/0009-a-folder-per-conce
    - `fixtures/`: test data files
    - `prompts/`: an agent's prompt templates, in Markdown
 
-   Kind folders hold only files. A new kind goes in this list and in the check, in the same change.
+   Kind folders hold only files. A new kind goes in this list and in the check, in the same change. A concept named like a kind, such as **Config** in `src/domain/config/`, is told apart by its main file, `config.ts`.
 
 4. **As local as possible.** Put a file in the nearest concept folder that holds all its users.
    - When a second concept in the same layer needs it, move it up to the layer's own kind folder, such as `src/application/types/` or `test/utils/`.

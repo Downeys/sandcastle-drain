@@ -30,6 +30,10 @@ _Avoid_: issue source, backlog, queue
 The repository drain works on.
 _Avoid_: host repo, consumer, project
 
+**Config**:
+A target repo's settings for drain, in `.sandcastle-drain/config.yaml`, such as each step's settings.
+_Avoid_: options, preferences
+
 **Host**:
 The machine drain itself runs on, outside any sandbox. It is the only place credentials are used.
 _Avoid_: local machine
@@ -109,6 +113,14 @@ _Avoid_: refactorer, cleanup agent
 **Agent call**:
 One invocation of an agent for one step.
 _Avoid_: agent run, turn
+
+**Step settings**:
+The model, effort, turn limit, budget and compaction window that every agent call of one step runs with.
+_Avoid_: agent options, step config
+
+**Early end**:
+An agent call that Claude Code stopped before its agent finished, such as at its step's turn limit or budget. Its story needs a human.
+_Avoid_: timeout, abort
 
 **Session**:
 An agent's conversation with its model, kept in its story's Claude folder, which a later agent call can resume.

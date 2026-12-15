@@ -12,7 +12,7 @@ To choose a model and effort for each step, you need each step's time and tokens
   - **An agent call line records:** drain, feature, story, step, model, effort, experiment label, start time, duration, tokens (input, output, cache reads and cache writes), cost estimate, turns, compactions and outcome.
     - A retry of a structured result is an agent call of its own ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), with its own line.
   - **A check run line records:** check, tier, duration, result and failure fingerprint.
-- **Token totals** come from the `result` event that Claude Code emits at the end of each agent call. drain reads it through sandcastle's `logging.onAgentStreamEvent`. Spike 4 found which of its fields to use:
+- **Token totals** come from the `result` event that Claude Code emits at the end of each agent call. drain reads it through its own wrapper of the agent's `parseStreamLine`, which sandcastle calls on every line of the stream. sandcastle's `logging.onAgentStreamEvent` fires only with file logging, which prints two lines to stdout on every agent call. Spike 4 found which of its fields to use:
   - Tokens and the cost estimate come from `model_usage_since_last_result`. It holds each model's tokens and cost for this agent call alone, compaction included.
   - Claude Code doesn't document that field. If it's missing, drain subtracts the session's previous `modelUsage` from this one.
   - Not `usage`: it counts the main loop only. In one Opus agent call, two compactions added 84,000 input and 200,000 cache-read tokens that it didn't show.

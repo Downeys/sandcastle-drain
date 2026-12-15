@@ -8,6 +8,7 @@ import type { StatusWrite } from "../../application/contracts/tracker/types/stat
 import type { Problem } from "../../application/types/problem.ts";
 import { STORY_STATUSES } from "../../domain/story/constants/story-statuses.ts";
 import type { Story } from "../../domain/story/story.ts";
+import { isMissing } from "../utils/is-missing.ts";
 import { acceptanceCriteria } from "./utils/acceptance-criteria.ts";
 import { frontmatter } from "./utils/frontmatter.ts";
 import { withDrainNote } from "./utils/with-drain-note.ts";
@@ -271,12 +272,4 @@ function fields<Shape extends z.ZodRawShape>(holds: string, shape: Shape) {
 
 function unreadable(source: string, reason: string): FeatureRead {
   return { kind: "unreadable", problems: [{ source, reason }] };
-}
-
-function isMissing(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error.code === "ENOENT" || error.code === "ENOTDIR")
-  );
 }

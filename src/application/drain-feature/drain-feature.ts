@@ -12,10 +12,12 @@ import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-o
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { waitingOn } from "../../domain/waiting-on/waiting-on.ts";
 import type { Story } from "../../domain/story/story.ts";
+import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { StoryHeading } from "../../domain/drain-event/types/story-heading.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
 import type { ResultRetry } from "../contracts/agent-runner/types/result-retry.ts";
+import type { ConfigSource } from "../contracts/config-source/config-source.ts";
 import type { Git } from "../contracts/git/git.ts";
 import type { Tracker } from "../contracts/tracker/tracker.ts";
 import type { StatusWrite } from "../contracts/tracker/types/status-write.ts";
@@ -27,40 +29,54 @@ import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 const RESULT_RETRIES = 2;
 
 /**
- * Drains a feature (GLOSSARY.md): checks it, cuts its feature branch from
- * main or merges main into it, and gives each ready story, in drain order, a
- * story run that lands its work on the feature branch. The tracker shows each
- * story in progress, then how its run ended. A ready story is skipped while a
- * story it depends on isn't drained, or once its status isn't ready. Without
- * an agent runner it stops before git, since drain has no sandbox.
+ * Drains a feature (GLOSSARY.md): checks the config and the feature, cuts the
+ * feature branch from main or merges main into it, and gives each ready
+ * story, in drain order, a story run that lands its work on the feature
+ * branch. Each agent call runs with its step's settings from the config. The
+ * tracker shows each story in progress, then how its run ended. A ready story
+ * is skipped while a story it depends on isn't drained, or once its status
+ * isn't ready. Without an agent runner it stops before git, since drain has
+ * no sandbox.
  *
  * It hands each event to `onEvent` as it happens, and doesn't wait on it.
  */
 export async function drainFeature(
   slug: string,
   {
+    config,
     tracker,
     git,
     agentRunner,
   }: {
+    readonly config: ConfigSource;
     readonly tracker: Tracker;
     readonly git: Git;
     readonly agentRunner: AgentRunner | undefined;
   },
   onEvent: (event: DrainFeatureEvent) => void,
 ): Promise<DrainFeatureResult> {
+  // The config's problems come first, then the feature's, all at once.
+  const configRead = await config.read();
   const read = await tracker.readFeature(slug);
-  if (read.kind === "unreadable") {
-    return { kind: "invalid", problems: read.problems };
-  }
-  const { feature } = read;
-
   // Every story counts for the order, since a ready story can depend on one
   // that has drained.
-  const order = drainOrder(feature.stories);
-  if (order.kind === "unorderable") {
-    return { kind: "invalid", problems: order.problems.map(described) };
+  const order =
+    read.kind === "read" ? drainOrder(read.feature.stories) : undefined;
+  if (
+    configRead.kind === "unreadable" ||
+    read.kind === "unreadable" ||
+    order?.kind !== "ordered"
+  ) {
+    return {
+      kind: "invalid",
+      problems: [
+        ...(configRead.kind === "unreadable" ? configRead.problems : []),
+        ...(read.kind === "unreadable" ? read.problems : []),
+        ...(order?.kind === "unorderable" ? order.problems.map(described) : []),
+      ],
+    };
   }
+  const { feature } = read;
 
   const ready = order.stories.filter((story) => story.status === "ready");
   const heading = { slug: feature.slug, title: feature.title };
@@ -207,6 +223,7 @@ export async function drainFeature(
         title: titles.get(id) ?? id,
         summary,
       })),
+      settings: configRead.config.steps.implementer,
       git,
       agentRunner,
       onEvent,
@@ -252,6 +269,7 @@ async function runStory(
     feature,
     featureBranch,
     drainedStories,
+    settings,
     git,
     agentRunner,
     onEvent,
@@ -259,6 +277,8 @@ async function runStory(
     readonly feature: Feature;
     readonly featureBranch: string;
     readonly drainedStories: ImplementerInput["drainedStories"];
+    /** The implementer's step settings. */
+    readonly settings: StepSettings;
     readonly git: Git;
     readonly agentRunner: AgentRunner;
     readonly onEvent: (event: DrainFeatureEvent) => void;
@@ -312,15 +332,23 @@ async function runStory(
   const { sandbox } = opening;
   let outcome: StoryRunOutcome;
   try {
-    onEvent({ kind: "step-started", story: heading, step: "implementer" });
+    onEvent({
+      kind: "step-started",
+      story: heading,
+      step: "implementer",
+      settings,
+    });
     const call = await withResultRetries(
       () =>
-        sandbox.runImplementer({
-          feature: { title: feature.title, description: feature.description },
-          story,
-          drainedStories,
-        }),
-      (retry) => sandbox.retryImplementer(retry),
+        sandbox.runImplementer(
+          {
+            feature: { title: feature.title, description: feature.description },
+            story,
+            drainedStories,
+          },
+          settings,
+        ),
+      (retry) => sandbox.retryImplementer(retry, settings),
       (retry, problem) => {
         onEvent({
           kind: "result-retry-started",

@@ -6,8 +6,10 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vitest";
+import { PRE_COMPACT_HOOK } from "../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
 import { installStubClaude } from "../stub-claude/stub-claude.ts";
 import type { ScratchRepo } from "../types/scratch-repo.ts";
+import { flagValue } from "../utils/flag-value.ts";
 import { runNode } from "../utils/run-node.ts";
 import { createScratchRepo } from "../utils/scratch-repo.ts";
 import { tempFolder } from "../utils/temp-folder.ts";
@@ -49,9 +51,17 @@ test(
       "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
       ...stories,
     });
-    // A file stored with CRLF, which the ledger's implementer edits.
     await commitOn(repo, "main", {
+      // A file stored with CRLF, which the ledger's implementer edits.
       "totals.csv": "story,tokens\r\nledger,0\r\n",
+      // The implementer's settings, over its defaults.
+      ".sandcastle-drain/config.yaml": [
+        "steps:",
+        "  implementer:",
+        "    maxTurns: 150",
+        "    compactAt: 300000",
+        "",
+      ].join("\n"),
     });
     await pushToOrigin(repo);
     // A person's work in progress, which the drain mustn't touch.
@@ -134,12 +144,12 @@ test(
       "  report  Sum up a drain",
       "  total   Total each story's tokens",
       "ledger: started on story/accounting/ledger",
-      "ledger: implementer started",
+      "ledger: implementer started (claude-opus-5-5, effort xhigh)",
       "ledger: implementer returned no valid result, retry 1 of 2",
       "ledger: implementer returned done, with 1 commit",
       "ledger: drained",
       "report: started on story/accounting/report",
-      "report: implementer started",
+      "report: implementer started (claude-opus-5-5, effort xhigh)",
       "report: implementer returned needs-human",
       "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
       "total: skipped: it depends on report, which needs a human",
@@ -187,7 +197,28 @@ test(
     // The result retry resumed the session of the ledger's first agent call.
     const retryArgs =
       invocations.find(({ prompt }) => prompt.includes(RETRY_TEXT))?.args ?? [];
-    expect(retryArgs[retryArgs.indexOf("--resume") + 1]).toBe(LEDGER_SESSION);
+    expect(flagValue(retryArgs, "--resume")).toBe(LEDGER_SESSION);
+    // Every agent call, the result retry's included, ran with the
+    // implementer's settings: config.yaml's over the defaults.
+    const implementerSettings = {
+      model: "claude-opus-5-5",
+      effort: "xhigh",
+      maxTurns: "150",
+      maxBudgetUsd: undefined,
+      settings: {
+        autoCompactWindow: 300_000,
+        hooks: {
+          PreCompact: [
+            { hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] },
+          ],
+        },
+      },
+    };
+    expect(invocations.map(({ args }) => stepFlags(args))).toEqual([
+      implementerSettings,
+      implementerSettings,
+      implementerSettings,
+    ]);
 
     // The story run's logs hold what the implementer left uncommitted, in
     // the drain's folder, named for the time it started.
@@ -266,6 +297,51 @@ test(
     expect(await storyFiles(repo)).toEqual(filesAfterFirst);
     expect(await stub.invocations()).toHaveLength(calls);
     expect(await untouched(repo)).toEqual(before);
+  },
+  DRAIN_TIMEOUT,
+);
+
+test(
+  "stops before any story, naming each key and its problem, when config.yaml is invalid",
+  async () => {
+    const stories = {
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    };
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      ...stories,
+    });
+    await commitOn(repo, "main", {
+      ".sandcastle-drain/config.yaml": [
+        "steps:",
+        "  implementer:",
+        "    compactAt: 50000",
+        "  security:",
+        "    effort: extreme",
+        "",
+      ].join("\n"),
+    });
+    const stub = await installStubClaude({ calls: [] });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect(run).toEqual({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        "drain can't run accounting:\n" +
+        "  .sandcastle-drain/config.yaml: steps.implementer.compactAt is 50000, but Claude Code ignores a compactAt under 100000 tokens\n" +
+        '  .sandcastle-drain/config.yaml: steps.security.effort is "extreme", which isn\'t one of low, medium, high, xhigh, max\n',
+    });
+    expect(await repo.git("branch", "--list", "feature/*")).toBe("");
+    expect(await repo.git("branch", "--list", "story/*")).toBe("");
+    expect(await storyFiles(repo)).toEqual(stories);
+    expect(await stub.invocations()).toEqual([]);
   },
   DRAIN_TIMEOUT,
 );
@@ -447,6 +523,20 @@ function drainLines(stdout: string): string[] {
     );
 }
 
+/** The flags of an agent call's command line that its step's settings set. */
+function stepFlags(args: readonly string[]) {
+  const settings = flagValue(args, "--settings");
+  const parsed: unknown =
+    settings === undefined ? undefined : JSON.parse(settings);
+  return {
+    model: flagValue(args, "--model"),
+    effort: flagValue(args, "--effort"),
+    maxTurns: flagValue(args, "--max-turns"),
+    maxBudgetUsd: flagValue(args, "--max-budget-usd"),
+    settings: parsed,
+  };
+}
+
 /** A story's file, ready and without dependencies unless it says otherwise. */
 function story(
   title: string,
@@ -526,7 +616,7 @@ async function repoWithFeature(
 
 /**
  * Commits files on a branch, cut from main if it's missing, and checks main
- * out again. Returns the commit.
+ * out again. A file's name is its POSIX path in the repo. Returns the commit.
  */
 async function commitOn(
   repo: ScratchRepo,
@@ -540,7 +630,9 @@ async function commitOn(
     ...(exists ? [branch] : ["--create", branch, "main"]),
   );
   for (const [name, text] of Object.entries(files)) {
-    await writeFile(path.join(repo.path, name), text);
+    const file = path.join(repo.path, ...name.split("/"));
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
   }
   await repo.git("add", "--", ...Object.keys(files));
   await repo.git("commit", "--quiet", "--message", `Change ${branch}`);
