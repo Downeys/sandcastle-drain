@@ -36,6 +36,19 @@ export type ScriptedCall = {
   readonly stream?: readonly StreamStep[];
   /** Fields of the call's `result` event, in Claude Code's names, over the defaults. */
   readonly result?: ResultFields;
-  /** The call's exit code. Defaults to 1 if the result is an error, else 0, as Claude Code's. */
+  /**
+   * Fields the call's `result` event leaves out, such as a field an older
+   * Claude Code doesn't print.
+   */
+  readonly resultWithout?: readonly (keyof ResultFields)[];
+  /**
+   * The call ends before its `result` event, as a call does when it's killed
+   * or loses its connection.
+   */
+  readonly cutOff?: true;
+  /**
+   * The call's exit code. Defaults to 1 if the call is cut off or its result
+   * is an error, else 0, as Claude Code's.
+   */
   readonly exitCode?: number;
 };

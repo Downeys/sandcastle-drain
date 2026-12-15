@@ -385,6 +385,54 @@ test("a scripted exit code wins over the result's", async () => {
   expect(exitCode).toBe(2);
 });
 
+test("a call cut off before its result event prints its stream without one, and exits 1", async () => {
+  const { exitCode, events } = await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Implement the story",
+          stream: [{ text: "Working on it." }, { compaction: {} }],
+          cutOff: true,
+        },
+      ],
+    },
+    prompt: "Implement the story.",
+  });
+
+  expect({ exitCode, events }).toMatchObject({
+    exitCode: 1,
+    events: [
+      { type: "system", subtype: "init" },
+      { type: "assistant" },
+      { type: "system", subtype: "compact_boundary" },
+    ],
+  });
+  expect(events).toHaveLength(3);
+});
+
+test("a call's result event leaves out the fields the script names, and keeps the rest", async () => {
+  const { events } = await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Implement the story",
+          result: { num_turns: 12 },
+          resultWithout: ["model_usage_since_last_result", "terminal_reason"],
+        },
+      ],
+    },
+    prompt: "Implement the story.",
+  });
+
+  const result = events.at(-1) ?? {};
+  expect(result).toMatchObject({ type: "result", num_turns: 12 });
+  expect(Object.keys(result)).toEqual(
+    expect.arrayContaining(["modelUsage", "is_error", "session_id"]),
+  );
+  expect(Object.keys(result)).not.toContain("model_usage_since_last_result");
+  expect(Object.keys(result)).not.toContain("terminal_reason");
+});
+
 test("a call that commits and then hits the limit leaves its commit in its working folder", async () => {
   const repo = await createScratchRepo();
   const { exitCode } = await runStub({
