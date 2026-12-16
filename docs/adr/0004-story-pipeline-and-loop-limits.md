@@ -63,6 +63,14 @@ After the last story, the **feature review** runs once over the whole feature (`
 - Stories run one at a time, in dependency order.
 - When a story needs a human, the stories that depend on it are skipped and the rest continue.
 - A story run's state is saved after every step. After an interrupted drain, the next drain skips drained stories and resumes the interrupted story run at its last completed step.
+  - The state holds the story, its story run's number, its story branch, each completed step with its outcome and the session of its last agent call, and how the story run ended. It's in `.sandcastle-drain/runs/story-runs/<feature>/<story>/<n>.json`, a file for each story run, numbered from 1 for each story. It's kept outside any drain's folder, since a story run can outlast its drain.
+  - drain saves it three times:
+    - when the story run starts, before its story branch is cut, with no steps, so a story that needs a human before any step still has a state
+    - after each step
+    - when the story run ends, with its outcome, before the story's status is written
+  - Each save writes the whole state, with every key in a fixed order and `null` for anything absent, as the ledger does ([ADR 0008](0008-token-ledger-and-experiment-labels.md)). It writes a temp file beside the state, flushed to the disk, and renames it over the state, so a save cut short leaves the last one. On Windows, an antivirus or the indexer can hold a file for a moment, so the rename is retried for about 1.3 s.
+  - A save that fails stops the drain, and the story stays in progress, as if the drain had stopped between the step and its save.
+  - Resume must expect a state up to one step behind its story branch, since a drain can stop after a step's commits reach the story branch and before the step is saved.
 - A story that needs a human isn't resumed. Once a person sets it back to ready, it gets a new story run ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 - `--restart <story>` discards a story's branch and state.
 - **A failed agent call's commits come back right away.** sandcastle brings commits back only after an agent call succeeds, and closing a sandbox brings nothing back.

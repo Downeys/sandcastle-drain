@@ -136,6 +136,62 @@ test("drops the figures of a result event that have the wrong shape, and keeps i
   });
 });
 
+test("gives the session of the stream's system/init event", () => {
+  const stream = watchingStream(inner());
+
+  for (const line of [INIT, COMPACT_BOUNDARY]) {
+    stream.agent.parseStreamLine(line);
+  }
+
+  expect(stream.watched().session).toBe(SESSION);
+});
+
+test("gives the session of the stream's result event, when it has no system/init event", () => {
+  const stream = watchingStream(inner());
+
+  for (const line of [
+    COMPACT_BOUNDARY,
+    resultLine({ terminal_reason: "completed", session_id: SESSION }),
+  ]) {
+    stream.agent.parseStreamLine(line);
+  }
+
+  expect(stream.watched().session).toBe(SESSION);
+});
+
+test("gives no session when the stream has shown none", () => {
+  const stream = watchingStream(inner());
+
+  for (const line of [
+    COMPACT_BOUNDARY,
+    "Interrupted.",
+    resultLine({ terminal_reason: "completed" }),
+  ]) {
+    stream.agent.parseStreamLine(line);
+  }
+
+  expect(stream.watched()).not.toHaveProperty("session");
+});
+
+test.each([
+  ["a session that isn't a string", 5],
+  ["an empty session", ""],
+])(
+  "passes over a system/init event with %s, for the result event's session",
+  (_, session) => {
+    const stream = watchingStream(inner());
+
+    for (const line of [
+      JSON.stringify({ type: "system", subtype: "init", session_id: session }),
+      resultLine({ terminal_reason: "completed", session_id: SESSION }),
+    ]) {
+      stream.agent.parseStreamLine(line);
+    }
+
+    expect(stream.watched().session).toBe(SESSION);
+  },
+);
+
 test("counts the stream's compactions, and nothing else", () => {
   const stream = watchingStream(inner());
 

@@ -410,6 +410,23 @@ test("a call cut off before its result event prints its stream without one, and 
   expect(events).toHaveLength(3);
 });
 
+test("a call that fails before it starts prints no events, and exits 1", async () => {
+  const { exitCode, events } = await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Implement the story",
+          stream: [{ text: "Working on it." }],
+          failsToStart: true,
+        },
+      ],
+    },
+    prompt: "Implement the story.",
+  });
+
+  expect({ exitCode, events }).toEqual({ exitCode: 1, events: [] });
+});
+
 test("a call's result event leaves out the fields the script names, and keeps the rest", async () => {
   const { events } = await runStub({
     script: {

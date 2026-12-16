@@ -47,8 +47,13 @@ export type ScriptedCall = {
    */
   readonly cutOff?: true;
   /**
-   * The call's exit code. Defaults to 1 if the call is cut off or its result
-   * is an error, else 0, as Claude Code's.
+   * The call prints no events at all, not even its `system/init`, as Claude
+   * Code does when it fails before it starts.
+   */
+  readonly failsToStart?: true;
+  /**
+   * The call's exit code. Defaults to 1 if the call fails to start, is cut
+   * off or its result is an error, else 0, as Claude Code's.
    */
   readonly exitCode?: number;
 };

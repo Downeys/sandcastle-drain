@@ -5,6 +5,7 @@ import { drainFeature } from "./application/drain-feature/drain-feature.ts";
 import path from "node:path";
 import { HostGit } from "./infrastructure/host-git/host-git.ts";
 import { JsonLinesLedger } from "./infrastructure/json-lines-ledger/json-lines-ledger.ts";
+import { JsonStoryRunRepository } from "./infrastructure/json-story-run-repository/json-story-run-repository.ts";
 import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
 import { RUNS_FOLDER } from "./infrastructure/constants/runs-folder.ts";
 import { SandcastleAgentRunner } from "./infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
@@ -50,12 +51,13 @@ export async function main(
   const ledger = new JsonLinesLedger({
     file: path.join(drainFolder, "ledger.jsonl"),
   });
+  const storyRuns = new JsonStoryRunRepository({ root });
 
   return runCli(argv, {
     drainFeature: (feature, onEvent) =>
       drainFeature(
         feature,
-        { config, tracker, git, agentRunner, drain, ledger },
+        { config, tracker, git, agentRunner, drain, ledger, storyRuns },
         onEvent,
       ),
     stdout: process.stdout,

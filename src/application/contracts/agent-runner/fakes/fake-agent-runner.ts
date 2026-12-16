@@ -9,7 +9,9 @@ import type { SandboxOpening } from "../types/sandbox-opening.ts";
 
 /**
  * What one agent call comes to, with what it took, or the error it throws.
- * A call given as an outcome alone takes the default figures.
+ * A call given as an outcome alone takes the default figures. Its session is
+ * then a `no-result` outcome's own, or else the one a result retry resumes,
+ * or else `session-<story id>`.
  */
 type ScriptedCall =
   AgentCall<ImplementerResult> | AgentCallOutcome<ImplementerResult> | Error;
@@ -77,12 +79,15 @@ export class FakeAgentRunner implements AgentRunner {
     this.#calls.push({ kind: "opened", story: story.id, branch: story.branch });
     const retries = [...(scripted.retries ?? [])];
     let calls = 0;
-    const replay = (call: ScriptedCall): AgentCall<ImplementerResult> => {
+    const replay = (
+      call: ScriptedCall,
+      session: string,
+    ): AgentCall<ImplementerResult> => {
       calls += 1;
       scripted.whileRunning?.();
       if (call instanceof Error) throw call;
       return "kind" in call
-        ? withDefaultFigures(call, `${story.id}/${calls}-implementer`)
+        ? withDefaultFigures(call, `${story.id}/${calls}-implementer`, session)
         : call;
     };
     return {
@@ -95,7 +100,7 @@ export class FakeAgentRunner implements AgentRunner {
             input,
             settings,
           });
-          return replay(scripted.implementer);
+          return replay(scripted.implementer, `session-${story.id}`);
         },
         retryImplementer: async (retry, settings) => {
           this.#calls.push({
@@ -110,7 +115,7 @@ export class FakeAgentRunner implements AgentRunner {
               `The fake agent runner has no retry scripted for ${story.id}.`,
             );
           }
-          return replay(next);
+          return replay(next, retry.session);
         },
         close: async () => {
           this.#calls.push({ kind: "closed", story: story.id });
@@ -121,12 +126,14 @@ export class FakeAgentRunner implements AgentRunner {
 }
 
 /**
- * An agent call that came to this outcome, with small, fixed figures, and
- * its transcript named as the sandcastle agent runner names it.
+ * An agent call that came to this outcome, with small, fixed figures, its
+ * transcript named as the sandcastle agent runner names it, and this
+ * session, unless the outcome holds its own.
  */
 function withDefaultFigures(
   outcome: AgentCallOutcome<ImplementerResult>,
   name: string,
+  session: string,
 ): AgentCall<ImplementerResult> {
   const terminalReason =
     outcome.kind === "ended-early"
@@ -144,5 +151,6 @@ function withDefaultFigures(
     ...(terminalReason === undefined ? {} : { terminalReason }),
     compactions: 0,
     transcript: `${name}.transcript.jsonl`,
+    session: outcome.kind === "no-result" ? outcome.session : session,
   };
 }
