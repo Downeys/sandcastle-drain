@@ -1,5 +1,5 @@
 import type { ImplementerInput } from "../../../application/contracts/agent-runner/types/implementer-input.ts";
-import type { Check } from "../../../domain/check/check.ts";
+import { checksText } from "./checks-text.ts";
 import { filledTemplate } from "./filled-template.ts";
 
 /**
@@ -27,19 +27,4 @@ function drainedStories(stories: ImplementerInput["drainedStories"]): string {
   return stories
     .map(({ title, summary }) => `## ${title}\n\n${summary}`)
     .join("\n\n");
-}
-
-/**
- * Checks as a Markdown list, each by its name with its command. A command
- * of several lines, or with a backtick, goes in a block of its own.
- */
-function checksText(checks: readonly Check[]): string {
-  const inline = checks.every(({ command }) => !/[\n`]/u.test(command));
-  return checks
-    .map(({ name, command }) =>
-      /[\n`]/u.test(command)
-        ? `- \`${name}\`:\n\n  \`\`\`sh\n${command.replaceAll(/^/gmu, "  ")}\n  \`\`\``
-        : `- \`${name}\`: \`${command}\``,
-    )
-    .join(inline ? "\n" : "\n\n");
 }

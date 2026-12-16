@@ -8,9 +8,13 @@ import { describe, expect, onTestFinished, test } from "vitest";
 import * as z from "zod";
 import type { AgentRunner } from "../../../src/application/contracts/agent-runner/agent-runner.ts";
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
+import type { FixerInput } from "../../../src/application/contracts/agent-runner/types/fixer-input.ts";
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
+import type { StorySandbox } from "../../../src/application/contracts/agent-runner/types/story-sandbox.ts";
 import type { AgentCall } from "../../../src/domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
+import type { Check } from "../../../src/domain/check/check.ts";
+import type { CheckRun } from "../../../src/domain/check-run/check-run.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../src/domain/step-settings/step-settings.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
@@ -96,6 +100,27 @@ type FiguresScenario = {
   readonly expected?: unknown;
 };
 
+/** A fixer's agent call, as a test arranges it. */
+type FixerScenario = {
+  readonly name: string;
+  /** What the fixer does, for a runner that runs one. */
+  readonly fixer: {
+    /** The text its reply ends with. */
+    readonly reply: string;
+    /** How many commits it makes. */
+    readonly commits: number;
+    readonly exitCode?: number;
+    /** Its `result` event's fields, over the stub's defaults. */
+    readonly result?: ResultFields;
+  };
+  /** As for an implementer's scenario. */
+  readonly hostConflicts?: boolean;
+  /** What a runner that runs no fixer gives in its place. */
+  readonly outcome: AgentCallOutcome<null>;
+  /** The outcome every runner gives, where it may differ in its details. */
+  readonly expected?: unknown;
+};
+
 type Implementation = {
   readonly name: string;
   /**
@@ -110,6 +135,14 @@ type Implementation = {
   readonly arrangeRetry: (scenario: RetryScenario) => Promise<AgentRunner>;
   /** An agent runner on which the ledger story's agent calls do what the scenario says. */
   readonly arrangeFigures: (scenario: FiguresScenario) => Promise<AgentRunner>;
+  /**
+   * An agent runner on which the ledger story's fixer does what the scenario
+   * says, then each of `resumes` agent calls that resume it fixes nothing.
+   */
+  readonly arrangeFixer: (
+    scenario: FixerScenario,
+    resumes?: number,
+  ) => Promise<AgentRunner>;
 };
 
 const STORY_BRANCH = "story/accounting/ledger";
@@ -151,6 +184,17 @@ const implementations: readonly Implementation[] = [
         ledger: { kind: "opens", implementer, retries },
       });
     },
+    arrangeFixer: async ({ outcome }, resumes = 0) =>
+      new FakeAgentRunner({
+        ledger: {
+          kind: "opens",
+          implementer: new Error("The fixer's tests run no implementer."),
+          fixer: [
+            outcome,
+            ...Array.from({ length: resumes }, () => FIXED_NOTHING),
+          ],
+        },
+      }),
   },
   {
     name: "SandcastleAgentRunner",
@@ -203,8 +247,49 @@ const implementations: readonly Implementation[] = [
     },
     arrangeFigures: async ({ script }) =>
       (await sandcastleRunner(script)).runner,
+    arrangeFixer: async ({ fixer, hostConflicts }, resumes = 0) => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: FIXER_TEXT,
+          sessionId: FIXER_SESSION,
+          // The files the shared suite's implementer commits, so that a
+          // change on the host conflicts with them too.
+          commits: Array.from({ length: fixer.commits }, (_, index) => ({
+            message: `fix(ledger): fix ${index + 1}`,
+            files: { [`ledger-${index + 1}.txt`]: `fix ${index + 1}\n` },
+          })),
+          stream: [{ text: fixer.reply }],
+          ...(fixer.result === undefined ? {} : { result: fixer.result }),
+          ...(fixer.exitCode === undefined ? {} : { exitCode: fixer.exitCode }),
+        },
+        ...Array.from({ length: resumes }, (_, index) => ({
+          promptContains: FIXER_RESUMED_TEXT,
+          matchesBefore: index,
+          stream: [{ text: "Nothing left to fix." }],
+        })),
+      ]);
+      return hostConflicts === true
+        ? withHostChange(runner, repo, "untracked")
+        : runner;
+    },
   },
 ];
+
+/** Text that the fixer's first prompt holds, and no other's. */
+const FIXER_TEXT = "You are the fixer";
+
+/** Text that each prompt of a fixer that resumes its session holds. */
+const FIXER_RESUMED_TEXT = "The full checks still fail after your last fix.";
+
+/** The session the ledger story's fixer reports. */
+const FIXER_SESSION = "f12e5e55-1ed9-4c4e-8f00-000000000003";
+
+/** A fixer's agent call that came to nothing. */
+const FIXED_NOTHING: AgentCallOutcome<null> = {
+  kind: "returned",
+  result: null,
+  commits: 0,
+};
 
 /** Text that every result retry's prompt holds. */
 const RETRY_TEXT =
@@ -803,6 +888,44 @@ const figuresScenarios: readonly FiguresScenario[] = [
   },
 ];
 
+const fixerScenarios: readonly FixerScenario[] = [
+  {
+    name: "fixes the checks, with a commit",
+    fixer: { reply: "Fixed the ledger's line ends.", commits: 1 },
+    outcome: { kind: "returned", result: null, commits: 1 },
+  },
+  {
+    name: "commits nothing",
+    fixer: { reply: "The checks pass for me.", commits: 0 },
+    outcome: FIXED_NOTHING,
+  },
+  {
+    name: "exits 1",
+    fixer: { reply: "Interrupted.", commits: 0, exitCode: 1 },
+    outcome: {
+      kind: "failed",
+      reason: "claude-code exited with code 1: Interrupted.",
+    },
+    expected: { kind: "failed", reason: textContaining("exited with code 1") },
+  },
+  {
+    name: "reaches its turn limit",
+    fixer: { reply: "Still fixing.", commits: 1, result: TURN_LIMIT },
+    outcome: { kind: "ended-early", terminalReason: "max_turns" },
+  },
+  {
+    name: "ends out of step with the host",
+    fixer: { reply: "Fixed it.", commits: 1 },
+    hostConflicts: true,
+    outcome: {
+      kind: "out-of-step",
+      reason:
+        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+    },
+    expected: { kind: "out-of-step", reason: anyText },
+  },
+];
+
 const retryScenarios: readonly RetryScenario[] = [
   {
     name: "returns a valid result",
@@ -840,7 +963,45 @@ const retryScenarios: readonly RetryScenario[] = [
 
 describe.each(implementations)(
   "$name",
-  ({ arrange, arrangeRetry, arrangeFigures }) => {
+  ({ arrange, arrangeRetry, arrangeFigures, arrangeFixer }) => {
+    test.each(fixerScenarios)(
+      "a fixer that $name",
+      async (scenario) => {
+        const runner = await arrangeFixer(scenario);
+
+        const call = await fixOnce(runner);
+
+        expect(call.outcome).toEqual(scenario.expected ?? scenario.outcome);
+      },
+      SANDBOX_TIMEOUT,
+    );
+
+    test(
+      "numbers the fixer's agent calls in the sandbox's sequence, and a call that resumes the fixer reports the session it resumed",
+      async () => {
+        const [fixes] = fixerScenarios;
+        if (fixes === undefined) throw new Error("No scenario to arrange.");
+        const runner = await arrangeFixer(fixes, 1);
+
+        const [first, resumed] = await fixAndResume(runner);
+
+        expect({
+          transcripts: [first.transcript, resumed.transcript],
+          resumed: resumed.outcome,
+          sameSession:
+            first.session !== undefined && resumed.session === first.session,
+        }).toEqual({
+          transcripts: [
+            "ledger/1-fixer.transcript.jsonl",
+            "ledger/2-fixer.transcript.jsonl",
+          ],
+          resumed: FIXED_NOTHING,
+          sameSession: true,
+        });
+      },
+      SANDBOX_TIMEOUT,
+    );
+
     test.each(scenarios)(
       "an implementer that $name",
       async (scenario) => {
@@ -914,6 +1075,165 @@ describe.each(implementations)(
     );
   },
 );
+
+describe("SandcastleAgentRunner, the fixer", () => {
+  test(
+    "the fixer's commits reach the story branch on the host",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: FIXER_TEXT,
+          commits: [
+            {
+              message: "fix(ledger): end each line with LF",
+              files: { "ledger.txt": "one line per agent call\n" },
+            },
+          ],
+          stream: [{ text: "Fixed the ledger's line ends." }],
+        },
+      ]);
+
+      const call = await fixOnce(runner);
+
+      expect(call.outcome).toEqual({
+        kind: "returned",
+        result: null,
+        commits: 1,
+      });
+      expect(await repo.git("log", "-1", "--format=%s", STORY_BRANCH)).toBe(
+        "fix(ledger): end each line with LF",
+      );
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the fixer's prompt holds the story with its criteria, the full checks, each failing check's command, exit code and output, and how to work",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: FIXER_TEXT, stream: [{ text: "Fixed." }] },
+      ]);
+
+      await fixOnce(runner);
+
+      const prompt = await onlyPrompt(stub);
+      for (const text of [
+        LEDGER_STORY,
+        "Every agent call's time and tokens go in the ledger.",
+        "- Each agent call appends one line to the ledger.",
+        "- `types`: `npm run typecheck`\n- `tests`: `npm test`",
+        '<failing-check name="tests">',
+        "<command>\nnpm test\n</command>",
+        "It exited 1. Its output:",
+        "<output>\nFAIL src/ledger.test.ts > appends a line\nAssertionError: expected '' to be 'one line'\n</output>",
+        "Don't weaken, skip or delete a test or a check",
+        "never start a subject with `[`",
+        "never put a `---` line in a message body",
+        "Don't switch branches, and don't push.",
+        "no structured result",
+      ]) {
+        expect(prompt).toContain(text);
+      }
+      expect(prompt).not.toContain("cut to");
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the fixer's prompt keeps the last 20,000 characters of a failing check's output, and says it was cut",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: FIXER_TEXT, stream: [{ text: "Fixed." }] },
+      ]);
+      const kept = `${"x".repeat(19_990)}LAST LINE\n`;
+
+      await fixOnce(runner, {
+        ...fixerInput,
+        failing: [
+          failingRun("tests", 2, `FIRST LINE\n${"y".repeat(500)}${kept}`),
+        ],
+      });
+
+      const prompt = await onlyPrompt(stub);
+      expect(prompt).toContain(
+        `It exited 2. Its output, cut to its last 20,000 characters:\n\n<output>\n${kept}</output>`,
+      );
+      expect(prompt).not.toContain("FIRST LINE");
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a fixer's call that resumes it passes --resume with its session, and says which checks still fail, with their output",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: FIXER_TEXT,
+          sessionId: FIXER_SESSION,
+          stream: [{ text: "Fixed." }],
+        },
+        { promptContains: FIXER_RESUMED_TEXT, stream: [{ text: "Fixed." }] },
+      ]);
+
+      await fixAndResume(runner, {
+        session: FIXER_SESSION,
+        failing: [failingRun("types", 2, "src/ledger.ts(3,1): error TS2304\n")],
+      });
+
+      const [first, resumed] = await stub.invocations();
+      expect(flagValue(first?.args ?? [], "--resume")).toBe(undefined);
+      expect(flagValue(resumed?.args ?? [], "--resume")).toBe(FIXER_SESSION);
+      for (const text of [
+        FIXER_RESUMED_TEXT,
+        '<failing-check name="types">',
+        "<command>\nnpm run typecheck\n</command>",
+        "It exited 2. Its output:",
+        "src/ledger.ts(3,1): error TS2304",
+      ]) {
+        expect(resumed?.prompt).toContain(text);
+      }
+      expect(resumed?.prompt).not.toContain(FIXER_TEXT);
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "passes the fixer's model, effort, limits and compaction window on its call and on the one that resumes it",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: FIXER_TEXT, stream: [{ text: "Fixed." }] },
+        { promptContains: FIXER_RESUMED_TEXT, stream: [{ text: "Fixed." }] },
+      ]);
+
+      await fixAndResume(runner, undefined, {
+        model: "claude-stub-5",
+        effort: "medium",
+        maxTurns: 60,
+        maxBudgetUsd: 3,
+        compactAt: 150_000,
+      });
+
+      const passed = {
+        model: "claude-stub-5",
+        effort: "medium",
+        maxTurns: "60",
+        maxBudgetUsd: "3",
+        settings: {
+          autoCompactWindow: 150_000,
+          hooks: {
+            PreCompact: [
+              { hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] },
+            ],
+          },
+        },
+      };
+      expect(
+        (await stub.invocations()).map(({ args }) => stepFlags(args)),
+      ).toEqual([passed, passed]);
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
 
 describe("SandcastleAgentRunner, on a result retry", () => {
   test.each([
@@ -1915,6 +2235,87 @@ const LEFTOVERS = {
 
 /** A file that the target repo's .gitignore ignores, in tests that commit one. */
 const IGNORED = "node_modules/pkg/index.js";
+
+/** The full checks the ledger story's fixer is told of. */
+const FULL_CHECKS: readonly Check[] = [
+  { name: "types", command: "npm run typecheck" },
+  { name: "tests", command: "npm test" },
+];
+
+/** A full check's run that failed with this exit code and output. */
+function failingRun(name: string, exitCode: number, output: string): CheckRun {
+  const check = FULL_CHECKS.find((each) => each.name === name);
+  if (check === undefined) throw new Error(`No full check named ${name}.`);
+  return {
+    check,
+    tier: "full",
+    startedAt: CLOCK_START,
+    durationMs: 1_000,
+    outcome: { kind: "failed", exitCode },
+    output,
+    log: `ledger/1-full-${name}.log`,
+  };
+}
+
+/** What the ledger story's fixer is told: its tests fail. */
+const fixerInput: FixerInput = {
+  story: input.story,
+  fullChecks: FULL_CHECKS,
+  failing: [
+    failingRun(
+      "tests",
+      1,
+      "FAIL src/ledger.test.ts > appends a line\nAssertionError: expected '' to be 'one line'\n",
+    ),
+  ],
+};
+
+/** Opens the ledger story's sandbox, runs its fixer once, and closes it. */
+async function fixOnce(
+  runner: AgentRunner,
+  fixer: FixerInput = fixerInput,
+  settings: StepSettings = SETTINGS,
+): Promise<AgentCall<null>> {
+  const opening = await runner.openSandbox({
+    id: "ledger",
+    branch: STORY_BRANCH,
+  });
+  if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+  try {
+    return await opening.sandbox.runFixer(fixer, settings);
+  } finally {
+    await opening.sandbox.close();
+  }
+}
+
+/**
+ * Opens the ledger story's sandbox, runs its fixer, then resumes it, by the
+ * session the first call reported unless `resume` gives one, and closes the
+ * sandbox.
+ */
+async function fixAndResume(
+  runner: AgentRunner,
+  resume?: Parameters<StorySandbox["resumeFixer"]>[0],
+  settings: StepSettings = SETTINGS,
+): Promise<[AgentCall<null>, AgentCall<null>]> {
+  const opening = await runner.openSandbox({
+    id: "ledger",
+    branch: STORY_BRANCH,
+  });
+  if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+  try {
+    const first = await opening.sandbox.runFixer(fixerInput, settings);
+    const session = first.session;
+    if (session === undefined) throw new Error("The fixer had no session.");
+    const resumed = await opening.sandbox.resumeFixer(
+      resume ?? { session, failing: fixerInput.failing },
+      settings,
+    );
+    return [first, resumed];
+  } finally {
+    await opening.sandbox.close();
+  }
+}
 
 /** Opens the ledger story's sandbox, runs its implementer once, and closes it. */
 async function implementOnce(

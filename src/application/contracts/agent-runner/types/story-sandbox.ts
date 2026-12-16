@@ -2,6 +2,8 @@ import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
 import type { CheckRunner } from "../../check-runner/check-runner.ts";
+import type { FixerInput } from "./fixer-input.ts";
+import type { FixerResume } from "./fixer-resume.ts";
 import type { ImplementerInput } from "./implementer-input.ts";
 import type { ResultRetry } from "./result-retry.ts";
 
@@ -33,6 +35,24 @@ export type StorySandbox = {
     retry: ResultRetry,
     settings: StepSettings,
   ) => Promise<AgentCall<ImplementerResult>>;
+  /**
+   * Runs the fixer on the story branch, with the fixer's step settings, to
+   * make the failing full checks pass. Its agent call returns no structured
+   * result: what it comes to is its commits.
+   */
+  readonly runFixer: (
+    input: FixerInput,
+    settings: StepSettings,
+  ) => Promise<AgentCall<null>>;
+  /**
+   * Resumes the session of the fix loop's previous fixer call, and tells it
+   * which full checks still fail. It runs with the fixer's step settings,
+   * whose limits apply to it afresh.
+   */
+  readonly resumeFixer: (
+    resume: FixerResume,
+    settings: StepSettings,
+  ) => Promise<AgentCall<null>>;
   /**
    * Runs the target repo's setup and checks in the sandbox. Its check runs
    * and the agent calls are numbered in one sequence, in their logs and
