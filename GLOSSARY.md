@@ -152,6 +152,10 @@ _Avoid_: gate, validation
 A named set of checks. The implementer runs the _fast_ tier while it works; the _full_ tier decides whether a story is green.
 _Avoid_: level, profile
 
+**Check run**:
+One run of one check in a story's sandbox, with its exit code and output.
+_Avoid_: check execution, test run
+
 **Setup**:
 The target repo's command that prepares a fresh copy of a story's code, such as installing dependencies.
 _Avoid_: bootstrap, install step

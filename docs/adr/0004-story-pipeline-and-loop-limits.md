@@ -20,6 +20,8 @@ A short loop of implement-then-review produces work that is ready for polish, no
 2. **Fix loop.**
    - The full checks run. While they fail, the fixer fixes, resuming its own session within the loop, and the checks run again.
    - The loop stops at the first of: the checks pass; the failure fingerprint repeats the previous round's; or the fixer has run 5 times.
+   - The failure fingerprint holds each failing full check, in the config's order, with its exit code and the lines of its output that report a failure, such as `FAIL`, `error` or `✖`. drain masks times, durations and temp paths in those lines, sorts them and keeps each once. A failing check with no such line keeps all its non-empty lines. A fingerprint equal to the previous round's repeats it.
+     - The failure words are a heuristic. A tool whose lines miss them falls back to all its lines, which errs towards more rounds. A check that keeps failing the same test with a different wrong value repeats, which is the intended trade.
    - A story that is still red needs a human and isn't merged.
 3. **Review round.** The applicable lenses review the story's changes in parallel, read-only, each in its own lens copy (see [Lenses in parallel](#lenses-in-parallel)). Triage routes their findings ([ADR 0005](0005-finding-categories-and-triage.md)).
 4. **Polish.** If anything was routed, the polisher resolves it in a fresh session, and then the fix loop runs again.
