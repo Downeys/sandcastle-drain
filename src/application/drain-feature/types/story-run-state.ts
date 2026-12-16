@@ -1,0 +1,10 @@
+import type { CompletedStep } from "../../../domain/story-run/types/completed-step.ts";
+import type { StoryRunOutcome } from "../../../domain/story-run-outcome/story-run-outcome.ts";
+
+/** A story run's state as it goes, which saves itself whole at each change. */
+export type StoryRunState = {
+  /** Saves the story run with this step completed after its others. */
+  readonly completed: (step: CompletedStep) => Promise<void>;
+  /** Saves the story run with how it ended. */
+  readonly ended: (outcome: StoryRunOutcome) => Promise<void>;
+};

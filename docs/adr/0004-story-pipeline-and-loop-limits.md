@@ -19,6 +19,10 @@ A short loop of implement-then-review produces work that is ready for polish, no
    - `done` with no commits counts as `needs-human`.
 2. **Fix loop.**
    - The full checks run. While they fail, the fixer fixes, resuming its own session within the loop, and the checks run again.
+     - Every full check runs in every round, in the config's order, even after one fails, so the fixer sees every failure at once. A check's stdout and stderr make one output, in the order the check wrote them.
+     - The fixer's prompt holds the story, the full checks, and each failing check's command, exit code and output, cut to its last 20,000 characters. A resumed call's prompt holds only the checks that still fail.
+     - A fixer call that fails, ends early or ends out of step makes the story need a human, and no check runs after it.
+     - A file that a check writes, and that `.gitignore` doesn't cover, is uncommitted work, so it lands in the next fixer call's uncommitted patch. A repo's `.gitignore` should cover what its checks write.
    - The loop stops at the first of: the checks pass; the failure fingerprint repeats the previous round's; or the fixer has run 5 times.
    - The failure fingerprint holds each failing full check, in the config's order, with its exit code and the lines of its output that report a failure, such as `FAIL`, `error` or `✖`. drain masks times, durations and temp paths in those lines, sorts them and keeps each once. A failing check with no such line keeps all its non-empty lines. A fingerprint equal to the previous round's repeats it.
      - The failure words are a heuristic. A tool whose lines miss them falls back to all its lines, which errs towards more rounds. A check that keeps failing the same test with a different wrong value repeats, which is the intended trade.
@@ -46,7 +50,7 @@ After the last story, the **feature review** runs once over the whole feature (`
   - A check's name is letters, digits, `.`, `_` and `-`, starting with a letter or digit, and unique in its tier, since it names the check's log file. drain checks the file as it checks `steps`, and refuses an unknown key.
 - `init` proposes commands it finds in the repo and never invents one.
 - Checks run inside the sandbox. Checks that need Docker, testcontainers, emulators or outside services stay in the repo's pull-request CI.
-- The repo's setup command (installing dependencies, say) runs once per story, before the implementer.
+- The repo's setup command (installing dependencies, say) runs once per story, in the story's sandbox, before the implementer. If it fails, the story needs a human, with the setup's exit code and the end of its output in the reason, and no agent call runs.
 
 ## Steps are configurable
 

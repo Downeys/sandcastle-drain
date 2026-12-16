@@ -1,0 +1,42 @@
+import { expect, test } from "vitest";
+import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
+import { agentCallProblem } from "./agent-call-problem.ts";
+
+test.each<[string, AgentCallOutcome<null>, string]>([
+  [
+    "failed",
+    { kind: "failed", reason: "claude-code exited with code 1: Interrupted." },
+    "the fixer's agent call failed: claude-code exited with code 1: Interrupted.",
+  ],
+  [
+    "reached its turn limit",
+    { kind: "ended-early", terminalReason: "max_turns" },
+    "the fixer's agent call ended early (max_turns): it reached its maxTurns limit",
+  ],
+  [
+    "ended early for a reason drain doesn't know, with the result event's text",
+    {
+      kind: "ended-early",
+      terminalReason: "prompt_too_long",
+      detail: "Prompt is too long.",
+    },
+    "the fixer's agent call ended early (prompt_too_long): Prompt is too long.",
+  ],
+  [
+    "left the host out of step",
+    { kind: "out-of-step", reason: "the story branch is gone from the host" },
+    "the fixer's work isn't all on the host: the story branch is gone from the host",
+  ],
+])(
+  "a fixer's agent call that %s is a problem, in the implementer's words for the fixer",
+  (_, outcome, problem) => {
+    expect(agentCallProblem("fixer", outcome)).toBe(problem);
+  },
+);
+
+test.each<[string, AgentCallOutcome<null>]>([
+  ["returned with a commit", { kind: "returned", result: null, commits: 1 }],
+  ["returned with none", { kind: "returned", result: null, commits: 0 }],
+])("a fixer's agent call that %s is no problem", (_, outcome) => {
+  expect(agentCallProblem("fixer", outcome)).toBe(undefined);
+});

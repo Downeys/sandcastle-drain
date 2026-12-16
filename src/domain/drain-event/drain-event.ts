@@ -1,7 +1,9 @@
 import type { AgentCall } from "../agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
+import type { CheckRun } from "../check-run/check-run.ts";
 import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
+import type { SetupRun } from "../setup-run/setup-run.ts";
 import type { StepSettings } from "../step-settings/step-settings.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../story/types/story-status.ts";
@@ -55,11 +57,28 @@ export type DrainEvent =
       readonly keptAs: string;
     }
   | {
+      /** The target repo's setup ran in the story's sandbox. */
+      readonly kind: "setup-ended";
+      readonly story: StoryHeading;
+      readonly run: SetupRun;
+    }
+  | {
+      /** One check run (GLOSSARY.md) in the story's sandbox ended. */
+      readonly kind: "check-run-ended";
+      readonly story: StoryHeading;
+      readonly run: CheckRun;
+    }
+  | {
       readonly kind: "step-started";
       readonly story: StoryHeading;
       readonly step: Step;
       /** What every agent call of the step runs with. */
       readonly settings: StepSettings;
+      /**
+       * Which of the fix loop's fixer runs this is, counting from 1, and how
+       * many it allows. Only the fixer's step has one.
+       */
+      readonly run?: { readonly number: number; readonly of: number };
     }
   | {
       /** A result retry (GLOSSARY.md) of the step's starts. */
@@ -80,24 +99,42 @@ export type DrainEvent =
        */
       readonly kind: "agent-call-ended";
       readonly story: StoryHeading;
-      readonly step: Step;
+      readonly step: "implementer";
       /** What the call ran with. */
       readonly settings: StepSettings;
       readonly call: AgentCall<ImplementerResult>;
     }
   | {
-      /** The ledger didn't take an agent call's line, and the drain carries on. */
+      /** As the implementer's, for one of the fixer's agent calls. */
+      readonly kind: "agent-call-ended";
+      readonly story: StoryHeading;
+      readonly step: "fixer";
+      readonly settings: StepSettings;
+      readonly call: AgentCall<null>;
+    }
+  | {
+      /** The ledger didn't take a line, and the drain carries on. */
       readonly kind: "ledger-not-written";
       readonly story: StoryHeading;
-      readonly step: Step;
+      /** What the line was about: a step's agent call, or a check's run. */
+      readonly about:
+        | { readonly kind: "agent-call"; readonly step: Step }
+        | { readonly kind: "check-run"; readonly check: string };
       readonly reason: string;
     }
   | {
       readonly kind: "step-ended";
       readonly story: StoryHeading;
-      readonly step: Step;
+      readonly step: "implementer";
       /** The step's last agent call, with the commits of all its calls. */
       readonly call: AgentCallOutcome<ImplementerResult>;
+    }
+  | {
+      /** As the implementer's, for one of the fixer's agent calls. */
+      readonly kind: "step-ended";
+      readonly story: StoryHeading;
+      readonly step: "fixer";
+      readonly call: AgentCallOutcome<null>;
     }
   | {
       /**

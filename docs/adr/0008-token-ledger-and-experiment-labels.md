@@ -21,7 +21,7 @@ To choose a model and effort for each step, you need each step's time and tokens
 - **Transcripts.** drain keeps each agent call's raw stream, line for line, and writes it once the call ends, to `<story>/<n>-<step>.transcript.jsonl` in the drain's folder. `<n>` numbers a sandbox's agent calls and check runs in one sequence, so the story's folder reads in the order they ran. The patch of anything the agent left uncommitted goes beside it ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
   - The line's `transcript` is that path, relative to the drain's folder and with `/` on every host, so the drain summary beside the ledger can link it.
   - A transcript that can't be written stops the drain, as a patch that can't be written does.
-- **Writing the ledger.** After each agent call, the use case emits an `agent-call-ended` domain event with the step's settings and the call's figures. A subscriber turns it into a ledger line.
+- **Writing the ledger.** After each agent call, the use case emits an `agent-call-ended` domain event with the step's settings and the call's figures, and after each check run a `check-run-ended` event with the run. A subscriber turns each into a ledger line.
   - The pipeline never waits on a write. The ledger keeps its lines in the order they came, and the use case waits for the writes still pending only when the drain ends, however it ends.
   - A write that fails emits `ledger-not-written`, which the CLI reports, and the drain carries on.
   - After each agent call, the CLI prints its time, its tokens of every kind added up, and its cost estimate: `ledger: implementer's agent call: 4 min 11 s, 483,503 tokens, ~$2.50`.
