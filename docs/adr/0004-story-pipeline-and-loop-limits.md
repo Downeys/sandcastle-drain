@@ -69,6 +69,7 @@ After the last story, the **feature review** runs once over the whole feature (`
 - When a story needs a human, the stories that depend on it are skipped and the rest continue.
 - A story run's state is saved after every step. After an interrupted drain, the next drain skips drained stories and resumes the interrupted story run at its last completed step.
   - The state holds the story, its story run's number, its story branch, each completed step with its outcome and the session of its last agent call, and how the story run ended. It's in `.sandcastle-drain/runs/story-runs/<feature>/<story>/<n>.json`, a file for each story run, numbered from 1 for each story. It's kept outside any drain's folder, since a story run can outlast its drain.
+    - Each round of the fix loop's full checks is a step of its own. It holds its round, each check's outcome and the round's failure fingerprint, so a resumed fix loop can tell a repeat of the last round. Each fixer step holds the round its agent call starts, its outcome and its session, which the next round's fixer call resumes.
   - drain saves it three times:
     - when the story run starts, before its story branch is cut, with no steps, so a story that needs a human before any step still has a state
     - after each step
