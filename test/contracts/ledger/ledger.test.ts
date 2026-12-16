@@ -9,6 +9,8 @@ import type { LedgerLine } from "../../../src/domain/ledger-line/ledger-line.ts"
 import { JsonLinesLedger } from "../../../src/infrastructure/json-lines-ledger/json-lines-ledger.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
 
+type CheckRunLine = Extract<LedgerLine, { readonly kind: "check-run" }>;
+
 type Implementation = {
   readonly name: string;
   /** A new, empty ledger, and a way to read back the lines it holds. */
@@ -112,6 +114,37 @@ const nextStory: LedgerLine = {
   transcript: "report/1-implementer.transcript.jsonl",
 };
 
+/** The ledger story's full check `tests`, failing after its implementer. */
+const checkFailed: CheckRunLine = {
+  kind: "check-run",
+  drain: "2026-12-14T103205Z",
+  feature: "accounting",
+  story: "ledger",
+  check: "tests",
+  tier: "full",
+  label: "",
+  startedAt: "2026-12-14T10:36:23.000Z",
+  durationMs: 12_400,
+  outcome: "failed",
+  exitCode: 1,
+  fingerprint: [
+    "AssertionError: expected '' to be 'one line'",
+    "FAIL src/ledger.test.ts > appends a line",
+  ],
+  output: "ledger/3-full-tests.log",
+};
+
+/** The same check, passing after the fixer's call. */
+const checkPassed: CheckRunLine = {
+  ...checkFailed,
+  startedAt: "2026-12-14T10:41:02.500Z",
+  durationMs: 11_900,
+  outcome: "passed",
+  exitCode: 0,
+  fingerprint: null,
+  output: "ledger/5-full-tests.log",
+};
+
 describe.each(implementations)("$name", ({ arrange, arrangeUnwritable }) => {
   test("reads back lines recorded at once, in the order they were given, each written", async () => {
     const { ledger, lines } = await arrange();
@@ -126,6 +159,27 @@ describe.each(implementations)("$name", ({ arrange, arrangeUnwritable }) => {
       { kind: "written" },
     ]);
     expect(await lines()).toEqual([implemented, retried, nextStory]);
+  });
+
+  test("keeps agent-call and check-run lines in one order, each as it was given", async () => {
+    const { ledger, lines } = await arrange();
+
+    const writes = [implemented, checkFailed, checkPassed, nextStory].map(
+      (line) => ledger.record(line),
+    );
+
+    expect((await Promise.all(writes)).map(({ kind }) => kind)).toEqual([
+      "written",
+      "written",
+      "written",
+      "written",
+    ]);
+    expect(await lines()).toEqual([
+      implemented,
+      checkFailed,
+      checkPassed,
+      nextStory,
+    ]);
   });
 
   test("can't write any line to a ledger it can't write, and says why each time", async () => {
@@ -171,6 +225,23 @@ describe("JsonLinesLedger, at the edge", () => {
       [
         '{"kind":"agent-call","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","step":"implementer","model":"claude-opus-5-5","effort":"xhigh","label":"","startedAt":"2026-12-14T10:32:07.250Z","durationMs":251400,"tokens":{"input":1204,"output":18311,"cacheRead":402118,"cacheWrite":61870},"costUsd":2.4637,"costBasis":"list","turns":41,"compactions":1,"outcome":"no-result","terminalReason":"completed","transcript":"ledger/1-implementer.transcript.jsonl"}\n',
         '{"kind":"agent-call","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","step":"implementer","model":"claude-opus-5-5","effort":"xhigh","label":"","startedAt":"2026-12-14T10:36:19.000Z","durationMs":3750,"tokens":null,"costUsd":null,"costBasis":"list","turns":null,"compactions":0,"outcome":"failed","terminalReason":null,"transcript":"ledger/2-implementer.transcript.jsonl"}\n',
+      ].join(""),
+    );
+  });
+
+  test("writes a check run's line with every key in a fixed order, and a null fingerprint once the check passes", async () => {
+    const { ledger, text } = await jsonLinesLedger();
+    // The same line, its keys given in another order.
+    const { output, kind, fingerprint, check, ...rest } = checkFailed;
+    const shuffled: LedgerLine = { output, fingerprint, ...rest, check, kind };
+
+    await ledger.record(shuffled);
+    await ledger.record(checkPassed);
+
+    expect(await text()).toBe(
+      [
+        `{"kind":"check-run","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","check":"tests","tier":"full","label":"","startedAt":"2026-12-14T10:36:23.000Z","durationMs":12400,"outcome":"failed","exitCode":1,"fingerprint":["AssertionError: expected '' to be 'one line'","FAIL src/ledger.test.ts > appends a line"],"output":"ledger/3-full-tests.log"}\n`,
+        '{"kind":"check-run","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","check":"tests","tier":"full","label":"","startedAt":"2026-12-14T10:41:02.500Z","durationMs":11900,"outcome":"passed","exitCode":0,"fingerprint":null,"output":"ledger/5-full-tests.log"}\n',
       ].join(""),
     );
   });
