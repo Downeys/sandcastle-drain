@@ -1,42 +1,25 @@
-import { readFile } from "node:fs/promises";
 import type { ImplementerInput } from "../../../application/contracts/agent-runner/types/implementer-input.ts";
-
-/** A `{{name}}` in the template. */
-const PLACEHOLDER = /\{\{(\w+)\}\}/g;
-
-let template: Promise<string> | undefined;
+import type { Check } from "../../../domain/check/check.ts";
+import { filledTemplate } from "./filled-template.ts";
 
 /**
  * The implementer's prompt: its template, `prompts/implementer.md`, with the
- * feature, the story and the drained stories filled in. Each placeholder is
- * filled in one pass, so the text that fills one is never read for others.
+ * feature, the story, the drained stories and the fast checks filled in.
  */
 export async function implementerPrompt(
   input: ImplementerInput,
 ): Promise<string> {
-  template ??= readFile(
-    new URL("../prompts/implementer.md", import.meta.url),
-    "utf8",
-  );
-  const values: Readonly<Record<string, string>> = {
+  return filledTemplate("implementer", {
     featureTitle: input.feature.title,
     featureDescription: input.feature.description,
     drainedStories: drainedStories(input.drainedStories),
     storyTitle: input.story.title,
     storyText: input.story.text,
-  };
-  return (await template).replaceAll(
-    PLACEHOLDER,
-    (placeholder: string, name: string) => {
-      const value = values[name];
-      if (value === undefined) {
-        throw new Error(
-          `The implementer's prompt has ${placeholder}, which drain doesn't fill.`,
-        );
-      }
-      return value;
-    },
-  );
+    fastChecks:
+      input.fastChecks.length === 0
+        ? "This repository names no fast checks. Run the tests that cover your change."
+        : checksText(input.fastChecks),
+  });
 }
 
 function drainedStories(stories: ImplementerInput["drainedStories"]): string {
@@ -44,4 +27,19 @@ function drainedStories(stories: ImplementerInput["drainedStories"]): string {
   return stories
     .map(({ title, summary }) => `## ${title}\n\n${summary}`)
     .join("\n\n");
+}
+
+/**
+ * Checks as a Markdown list, each by its name with its command. A command
+ * of several lines, or with a backtick, goes in a block of its own.
+ */
+function checksText(checks: readonly Check[]): string {
+  const inline = checks.every(({ command }) => !/[\n`]/u.test(command));
+  return checks
+    .map(({ name, command }) =>
+      /[\n`]/u.test(command)
+        ? `- \`${name}\`:\n\n  \`\`\`sh\n${command.replaceAll(/^/gmu, "  ")}\n  \`\`\``
+        : `- \`${name}\`: \`${command}\``,
+    )
+    .join(inline ? "\n" : "\n\n");
 }

@@ -226,6 +226,7 @@ const input: ImplementerInput = {
     source: "docs/features/accounting/01-ledger.md",
   },
   drainedStories: [],
+  fastChecks: [],
 };
 
 // Runners word the details of a failure in their own way.
@@ -1109,6 +1110,83 @@ describe("SandcastleAgentRunner, at the edge", () => {
       ]) {
         expect(prompt).toContain(text);
       }
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the implementer's prompt lists the fast checks, each with its command, to run while it works and before each commit",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementOnce(runner, {
+        ...input,
+        fastChecks: [
+          { name: "lint", command: "npm run lint" },
+          { name: "unit-tests", command: "npm test -- --project unit" },
+        ],
+      });
+
+      const prompt = await onlyPrompt(stub);
+      for (const text of [
+        "- `lint`: `npm run lint`\n- `unit-tests`: `npm test -- --project unit`",
+        "Run the fast checks while you work and before each commit",
+      ]) {
+        expect(prompt).toContain(text);
+      }
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the implementer's prompt shows a fast check of several lines, or with a backtick, as a block",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementOnce(runner, {
+        ...input,
+        fastChecks: [
+          { name: "build", command: "npm run build\nnpm run lint" },
+          { name: "shell", command: "echo `date`" },
+        ],
+      });
+
+      expect(await onlyPrompt(stub)).toContain(
+        [
+          "- `build`:",
+          "",
+          "  ```sh",
+          "  npm run build",
+          "  npm run lint",
+          "  ```",
+          "",
+          "- `shell`:",
+          "",
+          "  ```sh",
+          "  echo `date`",
+          "  ```",
+        ].join("\n"),
+      );
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "the implementer's prompt says to run the tests that cover its change when the repo names no fast checks",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: LEDGER_STORY, stream: [{ text: tagged(done) }] },
+      ]);
+
+      await implementOnce(runner, input);
+
+      expect(await onlyPrompt(stub)).toContain(
+        "This repository names no fast checks. Run the tests that cover your change.",
+      );
     },
     SANDBOX_TIMEOUT,
   );

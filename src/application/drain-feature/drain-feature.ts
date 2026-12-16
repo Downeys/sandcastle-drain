@@ -15,7 +15,7 @@ import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-o
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { waitingOn } from "../../domain/waiting-on/waiting-on.ts";
 import type { Story } from "../../domain/story/story.ts";
-import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
+import type { Config } from "../../domain/config/config.ts";
 import type { StoryHeading } from "../../domain/drain-event/types/story-heading.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
@@ -184,7 +184,7 @@ export async function drainFeature(
     return await runStories(feature, ready, {
       featureBranch,
       brought,
-      settings: configRead.config.steps.implementer,
+      config: configRead.config,
       tracker,
       git,
       agentRunner,
@@ -205,7 +205,7 @@ async function runStories(
   {
     featureBranch,
     brought,
-    settings,
+    config,
     tracker,
     git,
     agentRunner,
@@ -215,8 +215,7 @@ async function runStories(
     readonly featureBranch: string;
     /** How the drain brought the feature branch up to date. */
     readonly brought: Partial<Extract<DrainEvent, { kind: "drain-started" }>>;
-    /** The implementer's step settings. */
-    readonly settings: StepSettings;
+    readonly config: Config;
     readonly tracker: Tracker;
     readonly git: Git;
     readonly agentRunner: AgentRunner;
@@ -303,7 +302,7 @@ async function runStories(
         title: titles.get(id) ?? id,
         summary,
       })),
-      settings,
+      config,
       git,
       agentRunner,
       state,
@@ -351,7 +350,7 @@ async function runStory(
     feature,
     featureBranch,
     drainedStories,
-    settings,
+    config,
     git,
     agentRunner,
     state,
@@ -360,8 +359,7 @@ async function runStory(
     readonly feature: Feature;
     readonly featureBranch: string;
     readonly drainedStories: ImplementerInput["drainedStories"];
-    /** The implementer's step settings. */
-    readonly settings: StepSettings;
+    readonly config: Config;
     readonly git: Git;
     readonly agentRunner: AgentRunner;
     /** The story run's state, which saves each step it completes. */
@@ -415,6 +413,7 @@ async function runStory(
     return needsHuman(`its sandbox didn't open: ${opening.reason}`);
   }
   const { sandbox } = opening;
+  const settings = config.steps.implementer;
   let outcome: StoryRunOutcome;
   try {
     onEvent({
@@ -430,6 +429,7 @@ async function runStory(
             feature: { title: feature.title, description: feature.description },
             story,
             drainedStories,
+            fastChecks: config.checks.fast,
           },
           settings,
         ),

@@ -925,6 +925,7 @@ test("tells each implementer its feature, its story, and the summaries of the st
       feature: { title: "Accounting", description: "Keep count." },
       story: stories[0],
       drainedStories: [],
+      fastChecks: [],
     },
     {
       feature: { title: "Accounting", description: "Keep count." },
@@ -932,6 +933,7 @@ test("tells each implementer its feature, its story, and the summaries of the st
       drainedStories: [
         { title: "Story ledger", summary: "Recorded every agent call." },
       ],
+      fastChecks: [],
     },
     {
       feature: { title: "Accounting", description: "Keep count." },
@@ -939,8 +941,30 @@ test("tells each implementer its feature, its story, and the summaries of the st
       drainedStories: [
         { title: "Story ledger", summary: "Recorded every agent call." },
       ],
+      fastChecks: [],
     },
   ]);
+});
+
+test("tells the implementer the config's fast checks, in order", async () => {
+  const fast = [
+    { name: "lint", command: "npm run lint" },
+    { name: "unit-tests", command: "npm test -- --project unit" },
+  ];
+  const agentRunner = ledgerDrains();
+
+  await drain({
+    config: configWith({
+      checks: { fast, full: [{ name: "tests", command: "npm test" }] },
+    }),
+    agentRunner,
+  });
+
+  expect(
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "implemented" ? [call.input.fastChecks] : [],
+    ),
+  ).toEqual([fast]);
 });
 
 test("tells each implementer the summaries of the stories drained in earlier drains, before this drain's", async () => {
