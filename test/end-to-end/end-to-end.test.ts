@@ -60,6 +60,9 @@ const REPORT_USAGE: ModelUsage = {
   costUSD: 1.75,
 };
 
+/** The least config drain starts with: one full check. */
+const FULL_CHECK = "checks:\n  full:\n    - name: tests\n      run: 'true'";
+
 /** Text that every result retry's prompt holds. */
 const RETRY_TEXT =
   "Your previous response did not produce valid structured output.";
@@ -83,6 +86,7 @@ test(
       "totals.csv": "story,tokens\r\nledger,0\r\n",
       // The implementer's settings, over its defaults.
       ".sandcastle-drain/config.yaml": [
+        FULL_CHECK,
         "steps:",
         "  implementer:",
         "    maxTurns: 150",
@@ -525,6 +529,7 @@ test(
     });
     await commitOn(repo, "main", {
       ".sandcastle-drain/config.yaml": [
+        FULL_CHECK,
         "steps:",
         "  implementer:",
         "    compactAt: 50000",
@@ -870,7 +875,10 @@ function result(json: unknown): string {
   return `Done.\n\n<implementer-result>\n${JSON.stringify(json)}\n</implementer-result>`;
 }
 
-/** A scratch repo with these files committed in `docs/features/accounting/`. */
+/**
+ * A scratch repo with these files committed in `docs/features/accounting/`,
+ * and a config that names a full check.
+ */
 async function repoWithFeature(
   files: Record<string, string>,
 ): Promise<ScratchRepo> {
@@ -880,7 +888,12 @@ async function repoWithFeature(
   for (const [name, text] of Object.entries(files)) {
     await writeFile(path.join(folder, name), text);
   }
-  await repo.git("add", "docs");
+  await mkdir(path.join(repo.path, ".sandcastle-drain"));
+  await writeFile(
+    path.join(repo.path, ".sandcastle-drain", "config.yaml"),
+    `${FULL_CHECK}\n`,
+  );
+  await repo.git("add", "docs", ".sandcastle-drain");
   await repo.git("commit", "--quiet", "--message", "docs: plan accounting");
   return repo;
 }

@@ -47,14 +47,14 @@ By default every step runs Claude Opus 5.5 at `high` effort or more, so a drain 
 
 drain keeps what it needs in `.sandcastle-drain/`:
 
-| Path                | What it holds                                                                                                                                 |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config.yaml`       | Your checks and setup command, the delivery mode, and [each step's settings](#step-settings). A published JSON Schema validates it.           |
-| `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                          |
-| `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                              |
-| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                         |
-| `runs/<drain>/`     | One folder per drain: its [ledger](#the-ledger), each agent call's transcript, and a patch of anything an agent left uncommitted. Gitignored. |
-| `runs/story-runs/`  | Each story run's state, saved after every step so that the next drain can resume it, in `<feature>/<story>/<n>.json`. Gitignored.             |
+| Path                | What it holds                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.yaml`       | Your [checks and setup command](#checks), the delivery mode, and [each step's settings](#step-settings). A published JSON Schema validates it. |
+| `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                           |
+| `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                               |
+| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                          |
+| `runs/<drain>/`     | One folder per drain: its [ledger](#the-ledger), each agent call's transcript, and a patch of anything an agent left uncommitted. Gitignored.  |
+| `runs/story-runs/`  | Each story run's state, saved after every step so that the next drain can resume it, in `<feature>/<story>/<n>.json`. Gitignored.              |
 
 drain works on a repo in any language. Your config names the checks and the setup command, and your image supplies the toolchain. Agents follow your repo's own Claude configuration (`CLAUDE.md` and `.claude/`), and drain brings no coding principles of its own.
 
@@ -135,6 +135,29 @@ A drain skips a ready story while a story it depends on, directly or not, isn't 
 
 drain's own [walking skeleton](docs/features/walking-skeleton/) is written this way.
 
+### Checks
+
+A story is green only when your repo's own checks pass. Name them in `.sandcastle-drain/config.yaml`, in two check tiers, beside the setup command that prepares a fresh copy of your code:
+
+```yaml
+setup: npm ci
+checks:
+  fast:
+    - name: lint
+      run: npm run lint
+  full:
+    - name: types
+      run: npm run typecheck
+    - name: tests
+      run: npm test
+```
+
+- `setup` runs once per story, in the sandbox, before the implementer. If it fails, the story needs a human. Leave it out if your repo needs none.
+- The implementer runs the `fast` checks while it works. You can leave them out.
+- The `full` checks decide whether a story is green. drain runs every one of them, in order, after the implementer and after each of the fixer's runs. You need at least one.
+- A check's `name` is letters, digits, `.`, `_` and `-`, starting with a letter or digit, and unique in its tier. Its `run` is a shell command, which passes when it exits 0.
+- Checks that need Docker or outside services belong in your pull-request CI, since the sandbox has neither.
+
 ### Step settings
 
 Every agent call runs with its step's settings. The steps are `implementer`, `fixer` and `polisher`, and each lens by its name: `completeness`, `conventions`, `security` and `ui-ux`. Set what you want to change in `.sandcastle-drain/config.yaml`, under `steps`:
@@ -158,7 +181,7 @@ steps:
 
 A setting you leave out keeps its default. The limits apply to each agent call, result retries included. An agent call that reaches one ends early, and its story needs a human. Before each compaction, drain asks Claude Code to keep the story's acceptance criteria, with the status of each, the slices still to do and the decisions made so far.
 
-Before a drain starts, drain checks the file. It stops on every problem at once, naming each key, such as `steps.implementer has an unknown key "efort"`. Without the file, every step keeps its defaults.
+Before a drain starts, drain checks the file. It stops on every problem at once, naming each key, such as `steps.implementer has an unknown key "efort"`. Without the file, drain refuses to start, since only your repo can name its full checks.
 
 ### The ledger
 

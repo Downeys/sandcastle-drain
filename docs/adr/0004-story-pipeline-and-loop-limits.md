@@ -39,6 +39,9 @@ After the last story, the **feature review** runs once over the whole feature (`
 ## Checks
 
 - drain runs only the checks the target repo configures. They come in two tiers: `fast` for the implementer while it works, and `full` for the fix loop.
+- The target repo names them in `.sandcastle-drain/config.yaml`, under `checks.fast` and `checks.full`, each a list of checks with a `name` and the command to `run`. Its setup command is `setup`.
+  - At least one full check is required, so drain refuses to start without the file. Fast checks and setup are optional.
+  - A check's name is letters, digits, `.`, `_` and `-`, starting with a letter or digit, and unique in its tier, since it names the check's log file. drain checks the file as it checks `steps`, and refuses an unknown key.
 - `init` proposes commands it finds in the repo and never invents one.
 - Checks run inside the sandbox. Checks that need Docker, testcontainers, emulators or outside services stay in the repo's pull-request CI.
 - The repo's setup command (installing dependencies, say) runs once per story, before the implementer.

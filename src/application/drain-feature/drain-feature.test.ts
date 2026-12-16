@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
 import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
-import { DEFAULT_CONFIG } from "../../domain/config/constants/default-config.ts";
 import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
+import type { Config } from "../../domain/config/config.ts";
+import { DEFAULT_STEPS } from "../../domain/config/constants/default-steps.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
@@ -207,9 +208,8 @@ test("runs the implementer's agent call, and each of its result retries, with th
     maxBudgetUsd: 2.5,
     compactAt: 250_000,
   };
-  const config = new FakeConfigSource({
-    kind: "read",
-    config: { steps: { ...DEFAULT_CONFIG.steps, implementer: settings } },
+  const config = configWith({
+    steps: { ...DEFAULT_STEPS, implementer: settings },
   });
   const agentRunner = new FakeAgentRunner({
     ledger: {
@@ -1050,7 +1050,7 @@ test("retries an implementer's missing result in its session, and drains the sto
     kind: "retried",
     story: "ledger",
     retry: { session: SESSION, problem: { kind: "missing" }, retriesLeft: 1 },
-    settings: DEFAULT_CONFIG.steps.implementer,
+    settings: DEFAULT_STEPS.implementer,
   });
   expect(result).toMatchObject({
     storyRuns: [
@@ -1212,7 +1212,7 @@ test("reports each result retry as it starts, and the step's end with the commit
       kind: "step-started",
       story: ledger,
       step: "implementer",
-      settings: DEFAULT_CONFIG.steps.implementer,
+      settings: DEFAULT_STEPS.implementer,
     },
     {
       kind: "result-retry-started",
@@ -1272,7 +1272,7 @@ test("reports each story run and step as it starts and ends, and an earlier stor
       kind: "step-started",
       story: ledger,
       step: "implementer",
-      settings: DEFAULT_CONFIG.steps.implementer,
+      settings: DEFAULT_STEPS.implementer,
     },
     {
       kind: "step-ended",
@@ -1301,7 +1301,7 @@ test("reports each story run and step as it starts and ends, and an earlier stor
       kind: "step-started",
       story: report,
       step: "implementer",
-      settings: DEFAULT_CONFIG.steps.implementer,
+      settings: DEFAULT_STEPS.implementer,
     },
     {
       kind: "step-ended",
@@ -1387,11 +1387,8 @@ test("records a line in the ledger for every agent call, result retries and fail
   const ledger = new FakeLedger();
 
   await drain({
-    config: new FakeConfigSource({
-      kind: "read",
-      config: {
-        steps: { ...DEFAULT_CONFIG.steps, implementer: IMPLEMENTER },
-      },
+    config: configWith({
+      steps: { ...DEFAULT_STEPS, implementer: IMPLEMENTER },
     }),
     tracker: new FakeTracker([
       feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
@@ -1483,11 +1480,8 @@ test("reports each agent call as it ends, result retries included, with the step
 
   await drain(
     {
-      config: new FakeConfigSource({
-        kind: "read",
-        config: {
-          steps: { ...DEFAULT_CONFIG.steps, implementer: IMPLEMENTER },
-        },
+      config: configWith({
+        steps: { ...DEFAULT_STEPS, implementer: IMPLEMENTER },
       }),
       agentRunner: new FakeAgentRunner({
         ledger: { kind: "opens", implementer: first, retries: [retried] },
@@ -2101,6 +2095,22 @@ function drain(
     },
     onEvent,
   );
+}
+
+/**
+ * A config source whose config is the fake's own, with each of these in
+ * place of its default: every step's defaults, no setup, no fast check, and
+ * the full check `tests`.
+ */
+function configWith(config: Partial<Config>): FakeConfigSource {
+  return new FakeConfigSource({
+    kind: "read",
+    config: {
+      checks: { fast: [], full: [{ name: "tests", command: "npm test" }] },
+      steps: DEFAULT_STEPS,
+      ...config,
+    },
+  });
 }
 
 /** The status of each story in the tracker now. */
