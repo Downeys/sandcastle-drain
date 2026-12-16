@@ -20,6 +20,7 @@ import type { ImplementerResult } from "../../domain/implementer-result/implemen
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { Step } from "../../domain/types/step.ts";
 import { RUNS_FOLDER } from "../constants/runs-folder.ts";
+import { SandcastleCheckRunner } from "../sandcastle-check-runner/sandcastle-check-runner.ts";
 import { excludeFolders } from "../utils/exclude-folders.ts";
 import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
@@ -78,8 +79,11 @@ type OpenSandbox = {
   readonly logs: string;
   /** The runner's clock. */
   readonly now: () => Date;
-  /** How many agent calls the sandbox has run so far. */
-  calls: number;
+  /**
+   * How many agent calls and check runs the sandbox has run so far, which
+   * number their transcripts and logs in one sequence.
+   */
+  runs: number;
   /**
    * The latest `modelUsage` of each session in the sandbox, by session id,
    * for a call whose `result` event lacks its own usage (ADR 0008).
@@ -169,7 +173,7 @@ export class SandcastleAgentRunner implements AgentRunner {
       openingHead,
       logs: path.join(this.#logs, story.id),
       now: this.#now,
-      calls: 0,
+      runs: 0,
       sessionUsage: new Map(),
     };
     return {
@@ -179,6 +183,13 @@ export class SandcastleAgentRunner implements AgentRunner {
           runImplementer(open, input, settings),
         retryImplementer: (retry, settings) =>
           retryImplementer(open, retry, settings),
+        checks: new SandcastleCheckRunner({
+          sandbox,
+          story: story.id,
+          logs: open.logs,
+          now: this.#now,
+          numbered: () => (open.runs += 1),
+        }),
         close: async () => {
           await sandbox.close();
         },
@@ -397,8 +408,8 @@ async function runCall(
   /** The call's transcript, as a POSIX path from the drain's folder. */
   readonly transcript: string;
 }> {
-  open.calls += 1;
-  const call = `${open.calls}-${step}`;
+  open.runs += 1;
+  const call = `${open.runs}-${step}`;
   const stream = watchingStream(agent);
   const wrapped = asAgentCall(withCleanTree(stream.agent));
   let end: CallEnd;

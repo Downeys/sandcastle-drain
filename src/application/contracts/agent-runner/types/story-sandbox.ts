@@ -1,6 +1,7 @@
 import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
+import type { CheckRunner } from "../../check-runner/check-runner.ts";
 import type { ImplementerInput } from "./implementer-input.ts";
 import type { ResultRetry } from "./result-retry.ts";
 
@@ -32,6 +33,12 @@ export type StorySandbox = {
     retry: ResultRetry,
     settings: StepSettings,
   ) => Promise<AgentCall<ImplementerResult>>;
+  /**
+   * Runs the target repo's setup and checks in the sandbox. Its check runs
+   * and the agent calls are numbered in one sequence, in their logs and
+   * transcripts.
+   */
+  readonly checks: CheckRunner;
   /** Closes the sandbox. The story branch keeps the commits that reached it. */
   readonly close: () => Promise<void>;
 };

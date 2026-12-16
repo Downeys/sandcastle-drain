@@ -867,6 +867,37 @@ describe.each(implementations)(
       SANDBOX_TIMEOUT,
     );
 
+    test(
+      "numbers the sandbox's check runs and agent calls in one sequence, for their logs and transcripts",
+      async () => {
+        const [isDone] = scenarios;
+        if (isDone === undefined) throw new Error("No scenario to arrange.");
+        const runner = await arrange(isDone);
+        const opening = await runner.openSandbox({
+          id: "ledger",
+          branch: STORY_BRANCH,
+        });
+        if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+        const tests = { name: "tests", command: "true" };
+        let named: readonly string[];
+        try {
+          const setup = await opening.sandbox.checks.runSetup("true");
+          const call = await opening.sandbox.runImplementer(input, SETTINGS);
+          const check = await opening.sandbox.checks.runCheck(tests, "full");
+          named = [setup.log, call.transcript, check.log];
+        } finally {
+          await opening.sandbox.close();
+        }
+
+        expect(named).toEqual([
+          "ledger/setup.log",
+          "ledger/1-implementer.transcript.jsonl",
+          "ledger/2-full-tests.log",
+        ]);
+      },
+      SANDBOX_TIMEOUT,
+    );
+
     test.each(figuresScenarios)(
       "what $name took",
       async (scenario) => {

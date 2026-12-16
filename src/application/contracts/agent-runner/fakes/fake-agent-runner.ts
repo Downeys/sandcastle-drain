@@ -2,6 +2,9 @@ import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
+import type { Check } from "../../../../domain/check/check.ts";
+import type { CheckTier } from "../../../../domain/types/check-tier.ts";
+import { FakeCheckRunner } from "../../check-runner/fakes/fake-check-runner.ts";
 import type { AgentRunner } from "../agent-runner.ts";
 import type { ImplementerInput } from "../types/implementer-input.ts";
 import type { ResultRetry } from "../types/result-retry.ts";
@@ -32,6 +35,10 @@ type ScriptedStory =
        * it ends, as a person's work on the host might.
        */
       readonly whileRunning?: () => void;
+      /** What setup and each check come to, as the fake check runner takes it. */
+      readonly checks?: ConstructorParameters<
+        typeof FakeCheckRunner
+      >[0]["script"];
     };
 
 /** One thing a test can see the fake do, in the order it happened. */
@@ -49,6 +56,17 @@ type FakeAgentRunnerCall =
       readonly retry: ResultRetry;
       readonly settings: StepSettings;
     }
+  | {
+      readonly kind: "setup-ran";
+      readonly story: string;
+      readonly command: string;
+    }
+  | {
+      readonly kind: "check-ran";
+      readonly story: string;
+      readonly check: Check;
+      readonly tier: CheckTier;
+    }
   | { readonly kind: "closed"; readonly story: string };
 
 /** An agent runner that replays a script, by story id, and records its calls. */
@@ -60,7 +78,10 @@ export class FakeAgentRunner implements AgentRunner {
     this.#script = script;
   }
 
-  /** Every sandbox opened, agent call run and sandbox closed, in order. */
+  /**
+   * Every sandbox opened, agent call run, setup and check run, and sandbox
+   * closed, in order.
+   */
   get calls(): readonly FakeAgentRunnerCall[] {
     return this.#calls;
   }
@@ -78,16 +99,19 @@ export class FakeAgentRunner implements AgentRunner {
     }
     this.#calls.push({ kind: "opened", story: story.id, branch: story.branch });
     const retries = [...(scripted.retries ?? [])];
-    let calls = 0;
+    // The sandbox's agent calls and check runs, numbered as the sandcastle
+    // agent runner numbers them.
+    let runs = 0;
+    const numbered = () => (runs += 1);
     const replay = (
       call: ScriptedCall,
       session: string,
     ): AgentCall<ImplementerResult> => {
-      calls += 1;
+      const number = numbered();
       scripted.whileRunning?.();
       if (call instanceof Error) throw call;
       return "kind" in call
-        ? withDefaultFigures(call, `${story.id}/${calls}-implementer`, session)
+        ? withDefaultFigures(call, `${story.id}/${number}-implementer`, session)
         : call;
     };
     return {
@@ -117,6 +141,12 @@ export class FakeAgentRunner implements AgentRunner {
           }
           return replay(next, retry.session);
         },
+        checks: new FakeCheckRunner({
+          story: story.id,
+          ...(scripted.checks === undefined ? {} : { script: scripted.checks }),
+          numbered,
+          log: this.#calls,
+        }),
         close: async () => {
           this.#calls.push({ kind: "closed", story: story.id });
         },
