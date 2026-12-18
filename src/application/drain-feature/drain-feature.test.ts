@@ -7,6 +7,7 @@ import type { Check } from "../../domain/check/check.ts";
 import type { Config } from "../../domain/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/config/constants/default-steps.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
+import { LENSES } from "../../domain/lens/constants/lenses.ts";
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
@@ -2748,14 +2749,16 @@ function drain(
 
 /**
  * A config source whose config is the fake's own, with each of these in
- * place of its default: every step's defaults, no setup, no fast check, and
- * the full check `tests`.
+ * place of its default: every step's defaults, no setup, no fast check, the
+ * full check `tests`, every lens and no UI globs.
  */
 function configWith(config: Partial<Config>): FakeConfigSource {
   return new FakeConfigSource({
     kind: "read",
     config: {
       checks: { fast: [], full: [{ name: "tests", command: "npm test" }] },
+      lenses: LENSES,
+      uiFiles: [],
       steps: DEFAULT_STEPS,
       ...config,
     },

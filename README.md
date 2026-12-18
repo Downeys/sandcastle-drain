@@ -49,7 +49,7 @@ drain keeps what it needs in `.sandcastle-drain/`:
 
 | Path                | What it holds                                                                                                                                                                      |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config.yaml`       | Your [checks and setup command](#checks), the delivery mode, and [each step's settings](#step-settings). A published JSON Schema validates it.                                     |
+| `config.yaml`       | Your [checks and setup command](#checks), the delivery mode, [the lenses](#lenses) and [each step's settings](#step-settings). A published JSON Schema validates it.               |
 | `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                                                               |
 | `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                                                                   |
 | `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                                                              |
@@ -157,6 +157,22 @@ checks:
 - The `full` checks decide whether a story is green. drain runs every one of them, in order, after the implementer and after each of the fixer's runs. You need at least one.
 - A check's `name` is letters, digits, `.`, `_` and `-`, starting with a letter or digit, and unique in its tier. Its `run` is a shell command, which passes when it exits 0.
 - Checks that need Docker or outside services belong in your pull-request CI, since the sandbox has neither.
+
+### Lenses
+
+After a story's checks pass, its lenses review its changes. Name them in `.sandcastle-drain/config.yaml`, beside the globs of your repo's UI files:
+
+```yaml
+lenses: [completeness, conventions, security, ui-ux]
+ui:
+  - src/components/**
+  - "**/*.css"
+```
+
+- `lenses` lists the lenses that review each story, each once, in the order drain reports them. Leave it out to use all four: `completeness`, `conventions`, `security` and `ui-ux`.
+- `ui` lists the globs of your repo's UI files. The `ui-ux` lens reviews only a story that changed a file one of them matches, so without `ui` it reviews none.
+- A glob matches a file's whole path from the repo's root. `*` matches within one folder's or file's name, `**/` any folders, `?` one character, and `{a,b}` either choice. So `*.css` matches only at the root, and `**/*.css` in any folder. drain refuses any other glob, such as one with `[`, `\`, a leading `!` or `/`, or nested braces.
+- Quote a glob that starts with `*`, which YAML would read as an alias.
 
 ### Step settings
 

@@ -1,15 +1,10 @@
 import * as z from "zod";
-import { DEFAULT_STEPS } from "../../../domain/config/constants/default-steps.ts";
+import { LENSES } from "../../../domain/lens/constants/lenses.ts";
 import { EFFORTS } from "../../../domain/step-settings/constants/efforts.ts";
 import { MIN_COMPACT_AT } from "../../../domain/step-settings/constants/min-compact-at.ts";
 
 /** The steps a config file sets, each lens by its name. */
-const STEPS = [
-  "implementer",
-  "fixer",
-  "polisher",
-  ...Object.keys(DEFAULT_STEPS.lenses),
-];
+const STEPS = ["implementer", "fixer", "polisher", ...LENSES];
 
 /** A check's name, which is safe in a log file's name. */
 const CHECK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
@@ -81,6 +76,54 @@ const checks = z.preprocess(
   ),
 );
 
+/** The lenses, at least one, each named once. */
+const lenses = z
+  .array(
+    z.enum(LENSES, {
+      error: (issue) =>
+        `is ${JSON.stringify(issue.input)}, which isn't one of ${LENSES.join(", ")}`,
+    }),
+    {
+      error: setting(
+        "must be a list of lenses, such as [conventions, security]",
+      ),
+    },
+  )
+  .min(1, { error: "needs at least one lens, such as security" })
+  .superRefine((listed, context) => {
+    for (const [index, lens] of listed.entries()) {
+      if (listed.indexOf(lens) === index) continue;
+      context.addIssue({
+        code: "custom",
+        message: `repeats ${JSON.stringify(lens)}`,
+        path: [index],
+        input: lens,
+      });
+    }
+  });
+
+const GLOB_PROBLEM =
+  'must be a glob of *, **, ? and {a,b} from the repo\'s root, such as "src/ui/**"';
+
+/** The globs of the repo's UI files, each one drain matches. */
+const ui = z.array(
+  z
+    .string({
+      error: (issue) =>
+        `is ${JSON.stringify(issue.input)}, but ${GLOB_PROBLEM}`,
+    })
+    .refine(isGlob, {
+      error: (issue) =>
+        `is ${JSON.stringify(issue.input)}, but ${GLOB_PROBLEM}`,
+    }),
+  {
+    error: setting(
+      'must be a list of globs, such as ["src/ui/**"]',
+      "has no value. Leave it out if the repo has no UI files",
+    ),
+  },
+);
+
 const stepSettings = z
   .strictObject(
     {
@@ -138,10 +181,10 @@ const steps = z
 /**
  * `.sandcastle-drain/config.yaml`: the target repo's setup command, its
  * checks under `checks`, by check tier, as lists of `name` and `run`, with at
- * least one full check, and each step's settings under `steps`, by the
- * step's name. A setting it leaves out keeps its default. Each issue's
- * message reads after the dotted path to its key, such as
- * `steps.implementer.maxTurns`.
+ * least one full check, its lenses under `lenses`, the globs of its UI files
+ * under `ui`, and each step's settings under `steps`, by the step's name. A
+ * setting it leaves out keeps its default. Each issue's message reads after
+ * the dotted path to its key, such as `steps.implementer.maxTurns`.
  */
 export const CONFIG_FILE_SCHEMA = z.preprocess(
   // An empty file, or one of comments, names no full check.
@@ -153,11 +196,33 @@ export const CONFIG_FILE_SCHEMA = z.preprocess(
         "has no value. Leave it out if the repo needs no setup",
       ).exactOptional(),
       checks,
+      lenses: lenses.exactOptional(),
+      ui: ui.exactOptional(),
       steps: steps.exactOptional(),
     },
     { error: map("key", "must be a map of settings, such as checks") },
   ),
 );
+
+/**
+ * Whether drain matches a glob: one that isn't blank, has no `[`, `]` or
+ * `\`, doesn't start with `!` or `/`, and closes each `{` before the next
+ * (ADR 0005).
+ */
+function isGlob(glob: string): boolean {
+  if (glob.trim() === "" || /^[!/]|[[\\\]]/u.test(glob)) return false;
+  let open = false;
+  for (const character of glob) {
+    if (character === "{") {
+      if (open) return false;
+      open = true;
+    } else if (character === "}") {
+      if (!open) return false;
+      open = false;
+    }
+  }
+  return !open;
+}
 
 /**
  * A setting's message: `noValue` for a key a file leaves empty, which a

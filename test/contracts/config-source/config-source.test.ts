@@ -25,12 +25,20 @@ const implementations: readonly Implementation[] = [
   },
   {
     name: "YamlConfigSource",
-    arrange: async ({ setup, checks, steps: { lenses, ...steps } }) => {
+    arrange: async ({
+      setup,
+      checks,
+      lenses,
+      uiFiles,
+      steps: { lenses: lensSettings, ...steps },
+    }) => {
       return configSourceWith(
         stringify({
           ...(setup === undefined ? {} : { setup }),
           checks: { fast: tier(checks.fast), full: tier(checks.full) },
-          steps: { ...steps, ...lenses },
+          lenses,
+          ui: uiFiles,
+          steps: { ...steps, ...lensSettings },
         }),
       );
     },
@@ -38,8 +46,9 @@ const implementations: readonly Implementation[] = [
 ];
 
 /**
- * A config that sets every setting: setup, checks in both tiers, and every
- * setting of every step, none to its default.
+ * A config that sets every setting: setup, checks in both tiers, the lenses
+ * in an order of its own, the UI globs, and every setting of every step, none
+ * to its default.
  */
 const everySetting: Config = {
   setup: "npm ci && npm run build",
@@ -53,6 +62,8 @@ const everySetting: Config = {
       { name: "tests_1.all", command: "npm test\nnpm run test:e2e" },
     ],
   },
+  lenses: ["security", "ui-ux", "completeness"],
+  uiFiles: ["src/ui/**", "**/*.{css,tsx}", "public/icon-?.svg"],
   steps: {
     implementer: {
       model: "claude-sonnet-5-5",
@@ -127,6 +138,8 @@ describe("YamlConfigSource, at the edge", () => {
   /** The defaults of ADR 0004 and ADR 0007, as the story gives them. */
   const defaults: Config = {
     checks: { fast: [], full: [{ name: "tests", command: "npm test" }] },
+    lenses: ["completeness", "conventions", "security", "ui-ux"],
+    uiFiles: [],
     steps: {
       implementer: opus("xhigh"),
       fixer: opus("high"),
@@ -228,6 +241,52 @@ describe("YamlConfigSource, at the edge", () => {
           lenses: { ...defaults.steps.lenses, security: opus("xhigh") },
         },
       },
+    });
+  });
+
+  test("takes the lenses a file lists, in its order, and keeps the settings of a lens it leaves out", async () => {
+    const source = await configSourceWith(
+      "lenses: [security, completeness]\nsteps:\n  ui-ux:\n    effort: low\n" +
+        FULL_CHECK,
+    );
+
+    expect(await source.read()).toEqual({
+      kind: "read",
+      config: {
+        ...defaults,
+        lenses: ["security", "completeness"],
+        steps: {
+          ...defaults.steps,
+          lenses: { ...defaults.steps.lenses, "ui-ux": opus("low") },
+        },
+      },
+    });
+  });
+
+  test("takes an empty ui as no UI files", async () => {
+    const source = await configSourceWith("ui: []\n" + FULL_CHECK);
+
+    expect(await source.read()).toEqual({ kind: "read", config: defaults });
+  });
+
+  test("takes every kind of glob drain matches", async () => {
+    const globs = [
+      "src/ui/**",
+      "**/*.css",
+      "*.html",
+      "app/{pages,components}/**/*.tsx",
+      "src/**.vue",
+      "public/icon-?.svg",
+      "styles/main.scss",
+    ];
+
+    const source = await configSourceWith(
+      stringify({ ui: globs }) + FULL_CHECK,
+    );
+
+    expect(await source.read()).toEqual({
+      kind: "read",
+      config: { ...defaults, uiFiles: globs },
     });
   });
 
@@ -334,6 +393,51 @@ describe("YamlConfigSource, at the edge", () => {
       "steps must be a map from each step to its settings",
     ],
     [
+      "a lens it doesn't know",
+      "lenses: [completeness, secruity]\n",
+      'lenses.1 is "secruity", which isn\'t one of completeness, conventions, security, ui-ux',
+    ],
+    [
+      "a lens that isn't text",
+      "lenses:\n  - security: {}\n",
+      'lenses.0 is {"security":{}}, which isn\'t one of completeness, conventions, security, ui-ux',
+    ],
+    [
+      "a lens listed twice",
+      "lenses: [completeness, security, security]\n",
+      'lenses.2 repeats "security"',
+    ],
+    [
+      "an empty list of lenses",
+      "lenses: []\n",
+      "lenses needs at least one lens, such as security",
+    ],
+    [
+      "lenses with no value",
+      "lenses:\n",
+      "lenses has no value. Leave it out to use the default",
+    ],
+    [
+      "lenses that aren't a list",
+      "lenses: security\n",
+      "lenses must be a list of lenses, such as [conventions, security]",
+    ],
+    [
+      "a ui with no value",
+      "ui:\n",
+      "ui has no value. Leave it out if the repo has no UI files",
+    ],
+    [
+      "a ui that isn't a list",
+      "ui: src/ui/**\n",
+      'ui must be a list of globs, such as ["src/ui/**"]',
+    ],
+    [
+      "a glob that isn't text",
+      "ui: [5]\n",
+      'ui.0 is 5, but must be a glob of *, **, ? and {a,b} from the repo\'s root, such as "src/ui/**"',
+    ],
+    [
       "a top-level key it doesn't know",
       "delivery: pr\n",
       'has an unknown key "delivery"',
@@ -377,6 +481,36 @@ describe("YamlConfigSource, at the edge", () => {
       problems: [{ source: ".sandcastle-drain/config.yaml", reason }],
     });
   });
+
+  test.each([
+    ["a character class", "src/[ab]/**"],
+    ["a closing bracket", "src/ui]/**"],
+    ["a backslash", "src\\ui\\**"],
+    ["a negation", "!src/ui/**"],
+    ["a leading slash", "/src/ui/**"],
+    ["an empty glob", ""],
+    ["a blank glob", "  "],
+    ["nested braces", "src/{ui,{views,pages}}/**"],
+    ["a brace never closed", "src/{ui,views/**"],
+    ["a brace never opened", "src/ui,views}/**"],
+  ])(
+    "refuses a UI glob with %s, which drain doesn't match",
+    async (_, glob) => {
+      const source = await configSourceWith(
+        stringify({ ui: ["src/ui/**", glob] }) + FULL_CHECK,
+      );
+
+      expect(await source.read()).toEqual({
+        kind: "unreadable",
+        problems: [
+          {
+            source: ".sandcastle-drain/config.yaml",
+            reason: `ui.1 is ${JSON.stringify(glob)}, but must be a glob of *, **, ? and {a,b} from the repo's root, such as "src/ui/**"`,
+          },
+        ],
+      });
+    },
+  );
 
   test.each([
     ["an empty file", ""],
@@ -486,10 +620,30 @@ describe("YamlConfigSource, at the edge", () => {
       "steps:\n  implementer:\n    model: claude: opus\n",
       "isn't valid YAML at line 3: Nested mappings are not allowed in compact mappings",
     ],
+    [
+      "a glob that YAML reads as an alias",
+      "ui:\n  - src/ui/**\n  - **/*.css\n",
+      "isn't valid YAML at line 3: **/*.css is an alias with no anchor. Quote a value that starts with *",
+    ],
   ])("refuses a file with %s, at its line", async (_, text, reason) => {
     expect(await (await configSourceWith(text + FULL_CHECK)).read()).toEqual({
       kind: "unreadable",
       problems: [{ source: ".sandcastle-drain/config.yaml", reason }],
+    });
+  });
+
+  test("reads an alias of an anchor the file sets", async () => {
+    const source = await configSourceWith(
+      "steps:\n  fixer: &quick\n    effort: low\n  polisher: *quick\n" +
+        FULL_CHECK,
+    );
+
+    expect(await source.read()).toEqual({
+      kind: "read",
+      config: {
+        ...defaults,
+        steps: { ...defaults.steps, fixer: opus("low"), polisher: opus("low") },
+      },
     });
   });
 
