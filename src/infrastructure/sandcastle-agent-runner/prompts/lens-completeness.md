@@ -1,0 +1,1 @@
+Check the changes against the story's acceptance criteria. Report every criterion the changes don't fully meet (category `acceptance gap`), and behaviour the criteria ask for that no test covers (`test gap`).

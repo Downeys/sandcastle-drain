@@ -61,6 +61,7 @@ async function answer(): Promise<number> {
 
   for (const commit of call.commits ?? []) await makeCommit(commit);
   await writeFiles(call.uncommitted ?? {});
+  for (const gitArgs of call.git ?? []) git([...gitArgs]);
 
   const events = streamEvents(call, {
     sessionId: sessionOf(call, flags),

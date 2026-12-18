@@ -557,6 +557,38 @@ test("a call leaves its uncommitted files behind, tracked edits and new files al
   });
 });
 
+test("a call runs its git commands in its working folder after its commits and files, such as one that moves a branch", async () => {
+  const repo = await createScratchRepo();
+
+  await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Review the story",
+          commits: [
+            {
+              message: "feat: greet the reader",
+              files: { "src/greeting.txt": "Hello, reader.\n" },
+            },
+          ],
+          uncommitted: { "notes/todo.txt": "Left behind.\n" },
+          git: [
+            ["add", "notes/todo.txt"],
+            ["update-ref", "refs/heads/reviewed", "HEAD"],
+          ],
+        },
+      ],
+    },
+    prompt: "Review the story.",
+    cwd: repo.path,
+  });
+
+  expect({
+    staged: await repo.git("diff", "--cached", "--name-only"),
+    reviewed: await repo.git("log", "-1", "--format=%s", "reviewed"),
+  }).toEqual({ staged: "notes/todo.txt", reviewed: "feat: greet the reader" });
+});
+
 test("a call leaves a file given in base64 with exactly those bytes, such as Latin-1 text", async () => {
   const repo = await createScratchRepo();
   // "café\n" in Latin-1, which isn't valid UTF-8.

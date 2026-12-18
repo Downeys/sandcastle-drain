@@ -34,6 +34,11 @@ export type ScriptedCall = {
     Record<string, string | { readonly base64: string }>
   >;
   /**
+   * The git commands the call runs in its working folder after its files, in
+   * order, each as git's arguments, such as one that moves a branch.
+   */
+  readonly git?: readonly (readonly string[])[];
+  /**
    * The events between `system/init` and the `result`, in order. Defaults to
    * one assistant text, the result's.
    */

@@ -14,11 +14,14 @@ import type { AgentRunner } from "../../application/contracts/agent-runner/agent
 import type { FixerInput } from "../../application/contracts/agent-runner/types/fixer-input.ts";
 import type { FixerResume } from "../../application/contracts/agent-runner/types/fixer-resume.ts";
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
+import type { LensCopiesAddition } from "../../application/contracts/agent-runner/types/lens-copies-addition.ts";
 import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
 import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
+import type { Lens } from "../../domain/lens/lens.ts";
+import type { LensResult } from "../../domain/lens-result/lens-result.ts";
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { Step } from "../../domain/types/step.ts";
 import { RUNS_FOLDER } from "../constants/runs-folder.ts";
@@ -27,6 +30,8 @@ import { excludeFolders } from "../utils/exclude-folders.ts";
 import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
+import { LENS_DISALLOWED_TOOLS } from "./constants/lens-disallowed-tools.ts";
+import { LENS_RESULT_SCHEMA } from "./constants/lens-result-schema.ts";
 import { PRE_COMPACT_HOOK } from "./constants/pre-compact-hook.ts";
 import type { ModelUsage } from "./types/model-usage.ts";
 import type { ResultEvent } from "./types/result-event.ts";
@@ -35,14 +40,24 @@ import { asAgentCall } from "./utils/as-agent-call.ts";
 import { fixerPrompt } from "./utils/fixer-prompt.ts";
 import { fixerResumedPrompt } from "./utils/fixer-resumed-prompt.ts";
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
+import { inLensCopy } from "./utils/in-lens-copy.ts";
+import { lensPrompt } from "./utils/lens-prompt.ts";
+import { lensResultFrom } from "./utils/lens-result-from.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
 import { resultRetryPrompt } from "./utils/result-retry-prompt.ts";
+import { singleQuoted } from "./utils/single-quoted.ts";
 import { thisCallSpend } from "./utils/this-call-spend.ts";
 import { watchingStream } from "./utils/watching-stream.ts";
 import { withCleanTree } from "./utils/with-clean-tree.ts";
 
 /** The tag of the block that holds the implementer's structured result. */
 const IMPLEMENTER_TAG = "implementer-result";
+
+/** The tag of the block that holds a lens's structured result. */
+const LENS_TAG = "lens-result";
+
+/** How many of the paths that a lens left in the story's clone a reason names. */
+const PATHS_NAMED = 3;
 
 /**
  * The folders in the target repo that drain's sandboxes write to, as
@@ -93,6 +108,34 @@ type OpenSandbox = {
    * for a call whose `result` event lacks its own usage (ADR 0008).
    */
   readonly sessionUsage: Map<string, ModelUsage>;
+};
+
+/** A review round's lens copies, as the runner keeps them. */
+type OpenCopies = {
+  /** The commit in the sandbox that each copy was cut from. */
+  readonly base: string;
+  /** Each lens's copy, a folder in the sandbox, by the lens. */
+  readonly copies: ReadonlyMap<Lens, string>;
+};
+
+/** An agent call that ran, as `runAgent` gives it back. */
+type RanCall = {
+  readonly end: CallEnd;
+  /** When the call started, in ISO 8601 UTC. */
+  readonly startedAt: string;
+  readonly durationMs: number;
+  /** The call's last `result` event, if it printed one. */
+  readonly result?: ResultEvent;
+  /** The call's session, if its stream showed one. */
+  readonly session?: string;
+  readonly compactions: number;
+  /** The call's transcript, as a POSIX path from the drain's folder. */
+  readonly transcript: string;
+  /**
+   * The patch of what the call left behind, as a POSIX path from the drain's
+   * folder, if it left anything.
+   */
+  readonly leftovers?: string;
 };
 
 /** What an agent call came to, before drain reads its result. */
@@ -187,6 +230,7 @@ export class SandcastleAgentRunner implements AgentRunner {
           runImplementer(open, input, settings),
         retryImplementer: (retry, settings) =>
           retryImplementer(open, retry, settings),
+        addLensCopies: (lenses) => addLensCopies(open, lenses),
         runFixer: (input, settings) => runFixer(open, input, settings),
         resumeFixer: (resume, settings) => resumeFixer(open, resume, settings),
         checks: new SandcastleCheckRunner({
@@ -316,7 +360,9 @@ async function structuredCall<R>(
     readonly prompt: string;
   },
 ): Promise<AgentCall<R>> {
-  return callWithFigures(open, call, (end) => outcomeOf(end, tag, schema));
+  return withFigures(open, await runCall(open, call), (end) =>
+    outcomeOf(end, tag, schema),
+  );
 }
 
 /**
@@ -332,7 +378,7 @@ async function plainCall(
     readonly prompt: string;
   },
 ): Promise<AgentCall<null>> {
-  return callWithFigures(open, call, (end) =>
+  return withFigures(open, await runCall(open, call), (end) =>
     end.kind === "ran"
       ? { kind: "returned", result: null, commits: end.run.commits.length }
       : end,
@@ -340,23 +386,14 @@ async function plainCall(
 }
 
 /**
- * Runs an agent call, reads what it came to with `read`, and gives back the
- * call with what it took (ADR 0008).
+ * An agent call that ran, with what it came to read by `read`, and what it
+ * took (ADR 0008).
  */
-async function callWithFigures<R>(
+function withFigures<R>(
   open: OpenSandbox,
-  {
-    step,
-    agent,
-    prompt,
-  }: {
-    readonly step: Step;
-    readonly agent: AgentProvider;
-    readonly prompt: string;
-  },
+  call: RanCall,
   read: (end: CallEnd) => AgentCallOutcome<R>,
-): Promise<AgentCall<R>> {
-  const call = await runCall(open, { agent, prompt, step });
+): AgentCall<R> {
   const { result } = call;
   const session = result?.sessionId;
   const spend =
@@ -469,34 +506,56 @@ async function runCall(
     readonly prompt: string;
     readonly step: Step;
   },
-): Promise<{
-  readonly end: CallEnd;
-  /** When the call started, in ISO 8601 UTC. */
-  readonly startedAt: string;
-  readonly durationMs: number;
-  /** The call's last `result` event, if it printed one. */
-  readonly result?: ResultEvent;
-  /** The call's session, if its stream showed one. */
-  readonly session?: string;
-  readonly compactions: number;
-  /** The call's transcript, as a POSIX path from the drain's folder. */
-  readonly transcript: string;
-  /**
-   * The patch of what the call left uncommitted, as a POSIX path from the
-   * drain's folder, if it left anything.
-   */
-  readonly leftovers?: string;
-}> {
+): Promise<RanCall> {
   open.runs += 1;
   const call = `${open.runs}-${step}`;
+  return runAgent(open, {
+    call,
+    agent,
+    wrap: (watched) => asAgentCall(withCleanTree(watched)),
+    prompt,
+    name: step,
+    after: (end) => afterCall(open, call, end),
+  });
+}
+
+/**
+ * Runs an agent call in the sandbox, its agent wrapped by `wrap`, and times
+ * it by the runner's clock, which it reads right before and right after the
+ * call. It maps sandcastle's errors to what the call came to, saves the
+ * call's stream as its transcript, `<call>.transcript.jsonl`, and then lets
+ * `after` check what the call left.
+ */
+async function runAgent(
+  open: OpenSandbox,
+  {
+    call,
+    agent,
+    wrap,
+    prompt,
+    name,
+    after,
+  }: {
+    /** The call's name in the story run's logs: `<n>-<step>`. */
+    readonly call: string;
+    readonly agent: AgentProvider;
+    readonly wrap: (watched: AgentProvider) => AgentProvider;
+    readonly prompt: string;
+    /** sandcastle's name for the run, which its log lines show. */
+    readonly name: string;
+    readonly after: (
+      end: CallEnd,
+    ) => Promise<{ readonly end: CallEnd; readonly leftovers?: string }>;
+  },
+): Promise<RanCall> {
   const stream = watchingStream(agent);
-  const wrapped = asAgentCall(withCleanTree(stream.agent));
+  const wrapped = wrap(stream.agent);
   let end: CallEnd;
   const started = open.now();
   try {
     end = {
       kind: "ran",
-      run: await open.sandbox.run({ agent: wrapped, prompt, name: step }),
+      run: await open.sandbox.run({ agent: wrapped, prompt, name }),
     };
   } catch (error) {
     if (isTagged(error, ["AgentError"])) {
@@ -520,18 +579,18 @@ async function runCall(
     path.join(open.logs, transcript),
     lines.map((line) => `${line}\n`).join(""),
   );
-  const after = await afterCall(open, call, end);
+  const checked = await after(end);
   return {
-    end: after.end,
+    end: checked.end,
     startedAt: started.toISOString(),
     durationMs: ended.getTime() - started.getTime(),
     ...(result === undefined ? {} : { result }),
     ...(session === undefined ? {} : { session }),
     compactions,
     transcript: `${open.story}/${transcript}`,
-    ...(after.leftovers === undefined
+    ...(checked.leftovers === undefined
       ? {}
-      : { leftovers: `${open.story}/${after.leftovers}` }),
+      : { leftovers: `${open.story}/${checked.leftovers}` }),
   };
 }
 
@@ -567,16 +626,262 @@ async function afterCall(
     }
   }
   if (outcome.kind === "out-of-step") {
-    const saved = await saveSandboxCommits(
-      open,
-      `${call}.sandbox-commits.patch`,
-    );
+    const saved = await saveSandboxCommits(open, call);
     return {
       end: { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` },
       ...left,
     };
   }
   return { end: outcome, ...left };
+}
+
+/**
+ * Adds a lens copy for each lens, one at a time: a detached worktree of the
+ * story's clone at its `HEAD`, in `lenses/<lens>` beside the clone (ADR
+ * 0004). If one can't be added, it removes those it added, and gives git's
+ * first line of why.
+ */
+async function addLensCopies(
+  open: OpenSandbox,
+  lenses: readonly Lens[],
+): Promise<LensCopiesAddition> {
+  const base = await headOf(open.sandbox);
+  const clone = (
+    await mustExec(
+      open.sandbox,
+      "git rev-parse --show-toplevel",
+      "find the story's clone",
+    )
+  ).trim();
+  const folder = `${path.posix.dirname(clone)}/lenses`;
+  const copies = new Map<Lens, string>();
+  for (const lens of lenses) {
+    const copy = `${folder}/${lens}`;
+    const { exitCode, stderr } = await open.sandbox.exec(
+      `git worktree add -q --detach ${singleQuoted(copy)} ${base}`,
+    );
+    if (exitCode !== 0) {
+      await removeLensCopies(open, copies);
+      const [why = ""] = stderr.trim().split("\n", 1);
+      return {
+        kind: "failed",
+        reason:
+          why === ""
+            ? `git worktree add exited with code ${exitCode}`
+            : oneLine(why),
+      };
+    }
+    copies.set(lens, copy);
+  }
+  const added: OpenCopies = { base, copies };
+  return {
+    kind: "added",
+    copies: {
+      sandboxHead: base,
+      runLens: async (lens, input, settings) =>
+        lensCall(open, added, lens, {
+          agent: agentFor(settings, LENS_DISALLOWED_TOOLS),
+          prompt: async () => lensPrompt(lens, input),
+        }),
+      retryLens: async (lens, retry, settings) =>
+        lensCall(open, added, lens, {
+          agent: agentFor(settings, [
+            "--resume",
+            retry.session,
+            ...LENS_DISALLOWED_TOOLS,
+          ]),
+          prompt: async () => resultRetryPrompt(LENS_TAG, retry),
+        }),
+      remove: () => removeLensCopies(open, copies),
+    },
+  };
+}
+
+/**
+ * Removes each lens copy, then prunes the worktrees git still lists. Throws
+ * if one can't be removed, since the sandbox is then broken.
+ */
+async function removeLensCopies(
+  open: OpenSandbox,
+  copies: ReadonlyMap<Lens, string>,
+): Promise<void> {
+  for (const copy of copies.values()) {
+    await mustExec(
+      open.sandbox,
+      `git worktree remove --force ${singleQuoted(copy)}`,
+      "remove a lens copy",
+    );
+  }
+  await mustExec(open.sandbox, "git worktree prune", "prune the lens copies");
+}
+
+/**
+ * Runs a lens's agent call in its copy, and reads its structured result
+ * (ADR 0005). It claims its number in the sandbox's sequence before anything
+ * else, so lenses started together are numbered in the order they started.
+ *
+ * Lenses get no bring-back run, since none of their commits may reach the
+ * story. Instead, after each call, `afterLensCall` saves what the lens left
+ * in its copy and checks the story.
+ */
+async function lensCall(
+  open: OpenSandbox,
+  { base, copies }: OpenCopies,
+  lens: Lens,
+  {
+    agent,
+    prompt,
+  }: {
+    readonly agent: AgentProvider;
+    readonly prompt: () => Promise<string>;
+  },
+): Promise<AgentCall<LensResult>> {
+  const copy = copies.get(lens);
+  if (copy === undefined) {
+    throw new Error(`drain added no lens copy for the ${lens} lens.`);
+  }
+  open.runs += 1;
+  const call = `${open.runs}-${lens}`;
+  const ran = await runAgent(open, {
+    call,
+    agent,
+    wrap: (watched) => asAgentCall(inLensCopy(copy, watched)),
+    prompt: await prompt(),
+    name: lens,
+    after: (end) => afterLensCall(open, { call, copy, base }, end),
+  });
+  return withFigures(open, ran, (end) => {
+    const outcome = outcomeOf(end, LENS_TAG, LENS_RESULT_SCHEMA);
+    return outcome.kind === "returned"
+      ? { ...outcome, result: lensResultFrom(lens, outcome.result, copy) }
+      : outcome;
+  });
+}
+
+/**
+ * After a lens's call: saves what it left in its copy as
+ * `<call>.leftovers.patch`, which resets the copy, then runs the story checks
+ * (ADR 0004). A copy whose leftovers can't be saved makes the call `failed`.
+ * A story check that fails makes it `out-of-step`, and saves the sandbox's
+ * commits, as after any other call.
+ */
+async function afterLensCall(
+  open: OpenSandbox,
+  inCopy: {
+    readonly call: string;
+    readonly copy: string;
+    readonly base: string;
+  },
+  end: CallEnd,
+): Promise<{ readonly end: CallEnd; readonly leftovers?: string }> {
+  let outcome = end;
+  const collected = await collectLensLeftovers(open, inCopy);
+  const left =
+    collected.kind === "collected" && collected.file !== undefined
+      ? { leftovers: collected.file }
+      : {};
+  if (collected.kind === "failed" && outcome.kind !== "out-of-step") {
+    outcome = { kind: "failed", reason: collected.reason };
+  }
+  if (outcome.kind !== "out-of-step") {
+    const broken = await storyCheck(open, end);
+    if (broken !== undefined) outcome = { kind: "out-of-step", reason: broken };
+  }
+  if (outcome.kind === "out-of-step") {
+    const saved = await saveSandboxCommits(open, inCopy.call);
+    return {
+      end: { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` },
+      ...left,
+    };
+  }
+  return { end: outcome, ...left };
+}
+
+/**
+ * Saves what a lens left in its copy, committed or not, as one binary patch
+ * from the copy's base, in `<call>.leftovers.patch` in the story run's logs,
+ * then resets the copy to its base. A separate command does it after the
+ * call, since one the call kills could skip what follows it.
+ */
+async function collectLensLeftovers(
+  open: OpenSandbox,
+  {
+    call,
+    copy,
+    base,
+  }: { readonly call: string; readonly copy: string; readonly base: string },
+): Promise<
+  | { readonly kind: "collected"; readonly file?: string }
+  | { readonly kind: "failed"; readonly reason: string }
+> {
+  const { stdout, stderr, exitCode } = await open.sandbox.exec(
+    lensLeftoversCommand(base),
+    { cwd: copy },
+  );
+  if (exitCode !== 0) {
+    return {
+      kind: "failed",
+      reason: `drain couldn't save what the lens left in its copy: ${oneLine(stderr)}`,
+    };
+  }
+  const patch = Buffer.from(stdout, "base64");
+  if (patch.length === 0) return { kind: "collected" };
+  const file = `${call}.leftovers.patch`;
+  await mkdir(open.logs, { recursive: true });
+  await writeFile(path.join(open.logs, file), patch);
+  return { kind: "collected", file };
+}
+
+/**
+ * Prints, in base64, a binary patch of all a lens copy holds that its base
+ * doesn't, commits and uncommitted files alike, and resets the copy to its
+ * base. It prints nothing for a copy at its base with nothing changed. The
+ * patch goes through the copy's own git dir, so lenses never share it.
+ */
+function lensLeftoversCommand(base: string): string {
+  return `drain_head="$(git rev-parse HEAD)" || exit 1
+drain_changes="$(git status --porcelain)" || exit 1
+if [ "$drain_head" = "${base}" ] && [ -z "$drain_changes" ]; then exit 0; fi
+drain_patch="$(git rev-parse --absolute-git-dir)/${LEFTOVERS_FILE}" || exit 1
+git add -A &&
+  git diff --cached --binary ${base} > "$drain_patch" &&
+  git reset -q --hard ${base} &&
+  git clean -fdq || exit 1
+base64 < "$drain_patch"
+drain_status=$?
+rm -f "$drain_patch"
+exit "$drain_status"`;
+}
+
+/**
+ * The story checks after a lens's call (ADR 0004), which say why the story
+ * is out of step, if it is: sandcastle brought none of the call's commits to
+ * the story branch, the tree check passes, and the story's clone is clean.
+ */
+async function storyCheck(
+  open: OpenSandbox,
+  end: CallEnd,
+): Promise<string | undefined> {
+  const commits = end.kind === "ran" ? end.run.commits.length : 0;
+  if (commits > 0) {
+    return `sandcastle brought ${commits === 1 ? "a commit" : `${commits} commits`} from its run to the story branch`;
+  }
+  const difference = await treeCheck(open);
+  if (difference !== undefined) return difference;
+  const status = await mustExec(
+    open.sandbox,
+    "git --no-optional-locks status --porcelain",
+    "read the status of the story's clone",
+  );
+  const paths = status
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => line.slice(3));
+  if (paths.length === 0) return undefined;
+  const named = paths.slice(0, PATHS_NAMED).join(", ");
+  const more =
+    paths.length > PATHS_NAMED ? ` and ${paths.length - PATHS_NAMED} more` : "";
+  return `it changed the story's clone: ${named}${more}`;
 }
 
 /**
@@ -664,24 +969,25 @@ async function hostTree(
 
 /**
  * Saves the sandbox's commits since it opened, as a `git format-patch`
- * series in this file in the story run's logs. Returns a sentence that names
- * the file relative to the target repo, or says there were no commits.
+ * series in `<call>.sandbox-commits.patch` in the story run's logs. Returns
+ * a sentence that names the file relative to the target repo, or says there
+ * were no commits.
  */
 async function saveSandboxCommits(
   open: OpenSandbox,
-  file: string,
+  call: string,
 ): Promise<string> {
   const series = Buffer.from(
     await mustExec(
       open.sandbox,
-      saveCommitsCommand(open.openingHead),
+      saveCommitsCommand(open.openingHead, call),
       "save the commits",
     ),
     "base64",
   );
   if (series.length === 0) return "The sandbox made no commits since it opened";
   await mkdir(open.logs, { recursive: true });
-  const saved = path.join(open.logs, file);
+  const saved = path.join(open.logs, `${call}.sandbox-commits.patch`);
   await writeFile(saved, series);
   return `The sandbox's commits since it opened are in ${path.relative(open.root, saved)}`;
 }
@@ -689,11 +995,12 @@ async function saveSandboxCommits(
 /**
  * Prints the sandbox's commits since `from`, as a `git format-patch` series,
  * in base64. The series goes to a file in the git dir first, since a pipe
- * would hide format-patch's exit status.
+ * would hide format-patch's exit status. The file is the call's own, since
+ * lenses' calls end at once.
  */
-function saveCommitsCommand(from: string): string {
+function saveCommitsCommand(from: string, call: string): string {
   return `drain_git_dir="$(git rev-parse --absolute-git-dir)" || exit 1
-drain_series="$drain_git_dir/drain-sandbox-commits.patch"
+drain_series="$drain_git_dir/drain-sandbox-commits-${call}.patch"
 if ! git format-patch --stdout ${from}..HEAD > "$drain_series"; then rm -f "$drain_series"; exit 1; fi
 base64 < "$drain_series"
 drain_status=$?

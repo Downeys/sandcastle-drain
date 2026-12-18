@@ -1,10 +1,12 @@
 import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
+import type { Lens } from "../../../../domain/lens/lens.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
 import type { CheckRunner } from "../../check-runner/check-runner.ts";
 import type { FixerInput } from "./fixer-input.ts";
 import type { FixerResume } from "./fixer-resume.ts";
 import type { ImplementerInput } from "./implementer-input.ts";
+import type { LensCopiesAddition } from "./lens-copies-addition.ts";
 import type { ResultRetry } from "./result-retry.ts";
 
 /**
@@ -53,6 +55,14 @@ export type StorySandbox = {
     resume: FixerResume,
     settings: StepSettings,
   ) => Promise<AgentCall<null>>;
+  /**
+   * Adds a lens copy (GLOSSARY.md) for each of these lenses, cut from the
+   * sandbox's `HEAD`, for one review round. If one can't be added, none are
+   * left. The caller removes the copies it added.
+   */
+  readonly addLensCopies: (
+    lenses: readonly Lens[],
+  ) => Promise<LensCopiesAddition>;
   /**
    * Runs the target repo's setup and checks in the sandbox. Its check runs
    * and the agent calls are numbered in one sequence, in their logs and
