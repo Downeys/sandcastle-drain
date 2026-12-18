@@ -30,6 +30,8 @@ export async function createTestSandboxProvider(options: {
   const { root, stubBinDir, onExec } = options;
   const shell = await hostShell();
   await mkdir(path.join(root, "home"), { recursive: true });
+  // Every story's sandbox shares one HOME, and so one global git config.
+  const oneAtATime = queue();
 
   return {
     root,
@@ -45,9 +47,33 @@ export async function createTestSandboxProvider(options: {
             root,
             story,
             stubBinDir,
+            oneAtATime,
             ...(onExec === undefined ? {} : { onExec }),
           }),
       }),
+  };
+}
+
+/**
+ * How sandcastle 0.19 starts each command that sets the global git config,
+ * which it runs before every agent call. Git refuses to set it while another
+ * command holds its lock, so agent calls that run in parallel collide.
+ * Stage 3's provider runs these one at a time with `flock` (ADR 0003). Git
+ * for Windows has no `flock`, so this provider queues them instead. A
+ * sandcastle upgrade that words them otherwise brings the collisions back.
+ */
+const GLOBAL_GIT_CONFIG = "git config --global ";
+
+/** Runs the tasks it's given one at a time, in the order it's given them. */
+type Queue = <T>(task: () => Promise<T>) => Promise<T>;
+
+function queue(): Queue {
+  let last: Promise<unknown> = Promise.resolve();
+  return (task) => {
+    const next = last.then(task);
+    // A task that fails doesn't hold up the ones after it.
+    last = next.catch(() => {});
+    return next;
   };
 }
 
@@ -56,9 +82,11 @@ async function openStory(options: {
   readonly root: string;
   readonly story: string;
   readonly stubBinDir: string;
+  /** Runs the commands that set the global git config, for every story. */
+  readonly oneAtATime: Queue;
   readonly onExec?: (command: string) => void;
 }): Promise<IsolatedSandboxHandle> {
-  const { shell, root, story, stubBinDir, onExec } = options;
+  const { shell, root, story, stubBinDir, oneAtATime, onExec } = options;
   const storyDir = path.join(root, "s", story);
   const claudeDir = path.join(storyDir, "claude");
   await mkdir(claudeDir, { recursive: true });
@@ -86,7 +114,7 @@ async function openStory(options: {
     worktreePath: forwardSlashes(path.join(storyDir, "repo")),
     exec: async (command, execOptions) => {
       onExec?.(command);
-      return run(command, {
+      const runOptions: RunOptions = {
         ...(execOptions?.cwd === undefined
           ? {}
           : { cwd: await toHostPath(execOptions.cwd) }),
@@ -96,7 +124,10 @@ async function openStory(options: {
         ...(execOptions?.stdin === undefined
           ? {}
           : { stdin: execOptions.stdin }),
-      });
+      };
+      return command.startsWith(GLOBAL_GIT_CONFIG)
+        ? oneAtATime(() => run(command, runOptions))
+        : run(command, runOptions);
     },
     copyIn: async (hostPath, sandboxPath) => {
       const target = await toHostPath(sandboxPath);

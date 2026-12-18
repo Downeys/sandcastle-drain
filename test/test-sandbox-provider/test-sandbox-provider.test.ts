@@ -296,6 +296,41 @@ test(
 );
 
 test(
+  "commands that set the global git config run one at a time, across every story's sandbox, as stage 3's provider runs them",
+  async () => {
+    // Parallel agent calls each have sandcastle set the global git config,
+    // which git refuses while another command holds its lock.
+    const repo = await createScratchRepo();
+    const stub = await installStubClaude({ calls: [] });
+    const provider = await createTestSandboxProvider({
+      root: await tempFolder("drain-root-"),
+      stubBinDir: stub.binDir,
+    });
+    const open = (story: string) =>
+      createSandbox({
+        branch: `story/walking-skeleton/${story}`,
+        baseBranch: "main",
+        cwd: repo.path,
+        sandbox: provider.forStory(story),
+      });
+    const sandboxes = [await open("first"), await open("second")];
+    onTestFinished(async () => {
+      await Promise.all(sandboxes.map((sandbox) => sandbox.close()));
+    });
+    // A command that fails if another holds the lock folder while it runs.
+    const lock = shellQuote(forwardSlashes(path.join(provider.root, "lock")));
+    const command = `git config --global --add safe.directory x; mkdir ${lock} || exit 9; sleep 0.2; rmdir ${lock}`;
+
+    const runs = await Promise.all(
+      [...sandboxes, ...sandboxes].map((sandbox) => sandbox.exec(command)),
+    );
+
+    expect(runs.map(({ exitCode }) => exitCode)).toEqual([0, 0, 0, 0]);
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
   "every flag claudeCode() builds reaches the stub through the sandbox as it was given",
   async () => {
     const resumed = "2c4e6a8b-0d1f-4a3b-8c5d-7e9f1a3b5c7d";

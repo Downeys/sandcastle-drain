@@ -21,7 +21,10 @@ const DRAIN_CLI = path.join(import.meta.dirname, "drain-cli.ts");
 // Windows' sh, which is slow to start.
 const DRAIN_TIMEOUT = 120_000;
 
-/** Text of each story's own, which its implementer's prompt holds and no other's does. */
+/**
+ * Text of each story's own, which the prompts of its own agent calls hold and
+ * no other story's do. A scripted call matches it with its step's role line.
+ */
 const LEDGER_TEXT = "Every agent call appends a line to ledger.txt.";
 const REPORT_TEXT = "The report sums up the ledger's lines per story.";
 const TOTAL_TEXT = "The total adds up each story's tokens.";
@@ -83,6 +86,9 @@ const CHECKS = [
 const RETRY_TEXT =
   "Your previous response did not produce valid structured output.";
 
+/** Text that every implementer's prompt holds. */
+const IMPLEMENTER_TEXT = "You are the implementer";
+
 /** Text that the fixer's first prompt holds. */
 const FIXER_TEXT = "You are the fixer";
 
@@ -137,7 +143,7 @@ test(
     const stub = await installStubClaude({
       calls: [
         {
-          promptContains: LEDGER_TEXT,
+          promptContains: [IMPLEMENTER_TEXT, LEDGER_TEXT],
           commits: [
             {
               message: "feat(ledger): record every agent call",
@@ -211,7 +217,7 @@ test(
           },
         },
         {
-          promptContains: REPORT_TEXT,
+          promptContains: [IMPLEMENTER_TEXT, REPORT_TEXT],
           stream: [
             {
               text: result({

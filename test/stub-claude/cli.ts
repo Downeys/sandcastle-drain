@@ -80,7 +80,7 @@ async function answer(): Promise<number> {
   );
 }
 
-/** The scripted calls whose text the prompt contains, as often as they expect. */
+/** The scripted calls whose texts the prompt contains, as often as they expect. */
 function answeringCalls(
   script: Script,
   prompt: string,
@@ -88,10 +88,17 @@ function answeringCalls(
 ): ScriptedCall[] {
   return script.calls.filter(
     (call) =>
-      prompt.includes(call.promptContains) &&
-      earlier.filter((each) => each.includes(call.promptContains)).length ===
+      holdsAll(prompt, call) &&
+      earlier.filter((each) => holdsAll(each, call)).length ===
         (call.matchesBefore ?? 0),
   );
+}
+
+/** Whether a prompt contains every one of a scripted call's texts. */
+function holdsAll(prompt: string, { promptContains }: ScriptedCall): boolean {
+  const texts =
+    typeof promptContains === "string" ? [promptContains] : promptContains;
+  return texts.every((text) => prompt.includes(text));
 }
 
 /** The prompts of the invocations numbered before this one. */

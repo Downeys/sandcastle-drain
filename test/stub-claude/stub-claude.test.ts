@@ -154,6 +154,39 @@ test("each call gets the scripted answer for its text and for how many earlier c
   expect(answers).toEqual(["first story", "fixed", "second story"]);
 });
 
+test("a scripted call with several texts answers only a prompt that holds every one, and counts only the earlier prompts that held every one", async () => {
+  const stub = await installStubClaude({
+    calls: [
+      {
+        promptContains: ["You are the implementer", "story one"],
+        result: { result: "implemented" },
+      },
+      {
+        promptContains: ["You are the implementer", "story one"],
+        matchesBefore: 1,
+        result: { result: "implemented again" },
+      },
+      {
+        promptContains: ["You are a lens", "story one"],
+        result: { result: "reviewed" },
+      },
+    ],
+  });
+  const cwd = (await createScratchRepo()).path;
+
+  const answers: unknown[] = [];
+  for (const prompt of [
+    "You are the implementer of story one.",
+    "You are a lens on story one.",
+    "You are the implementer of story one, once more.",
+  ]) {
+    const { events } = await runStub({ stub, cwd, prompt });
+    answers.push(events.at(-1)?.["result"]);
+  }
+
+  expect(answers).toEqual(["implemented", "reviewed", "implemented again"]);
+});
+
 test("a call that no scripted call answers fails, says so, and is still recorded", async () => {
   const { stub, exitCode, stderr, events } = await runStub({
     script: { calls: [{ promptContains: "Implement the story" }] },
@@ -183,7 +216,7 @@ test("a call that two scripted calls answer fails and says so", async () => {
   }).toEqual({ exitCode: 1, events: [], stderr: true });
 });
 
-test("the stub takes every flag sandcastle's claudeCode() can build", async () => {
+test("the stub takes every flag sandcastle's claudeCode() can build, and the --disallowedTools drain adds for a lens", async () => {
   const { exitCode, stderr } = await runStub({
     script: { calls: [{ promptContains: "Implement the story" }] },
     prompt: "Implement the story.",
@@ -208,6 +241,8 @@ test("the stub takes every flag sandcastle's claudeCode() can build", async () =
       "--fork-session",
       "--settings",
       '{"cleanupPeriodDays":30}',
+      "--disallowedTools",
+      "Edit,Write,NotebookEdit",
     ],
   });
 
@@ -217,8 +252,8 @@ test("the stub takes every flag sandcastle's claudeCode() can build", async () =
 test.each([
   {
     wrong: "an unknown flag",
-    args: [...CLAUDE_ARGS, "--disallowedTools", "Bash"],
-    named: "--disallowedTools",
+    args: [...CLAUDE_ARGS, "--allowedTools", "Bash"],
+    named: "--allowedTools",
   },
   {
     wrong: "a stray argument",
