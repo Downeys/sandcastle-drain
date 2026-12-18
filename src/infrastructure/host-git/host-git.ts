@@ -6,9 +6,34 @@ import type { BranchMerge } from "../../application/contracts/git/types/branch-m
 import type { BranchRename } from "../../application/contracts/git/types/branch-rename.ts";
 import type { BranchSquash } from "../../application/contracts/git/types/branch-squash.ts";
 import type { LandedStory } from "../../application/contracts/git/types/landed-story.ts";
+import type { Changes } from "../../domain/changes/changes.ts";
+import type { ChangedFile } from "../../domain/changes/types/changed-file.ts";
 import type { SquashCommit } from "../../domain/squash-commit/squash-commit.ts";
 
 const run = promisify(execFile);
+
+/**
+ * The most a git command may print, in bytes. A branch's patch can be large,
+ * such as one that changed a lockfile, and this stays well under the most a
+ * JavaScript string holds.
+ */
+const MAX_OUTPUT = 256 * 1024 * 1024;
+
+/**
+ * A `git diff` that gives the same files whatever the user's config says: no
+ * colour, external diff, text conversion or renames, every path from the
+ * repo's root, and paths as they are.
+ */
+const DIFF = [
+  "-c",
+  "core.quotePath=false",
+  "diff",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-renames",
+  "--no-relative",
+];
 
 /**
  * The trailer that ends a squash commit's message and names its story, so a
@@ -124,6 +149,44 @@ export class HostGit implements Git {
         const [story = ""] = trailer.split("\n");
         return story === "" ? [] : [{ story, summary: summaryOf(message) }];
       });
+  };
+
+  readonly changes = async (branch: string, base: string): Promise<Changes> => {
+    const head = await this.#tipOf(`refs/heads/${branch}`);
+    const baseTip = await this.#tipOf(`refs/heads/${base}`);
+    const from = (await this.#git("merge-base", head, baseTip)).trim();
+    // Both diffs list the same files in the same order, so each count pairs
+    // with its file's patch by index. The patch's prefixes are git's
+    // defaults, whatever diff.noprefix and diff.mnemonicPrefix say.
+    const counts = (
+      await this.#git(...DIFF, "-z", "--numstat", from, head, "--")
+    )
+      .split("\0")
+      .filter(Boolean);
+    const patches = (
+      await this.#git(
+        ...DIFF,
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        from,
+        head,
+        "--",
+      )
+    )
+      .split(/^(?=diff --git )/mu)
+      .filter(Boolean);
+    if (patches.length !== counts.length) {
+      throw new Error(
+        `git diff gave ${counts.length} files' counts but ${patches.length} files' patches from ${from} to ${head}.`,
+      );
+    }
+    return {
+      base: from,
+      head,
+      files: counts.map((count, index) =>
+        changedFile(count, patches[index] ?? ""),
+      ),
+    };
   };
 
   /**
@@ -273,7 +336,10 @@ export class HostGit implements Git {
   }
 
   async #git(...args: string[]): Promise<string> {
-    const { stdout } = await run("git", args, { cwd: this.#root });
+    const { stdout } = await run("git", args, {
+      cwd: this.#root,
+      maxBuffer: MAX_OUTPUT,
+    });
     return stdout;
   }
 
@@ -288,6 +354,23 @@ export class HostGit implements Git {
 
 function exitCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
+}
+
+/**
+ * A file's change from its `--numstat -z` record, `<added>\t<deleted>\t<path>`,
+ * where git counts a binary file's lines as `-`, and its patch.
+ */
+function changedFile(count: string, diff: string): ChangedFile {
+  const [added = "", deleted = "", ...path] = count.split("\t");
+  const file = path.join("\t");
+  if (added === "-") return { kind: "binary", path: file, diff };
+  return {
+    kind: "text",
+    path: file,
+    added: Number(added),
+    deleted: Number(deleted),
+    diff,
+  };
 }
 
 /**

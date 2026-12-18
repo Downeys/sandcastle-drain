@@ -174,6 +174,10 @@ _Avoid_: error signature, hash
 Every applicable lens reviewing a story's changes once.
 _Avoid_: pass, iteration
 
+**Changes**:
+What a branch holds that the branch it was cut from doesn't, file by file: a story branch against its feature branch, or, for the feature review, the feature branch against `main`.
+_Avoid_: diff (for the concept), changeset, delta
+
 **Re-review**:
 A review round after the first, limited to what changed since the previous round.
 _Avoid_: second pass, follow-up review

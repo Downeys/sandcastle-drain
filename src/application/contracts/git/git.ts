@@ -1,3 +1,4 @@
+import type { Changes } from "../../../domain/changes/changes.ts";
 import type { SquashCommit } from "../../../domain/squash-commit/squash-commit.ts";
 import type { BranchCreation } from "./types/branch-creation.ts";
 import type { BranchMerge } from "./types/branch-merge.ts";
@@ -43,4 +44,10 @@ export type Git = {
     branch: string,
     base: string,
   ) => Promise<readonly LandedStory[]>;
+  /**
+   * The changes on the local branch `branch` since it left the local branch
+   * `base`: from their merge-base to `branch`'s tip, as `git diff
+   * base...branch` gives them. Both must exist.
+   */
+  readonly changes: (branch: string, base: string) => Promise<Changes>;
 };

@@ -1,3 +1,5 @@
+import type { Changes } from "../../../../domain/changes/changes.ts";
+import type { ChangedFile } from "../../../../domain/changes/types/changed-file.ts";
 import type { SquashCommit } from "../../../../domain/squash-commit/squash-commit.ts";
 import type { Git } from "../git.ts";
 import type { BranchCreation } from "../types/branch-creation.ts";
@@ -137,21 +139,39 @@ export class FakeGit implements Git {
     return landed.toReversed();
   };
 
+  readonly changes = async (branch: string, base: string): Promise<Changes> => {
+    const head = this.#tipOf(branch);
+    const from = this.#mergeBase(head, this.#tipOf(base));
+    const was = this.#commitOf(from).files;
+    const now = this.#commitOf(head).files;
+    const paths = new Set([...Object.keys(was), ...Object.keys(now)]);
+    return {
+      base: from,
+      head,
+      files: [...paths]
+        .toSorted()
+        .filter((file) => was[file] !== now[file])
+        .map((file) => changedFile(file, was[file], now[file])),
+    };
+  };
+
   /**
    * Commits these files on top of a branch, after cutting the branch from the
-   * base branch if it's missing. Returns the new commit.
+   * base branch if it's missing, and deletes each file given as null. Returns
+   * the new commit.
    */
   readonly commit = (
     branch: string,
-    files: Readonly<Record<string, string>>,
+    files: Readonly<Record<string, string | null>>,
     message = `Change ${Object.keys(files).join(", ")}`,
   ): string => {
     const parent = this.#tips.get(branch) ?? this.#tipOf(this.#base);
-    const commit = this.#add({
-      parents: [parent],
-      files: { ...this.#commitOf(parent).files, ...files },
-      message,
-    });
+    const tree: Record<string, string> = { ...this.#commitOf(parent).files };
+    for (const [file, text] of Object.entries(files)) {
+      if (text === null) delete tree[file];
+      else tree[file] = text;
+    }
+    const commit = this.#add({ parents: [parent], files: tree, message });
     this.#tips.set(branch, commit);
     return commit;
   };
@@ -225,6 +245,58 @@ export class FakeGit implements Git {
 }
 
 type Files = Readonly<Record<string, string>>;
+
+/**
+ * A file as it was and as it is now, either missing, as git diffs it: the
+ * lines between the ones both texts start and end with, as `-` and then `+`
+ * lines. A text holds no binary file.
+ */
+function changedFile(
+  file: string,
+  was: string | undefined,
+  now: string | undefined,
+): ChangedFile {
+  const before = linesOf(was);
+  const after = linesOf(now);
+  let start = 0;
+  while (
+    start < before.length &&
+    start < after.length &&
+    before[start] === after[start]
+  ) {
+    start += 1;
+  }
+  let end = 0;
+  while (
+    end < before.length - start &&
+    end < after.length - start &&
+    before.at(-1 - end) === after.at(-1 - end)
+  ) {
+    end += 1;
+  }
+  const deleted = before.slice(start, before.length - end);
+  const added = after.slice(start, after.length - end);
+  const diff = [
+    `diff --git a/${file} b/${file}`,
+    was === undefined ? "--- /dev/null" : `--- a/${file}`,
+    now === undefined ? "+++ /dev/null" : `+++ b/${file}`,
+    ...deleted.map((line) => `-${line}`),
+    ...added.map((line) => `+${line}`),
+  ];
+  return {
+    kind: "text",
+    path: file,
+    added: added.length,
+    deleted: deleted.length,
+    diff: `${diff.join("\n")}\n`,
+  };
+}
+
+/** A text's lines, none for a missing file. */
+function linesOf(text: string | undefined): readonly string[] {
+  if (text === undefined || text === "") return [];
+  return text.replace(/\n$/u, "").split("\n");
+}
 
 /**
  * A three-way merge of whole files. Where git merges a file's lines, this
