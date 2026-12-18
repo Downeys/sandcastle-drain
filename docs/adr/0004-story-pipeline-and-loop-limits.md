@@ -115,6 +115,10 @@ Spike 5 ran a review round's four lenses at once on one story's sandbox.
 
   A story check that fails ends the call out of step, and drain saves the sandbox's commits, as after any other agent call. That catches a lens that writes into the clone through Bash, or moves the story branch from its copy.
 
+- **What a lens is told.** Its prompt holds the story with its acceptance criteria, the lens's focus, the story's changes, and the latest run of each full check, with its output cut to its last 20,000 characters, as the fixer's is.
+  - The changes give the story's base commit and every changed file with its counts. Then they give each file's whole diff, in the changes' order, while it fits in what is left of 100,000 characters. A diff that doesn't fit is skipped, never cut, and the next file is tried. Each skipped file is listed with the `git diff <base> HEAD -- '<file>'` command that prints it.
+  - The whole diff was rejected, because a lockfile can flood it, and so was a lens that runs git itself, which is less exact and easy to skim.
+  - The base is the merge-base from before the sandbox opened, so it has the same id on the host and in the sandbox. The story's own commits come back to the host through `git am`, so their ids differ.
 - **Why copies.** In spike 5, four lenses in the story's own clone collided:
   - When the first lens finished, its clean-tree wrapper discarded the other lenses' files (9 of 12, over three rounds) and saved them in its own patch.
   - A lens that committed through Bash put its commit on the story branch. The lenses' sync-backs overlapped on the host, and sandcastle reported "Patch application failed" two or three times a round.

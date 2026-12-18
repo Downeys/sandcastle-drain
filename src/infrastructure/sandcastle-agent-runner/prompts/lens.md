@@ -12,6 +12,18 @@ The story, with its acceptance criteria:
 
 {{focus}}
 
+## The changes
+
+{{changes}}
+
+Your working folder is a copy of the story's code, at the story's `HEAD`.
+
+## The full checks
+
+The latest run of each of this repository's full checks, on these changes:
+
+{{fullChecks}}
+
 ## How to work
 
 - Read the code with your tools. Read-only git commands, such as `git diff` and `git show`, are fine.

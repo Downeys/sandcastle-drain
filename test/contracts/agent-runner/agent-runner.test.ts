@@ -2512,6 +2512,36 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
   );
 
   test(
+    "a lens's prompt holds the story with its criteria, the lens's focus, the story's changes, and each full check's command and output",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          stream: [{ text: taggedLens(NOTHING_FOUND) }],
+        },
+      ]);
+
+      await review(runner, 1);
+
+      const prompt = await onlyPrompt(stub);
+      for (const text of [
+        LEDGER_STORY,
+        "Every agent call's time and tokens go in the ledger.",
+        "- Each agent call appends one line to the ledger.",
+        "Look for security problems in the changes",
+        `since its base commit, ${lensInput.changes.base}:\n\n- \`ledger.txt\`: +1 -0`,
+        "<diff>\ndiff --git a/ledger.txt b/ledger.txt\n--- /dev/null\n+++ b/ledger.txt\n+one line\n</diff>",
+        '<check name="tests">',
+        "<command>\nnpm test\n</command>",
+        "It passed. Its output:\n\n<output>\n1 passed\n</output>",
+      ]) {
+        expect(prompt).toContain(text);
+      }
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
     "runs every lens at once in one sandbox, numbered in the order they started",
     async () => {
       const { runner } = await sandcastleRunner(

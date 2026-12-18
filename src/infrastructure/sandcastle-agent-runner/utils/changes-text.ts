@@ -1,0 +1,63 @@
+import type { Changes } from "../../../domain/changes/changes.ts";
+import type { ChangedFile } from "../../../domain/changes/types/changed-file.ts";
+import { singleQuoted } from "./single-quoted.ts";
+
+/** How many characters of diffs a lens's prompt gives, at most. */
+const DIFF_BUDGET = 100_000;
+
+/**
+ * A story's changes, for a lens's prompt: its base commit and every changed
+ * file with its counts, then each file's whole diff, in the changes' order,
+ * while it fits in what is left of 100,000 characters. A diff that doesn't
+ * fit is skipped, never cut, and listed with the `git diff` command that
+ * prints it. So a lockfile can't crowd out the code.
+ */
+export function changesText({ base, files }: Changes): string {
+  if (files.length === 0) {
+    return `The story changed no files since its base commit, ${base}.`;
+  }
+  const given: string[] = [];
+  const skipped: string[] = [];
+  let left = DIFF_BUDGET;
+  for (const file of files) {
+    if (file.diff.length <= left) {
+      given.push(file.diff.endsWith("\n") ? file.diff : `${file.diff}\n`);
+      left -= file.diff.length;
+    } else {
+      skipped.push(file.path);
+    }
+  }
+  const parts = [
+    `The story changed these files since its base commit, ${base}:`,
+    files.map((file) => `- \`${file.path}\`: ${countsOf(file)}`).join("\n"),
+  ];
+  if (given.length > 0) {
+    parts.push(
+      `Their diffs, as \`git diff ${base} HEAD\` prints them:`,
+      `<diff>\n${given.join("")}</diff>`,
+    );
+  }
+  if (skipped.length > 0) {
+    parts.push(
+      "These diffs didn't fit in this prompt. Read each with its command:",
+      skipped
+        .map((path) => `- \`git diff ${base} HEAD -- ${singleQuoted(path)}\``)
+        .join("\n"),
+    );
+  }
+  return parts.join("\n\n");
+}
+
+/** A changed file's lines added and deleted, or that it's binary. */
+function countsOf(file: ChangedFile): string {
+  switch (file.kind) {
+    case "text":
+      return `+${file.added} -${file.deleted}`;
+    case "binary":
+      return "binary";
+    default:
+      throw new Error(
+        `A changed file of an unknown kind: ${JSON.stringify(file satisfies never)}`,
+      );
+  }
+}
