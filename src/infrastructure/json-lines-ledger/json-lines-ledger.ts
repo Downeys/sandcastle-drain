@@ -102,5 +102,6 @@ function agentCallInOrder(
     outcome: line.outcome,
     terminalReason: line.terminalReason,
     transcript: line.transcript,
+    leftovers: line.leftovers,
   };
 }

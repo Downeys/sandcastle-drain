@@ -1347,7 +1347,7 @@ describe("SandcastleAgentRunner, on a result retry", () => {
         { onExec: (command) => commands.push(command) },
       );
 
-      const { retry } = await implementAndRetry(runner, 1);
+      const { retry, leftovers } = await implementAndRetry(runner, 1);
 
       const patch = await readFile(
         path.join(logs, "ledger", "2-implementer.uncommitted.patch"),
@@ -1359,7 +1359,13 @@ describe("SandcastleAgentRunner, on a result retry", () => {
         firstLeftNothing: existsSync(
           path.join(logs, "ledger", "1-implementer.uncommitted.patch"),
         ),
-      }).toEqual({ retry: "returned", agentCalls: 2, firstLeftNothing: false });
+        leftovers,
+      }).toEqual({
+        retry: "returned",
+        agentCalls: 2,
+        firstLeftNothing: false,
+        leftovers: [undefined, "ledger/2-implementer.uncommitted.patch"],
+      });
       expect(patch).toContain("+Left by the retry.");
     },
     SANDBOX_TIMEOUT,
@@ -2386,6 +2392,8 @@ async function implementAndRetry(
   retry: AgentCallOutcome<ImplementerResult>;
   /** The session the retry reported, if any. */
   retrySession: string | undefined;
+  /** The patch of what each call left behind, if it left anything. */
+  leftovers: readonly (string | undefined)[];
 }> {
   const opening = await runner.openSandbox({
     id: "ledger",
@@ -2393,14 +2401,19 @@ async function implementAndRetry(
   });
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
-    const first = (await opening.sandbox.runImplementer(input, settings))
-      .outcome;
+    const call = await opening.sandbox.runImplementer(input, settings);
+    const first = call.outcome;
     if (first.kind !== "no-result") throw new Error(JSON.stringify(first));
     const retry = await opening.sandbox.retryImplementer(
       { session: first.session, problem: first.problem, retriesLeft },
       settings,
     );
-    return { first, retry: retry.outcome, retrySession: retry.session };
+    return {
+      first,
+      retry: retry.outcome,
+      retrySession: retry.session,
+      leftovers: [call.leftovers, retry.leftovers],
+    };
   } finally {
     await opening.sandbox.close();
   }

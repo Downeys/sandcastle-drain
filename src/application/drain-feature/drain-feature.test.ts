@@ -1937,7 +1937,7 @@ const IMPLEMENTER: StepSettings = {
   compactAt: 250_000,
 };
 
-test("records a line in the ledger for every agent call, result retries and failed calls included, with the drain, the story and the step's settings", async () => {
+test("records a line in the ledger for every agent call, result retries and failed calls included, with the drain, the story, the step's settings and what the call left behind", async () => {
   const ledger = new FakeLedger();
 
   await drain({
@@ -1950,7 +1950,10 @@ test("records a line in the ledger for every agent call, result retries and fail
     agentRunner: new FakeAgentRunner({
       ledger: {
         kind: "opens",
-        implementer: agentCall("ledger", 1, noResult({ kind: "missing" })),
+        implementer: {
+          ...agentCall("ledger", 1, noResult({ kind: "missing" })),
+          leftovers: "ledger/1-implementer.uncommitted.patch",
+        },
         retries: [
           agentCall("ledger", 2, noResult({ kind: "missing" }, 0)),
           agentCall("ledger", 3, done("Recorded every agent call.")),
@@ -1985,6 +1988,7 @@ test("records a line in the ledger for every agent call, result retries and fail
       outcome: "no-result",
       terminalReason: "completed",
       transcript: "ledger/1-implementer.transcript.jsonl",
+      leftovers: "ledger/1-implementer.uncommitted.patch",
     },
     {
       ...each,
@@ -1998,6 +2002,7 @@ test("records a line in the ledger for every agent call, result retries and fail
       outcome: "no-result",
       terminalReason: "completed",
       transcript: "ledger/2-implementer.transcript.jsonl",
+      leftovers: null,
     },
     {
       ...each,
@@ -2011,6 +2016,7 @@ test("records a line in the ledger for every agent call, result retries and fail
       outcome: "returned",
       terminalReason: "completed",
       transcript: "ledger/3-implementer.transcript.jsonl",
+      leftovers: null,
     },
     {
       ...each,
@@ -2024,6 +2030,7 @@ test("records a line in the ledger for every agent call, result retries and fail
       outcome: "failed",
       terminalReason: null,
       transcript: "report/1-implementer.transcript.jsonl",
+      leftovers: null,
     },
   ]);
 });

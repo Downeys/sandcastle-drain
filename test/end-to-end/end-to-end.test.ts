@@ -382,9 +382,10 @@ test(
     expect(leftovers).toContain("+Scratch work.");
 
     // The drain's ledger holds a line for each agent call the stub answered,
-    // with the stub's tokens, and each line points to its call's transcript.
-    // Between them are a line for each run of the full check, which points
-    // to its output.
+    // with the stub's tokens, and each line points to its call's transcript,
+    // and to the patch of what it left behind, if it left anything. Between
+    // them are a line for each run of the full check, which points to its
+    // output.
     const anyTime: unknown = expect.stringMatching(
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
     );
@@ -402,6 +403,7 @@ test(
       costBasis: "list",
       compactions: 0,
       terminalReason: "completed",
+      leftovers: null,
     };
     const checkRun = {
       kind: "check-run",
@@ -429,6 +431,7 @@ test(
         turns: 9,
         outcome: "no-result",
         transcript: "ledger/1-implementer.transcript.jsonl",
+        leftovers: "ledger/1-implementer.uncommitted.patch",
       },
       {
         ...each,

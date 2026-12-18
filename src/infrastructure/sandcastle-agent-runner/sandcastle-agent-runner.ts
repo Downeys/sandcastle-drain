@@ -380,6 +380,7 @@ async function callWithFigures<R>(
       : { terminalReason: result.terminalReason }),
     compactions: call.compactions,
     transcript: call.transcript,
+    ...(call.leftovers === undefined ? {} : { leftovers: call.leftovers }),
     ...(call.session === undefined ? {} : { session: call.session }),
   };
 }
@@ -480,6 +481,11 @@ async function runCall(
   readonly compactions: number;
   /** The call's transcript, as a POSIX path from the drain's folder. */
   readonly transcript: string;
+  /**
+   * The patch of what the call left uncommitted, as a POSIX path from the
+   * drain's folder, if it left anything.
+   */
+  readonly leftovers?: string;
 }> {
   open.runs += 1;
   const call = `${open.runs}-${step}`;
@@ -514,30 +520,37 @@ async function runCall(
     path.join(open.logs, transcript),
     lines.map((line) => `${line}\n`).join(""),
   );
+  const after = await afterCall(open, call, end);
   return {
-    end: await afterCall(open, call, end),
+    end: after.end,
     startedAt: started.toISOString(),
     durationMs: ended.getTime() - started.getTime(),
     ...(result === undefined ? {} : { result }),
     ...(session === undefined ? {} : { session }),
     compactions,
     transcript: `${open.story}/${transcript}`,
+    ...(after.leftovers === undefined
+      ? {}
+      : { leftovers: `${open.story}/${after.leftovers}` }),
   };
 }
 
 /**
  * Steps 1 to 4 of `runCall`, after the call itself: saves what it left
  * uncommitted, brings back a failed call's commits, and checks the host is
- * in step.
+ * in step. It gives back what the call came to, and the name of the patch of
+ * what the call left uncommitted, if it left anything. The bring-back run's
+ * patch isn't the call's.
  */
 async function afterCall(
   open: OpenSandbox,
   call: string,
   end: CallEnd,
-): Promise<CallEnd> {
+): Promise<{ readonly end: CallEnd; readonly leftovers?: string }> {
   let outcome = end;
   // Right away, before a later run can overwrite the patch.
-  await collectLeftovers(open, `${call}.uncommitted.patch`);
+  const leftovers = await collectLeftovers(open, `${call}.uncommitted.patch`);
+  const left = leftovers === undefined ? {} : { leftovers };
   if (outcome.kind === "failed" || outcome.kind === "ended-early") {
     const failure = await bringBack(open);
     // Files changed after the failed call's own clean-up, such as by a
@@ -558,9 +571,12 @@ async function afterCall(
       open,
       `${call}.sandbox-commits.patch`,
     );
-    return { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` };
+    return {
+      end: { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` },
+      ...left,
+    };
   }
-  return outcome;
+  return { end: outcome, ...left };
 }
 
 /**
@@ -718,13 +734,14 @@ async function mustExec(
 
 /**
  * Moves the patch that drain's clean-tree wrapper saved in the sandbox to
- * this file in the story run's logs, if the agent left anything uncommitted.
- * Throws if the sandbox can't hand it over.
+ * this file in the story run's logs, if the agent left anything uncommitted,
+ * and gives back the file's name then. Throws if the sandbox can't hand it
+ * over.
  */
 async function collectLeftovers(
   open: OpenSandbox,
   file: string,
-): Promise<void> {
+): Promise<string | undefined> {
   const patch = Buffer.from(
     await mustExec(
       open.sandbox,
@@ -733,9 +750,10 @@ async function collectLeftovers(
     ),
     "base64",
   );
-  if (patch.length === 0) return;
+  if (patch.length === 0) return undefined;
   await mkdir(open.logs, { recursive: true });
   await writeFile(path.join(open.logs, file), patch);
+  return file;
 }
 
 /**

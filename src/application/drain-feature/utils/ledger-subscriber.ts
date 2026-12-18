@@ -120,6 +120,7 @@ function agentCallLine(
     outcome: call.outcome.kind,
     terminalReason: call.terminalReason ?? null,
     transcript: call.transcript,
+    leftovers: call.leftovers ?? null,
   };
 }
 

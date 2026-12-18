@@ -227,7 +227,8 @@ Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and
   "compactions": 0,
   "outcome": "returned",
   "terminalReason": "completed",
-  "transcript": "ledger/1-implementer.transcript.jsonl"
+  "transcript": "ledger/1-implementer.transcript.jsonl",
+  "leftovers": "ledger/1-implementer.uncommitted.patch"
 }
 ```
 
@@ -235,6 +236,7 @@ Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and
 - `outcome` is what drain made of the agent call: `returned`, `no-result`, `failed`, `ended-early` or `out-of-step`. `terminalReason` is the reason Claude Code gave for stopping.
 - A figure drain couldn't read, such as the tokens of an agent call that was cut off, is `null`.
 - `transcript` is the path, in the drain's folder, of the agent call's raw stream.
+- `leftovers` is the path, in the drain's folder, of a patch of what the agent call left behind, or `null` if it left nothing: the files the implementer or the fixer didn't commit, or all that a lens changed in its lens copy.
 - `label` is the drain's experiment label, from `drain run --label <name>`, which `drain report` compares drains by.
 
 A check run's line, spread out the same way:

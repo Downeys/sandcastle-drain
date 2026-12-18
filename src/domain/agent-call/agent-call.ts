@@ -26,6 +26,12 @@ export type AgentCall<R> = {
    */
   readonly transcript: string;
   /**
+   * The patch of what the call left behind, as a POSIX path from the drain's
+   * folder, such as `ledger/1-implementer.uncommitted.patch`. Missing when it
+   * left nothing.
+   */
+  readonly leftovers?: string;
+  /**
    * The call's session (GLOSSARY.md), which a later agent call can resume.
    * Missing when the call's stream reported none.
    */
