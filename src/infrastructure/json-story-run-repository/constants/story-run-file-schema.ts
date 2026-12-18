@@ -1,5 +1,9 @@
 import * as z from "zod";
+import { CATEGORIES } from "../../../domain/category/constants/categories.ts";
+import { EVIDENCE_SOURCES } from "../../../domain/finding/constants/evidence-sources.ts";
+import type { Finding } from "../../../domain/finding/finding.ts";
 import type { ImplementerResult } from "../../../domain/implementer-result/implementer-result.ts";
+import { LENSES } from "../../../domain/lens/constants/lenses.ts";
 import type { StoryRun } from "../../../domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../../domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../../domain/story-run-outcome/story-run-outcome.ts";
@@ -33,6 +37,31 @@ const implementerResult = z
     ...result,
     ...(subject === null ? {} : { subject }),
   }));
+
+const finding = z
+  .object({
+    id: z.string(),
+    lens: z.enum(LENSES),
+    category: z.enum(CATEGORIES),
+    summary: z.string(),
+    file: z.string().nullable(),
+    lines: z.string().nullable(),
+    evidence: z
+      .object({ source: z.enum(EVIDENCE_SOURCES), quote: z.string() })
+      .nullable(),
+    suggestedFix: z.string(),
+  })
+  .transform(({ file, lines, evidence, ...rest }): Finding => ({
+    ...rest,
+    ...(file === null ? {} : { file }),
+    ...(lines === null ? {} : { lines }),
+    ...(evidence === null ? {} : { evidence }),
+  }));
+
+const lensResult = z.object({
+  findings: z.array(finding),
+  previous: z.array(z.object({ id: z.string(), resolved: z.boolean() })),
+});
 
 const commits = z.int().nonnegative();
 
@@ -108,6 +137,29 @@ const completedStep = z
       session: z.string().nullable(),
       outcome: agentCallOutcome(z.null()),
     }),
+    z.object({
+      step: z.literal("review-round"),
+      round: z.int().positive(),
+      head: z.string(),
+      sandboxHead: z.string(),
+      lenses: z.array(
+        z
+          .object({
+            lens: z.enum(LENSES),
+            session: z.string().nullable(),
+            outcome: agentCallOutcome(lensResult),
+          })
+          .transform(({ session, ...rest }) => ({
+            ...rest,
+            ...(session === null ? {} : { session }),
+          })),
+      ),
+      polisher: z.array(finding),
+      deferred: z.array(finding),
+      dropped: z.array(
+        z.object({ finding, because: z.enum(["no-evidence", "suggestion"]) }),
+      ),
+    }),
   ])
   .transform((step): CompletedStep => {
     switch (step.step) {
@@ -120,6 +172,8 @@ const completedStep = z
         const { fingerprint, ...rest } = step;
         return { ...rest, ...(fingerprint === null ? {} : { fingerprint }) };
       }
+      case "review-round":
+        return step;
       default:
         throw new Error(
           `A step of an unknown kind: ${JSON.stringify(step satisfies never)}`,

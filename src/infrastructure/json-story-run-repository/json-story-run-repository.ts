@@ -13,7 +13,9 @@ import * as z from "zod";
 import type { StoryRunRepository } from "../../application/contracts/story-run-repository/story-run-repository.ts";
 import type { StoryRunRead } from "../../application/contracts/story-run-repository/types/story-run-read.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { Finding } from "../../domain/finding/finding.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
+import type { LensResult } from "../../domain/lens-result/lens-result.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
@@ -241,6 +243,24 @@ function stepFile(step: CompletedStep): StoryRunFile["steps"][number] {
         session: step.session ?? null,
         outcome: agentCallOutcomeFile(step.outcome, () => null),
       };
+    case "review-round":
+      return {
+        step: step.step,
+        round: step.round,
+        head: step.head,
+        sandboxHead: step.sandboxHead,
+        lenses: step.lenses.map(({ lens, session, outcome }) => ({
+          lens,
+          session: session ?? null,
+          outcome: agentCallOutcomeFile(outcome, lensResultFile),
+        })),
+        polisher: step.polisher.map(findingFile),
+        deferred: step.deferred.map(findingFile),
+        dropped: step.dropped.map(({ finding, because }) => ({
+          finding: findingFile(finding),
+          because,
+        })),
+      };
     default:
       throw new Error(
         `A step of an unknown kind: ${JSON.stringify(step satisfies never)}`,
@@ -315,6 +335,32 @@ function implementerResultFile(result: ImplementerResult) {
     })),
     summary: result.summary,
     subject: result.subject ?? null,
+  };
+}
+
+/** A lens's result, as `fileOf` writes it. */
+function lensResultFile(result: LensResult) {
+  return {
+    findings: result.findings.map(findingFile),
+    previous: result.previous.map(({ id, resolved }) => ({ id, resolved })),
+  };
+}
+
+/** A finding, as `fileOf` writes it. */
+function findingFile(finding: Finding) {
+  const { evidence } = finding;
+  return {
+    id: finding.id,
+    lens: finding.lens,
+    category: finding.category,
+    summary: finding.summary,
+    file: finding.file ?? null,
+    lines: finding.lines ?? null,
+    evidence:
+      evidence === undefined
+        ? null
+        : { source: evidence.source, quote: evidence.quote },
+    suggestedFix: finding.suggestedFix,
   };
 }
 
