@@ -1,6 +1,6 @@
 ---
 title: Review a story with parallel lenses and triage their findings
-status: ready
+status: drained
 dependencies: [fix-loop]
 ---
 

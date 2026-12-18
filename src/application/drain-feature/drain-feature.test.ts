@@ -3,11 +3,15 @@ import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
+import type { Category } from "../../domain/category/category.ts";
 import type { Check } from "../../domain/check/check.ts";
 import type { Config } from "../../domain/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/config/constants/default-steps.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
+import type { Finding } from "../../domain/finding/finding.ts";
 import { LENSES } from "../../domain/lens/constants/lenses.ts";
+import type { Lens } from "../../domain/lens/lens.ts";
+import type { LensResult } from "../../domain/lens-result/lens-result.ts";
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
@@ -21,6 +25,17 @@ import { FakeStoryRunRepository } from "../contracts/story-run-repository/fakes/
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { drainFeature } from "./drain-feature.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
+
+// A test.each table below uses these as the file loads.
+
+/**
+ * The lenses that review a story under the fake config's defaults: all but
+ * UI/UX, which has no UI globs.
+ */
+const QUIET_LENSES = ["completeness", "conventions", "security"] as const;
+
+/** Any commit's id. */
+const anyCommit: unknown = expect.any(String);
 
 test("says drain has no sandbox yet, with the feature's ready stories in drain order and no others", async () => {
   const tracker = new FakeTracker([
@@ -235,7 +250,11 @@ test("runs the implementer's agent call, and each of its result retries, with th
         : [],
     ),
   ).toEqual([settings, settings, settings]);
-  expect(events.filter((event) => event.kind === "step-started")).toEqual([
+  expect(
+    events.filter(
+      (event) => event.kind === "step-started" && event.step === "implementer",
+    ),
+  ).toEqual([
     {
       kind: "step-started",
       story: { id: "ledger", title: "Story ledger" },
@@ -1025,7 +1044,13 @@ test("runs the config's setup in a story's sandbox once, before its implementer,
     agentRunner.calls
       .map(({ kind }) => kind)
       .filter((kind) => kind !== "check-ran"),
-  ).toEqual(["opened", "setup-ran", "implemented", "closed"]);
+  ).toEqual([
+    "opened",
+    "setup-ran",
+    "implemented",
+    ...quietReview("ledger", 3).calls,
+    "closed",
+  ]);
   expect(agentRunner.calls[1]).toEqual({
     kind: "setup-ran",
     story: "ledger",
@@ -1121,17 +1146,615 @@ test("runs every full check, in the config's order, after an implementer that's 
     agentRunner,
   });
 
-  expect(agentRunner.calls).toEqual([
-    { kind: "opened", story: "ledger", branch: "story/accounting/ledger" },
-    expect.objectContaining({ kind: "implemented" }),
-    { kind: "check-ran", story: "ledger", check: TYPES, tier: "full" },
-    { kind: "check-ran", story: "ledger", check: TESTS, tier: "full" },
+  expect(agentRunner.calls.map(callName)).toEqual([
+    "opened",
+    "implemented",
+    "full types",
+    "full tests",
+    ...quietReview("ledger", 4).calls,
+    "closed",
+  ]);
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+});
+
+test("reviews a story whose full checks pass with each lens that applies, in the config's order, each with its step settings, telling it the story, its changes and the latest full check runs", async () => {
+  const security: StepSettings = {
+    model: "claude-opus-5-5",
+    effort: "max",
+    maxTurns: 80,
+    compactAt: 200_000,
+  };
+  const git = new FakeGit();
+  const commits: { base?: string | undefined; head?: string } = {};
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(done("Recorded every agent call."), () => {
+      commits.base = git.tipOf("feature/accounting");
+      commits.head = git.commit("story/accounting/ledger", {
+        "ledger.txt": "one line\n",
+      });
+    }),
+  });
+
+  const result = await drain({
+    config: configWith({
+      lenses: ["security", "completeness"],
+      steps: {
+        ...DEFAULT_STEPS,
+        lenses: { ...DEFAULT_STEPS.lenses, security },
+      },
+    }),
+    git,
+    agentRunner,
+  });
+
+  const input = {
+    story: story(1, "ledger", "ready"),
+    changes: {
+      base: commits.base,
+      head: commits.head,
+      files: [
+        {
+          kind: "text",
+          path: "ledger.txt",
+          added: 1,
+          deleted: 0,
+          diff: "diff --git a/ledger.txt b/ledger.txt\n--- /dev/null\n+++ b/ledger.txt\n+one line\n",
+        },
+      ],
+    },
+    fullChecks: [
+      {
+        check: TESTS,
+        tier: "full",
+        startedAt: "2026-12-14T10:32:07.000Z",
+        durationMs: 1_000,
+        outcome: { kind: "passed" },
+        output: "",
+        log: "ledger/2-full-tests.log",
+      },
+    ],
+  };
+  expect(agentRunner.calls.slice(3)).toEqual([
+    {
+      kind: "lens-copies-added",
+      story: "ledger",
+      lenses: ["security", "completeness"],
+    },
+    {
+      kind: "lens-ran",
+      story: "ledger",
+      lens: "security",
+      input,
+      settings: security,
+    },
+    {
+      kind: "lens-ran",
+      story: "ledger",
+      lens: "completeness",
+      input,
+      settings: DEFAULT_STEPS.lenses.completeness,
+    },
+    { kind: "lens-copies-removed", story: "ledger" },
     { kind: "closed", story: "ledger" },
   ]);
   expect(result).toMatchObject({
     kind: "finished",
     storyRuns: [{ outcome: { kind: "drained" } }],
   });
+});
+
+test.each([
+  {
+    changed: "src/ui/button.tsx",
+    lenses: LENSES,
+    notApplicable: [],
+  },
+  {
+    changed: "ledger.txt",
+    lenses: QUIET_LENSES,
+    notApplicable: [{ lens: "ui-ux", because: "no-ui-file-changed" }],
+  },
+])(
+  "reviews a story that changed $changed with the UI/UX lens only when a changed file matches one of the UI globs, and says which lenses don't apply",
+  async ({ changed, lenses, notApplicable }) => {
+    const git = new FakeGit();
+    const agentRunner = new FakeAgentRunner({
+      ledger: opens(done("Recorded every agent call."), () => {
+        git.commit("story/accounting/ledger", { [changed]: "1\n" });
+      }),
+    });
+    const events: DrainFeatureEvent[] = [];
+
+    await drain(
+      { config: configWith({ uiFiles: ["src/ui/**"] }), git, agentRunner },
+      (event) => events.push(event),
+    );
+
+    expect({
+      added: agentRunner.calls.find(({ kind }) => kind === "lens-copies-added"),
+      started: events.find(({ kind }) => kind === "review-round-started"),
+    }).toEqual({
+      added: { kind: "lens-copies-added", story: "ledger", lenses },
+      started: {
+        kind: "review-round-started",
+        story: { id: "ledger", title: "Story ledger" },
+        round: 1,
+        lenses,
+        notApplicable,
+      },
+    });
+  },
+);
+
+test("drains a story whose lenses report only findings that triage defers or drops, and saves its review round with each finding where triage routed it", async () => {
+  const git = new FakeGit();
+  const storyRuns = new FakeStoryRunRepository();
+  let head: string | undefined;
+  // README.md is no file the story changed.
+  const design = finding("completeness", 1, "design", { file: "README.md" });
+  const suggestion = finding("completeness", 2, "suggestion");
+  const performance = finding("conventions", 1, "performance");
+  const unproven = finding("conventions", 2, "convention", { proven: false });
+  const accessibility = finding("security", 1, "accessibility");
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), () => {
+        head = git.commit("story/accounting/ledger", {
+          "ledger.txt": "one line\n",
+        });
+      }),
+      lenses: {
+        completeness: [found(design, suggestion)],
+        conventions: [found(performance, unproven)],
+        security: [found(accessibility)],
+      },
+    },
+  });
+
+  const result = await drain({ git, agentRunner, storyRuns });
+
+  expect(storyRuns.saves.at(-1)?.steps.at(-1)).toStrictEqual({
+    step: "review-round",
+    round: 1,
+    head,
+    sandboxHead: "sandbox-head-ledger",
+    lenses: [
+      {
+        lens: "completeness",
+        outcome: found(design, suggestion),
+        session: "lens-session-ledger-completeness",
+      },
+      {
+        lens: "conventions",
+        outcome: found(performance, unproven),
+        session: "lens-session-ledger-conventions",
+      },
+      {
+        lens: "security",
+        outcome: found(accessibility),
+        session: "lens-session-ledger-security",
+      },
+    ],
+    polisher: [],
+    deferred: [design, performance, accessibility],
+    dropped: [
+      { finding: suggestion, because: "suggestion" },
+      { finding: unproven, because: "no-evidence" },
+    ],
+  });
+  expect(result).toMatchObject({
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+});
+
+test.each<[Category, string]>([
+  ["acceptance gap", "README.md"],
+  ["defect", "README.md"],
+  ["security", "README.md"],
+  ["convention", "README.md"],
+  ["test gap", "README.md"],
+  ["design", "ledger.txt"],
+])(
+  "a story whose review round routes a finding of category %s in %s to the polisher needs a human, until drain has a polisher, and lands nothing",
+  async (category, file) => {
+    const git = new FakeGit();
+    const agentRunner = new FakeAgentRunner({
+      ledger: {
+        ...opens(done("Recorded every agent call."), () => {
+          git.commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+        }),
+        lenses: {
+          security: [found(finding("security", 1, category, { file }))],
+        },
+      },
+    });
+
+    const result = await drain({ git, agentRunner });
+
+    expect(result).toMatchObject({
+      storyRuns: [
+        {
+          outcome: {
+            kind: "needs-human",
+            reason: `its review round routed 1 finding to the polisher, which drain can't run yet: security-1 (${category})`,
+          },
+        },
+      ],
+    });
+    expect(git.tipOf("feature/accounting")).toBe(git.tipOf("main"));
+  },
+);
+
+test("names each finding routed to the polisher, in the config's order of the lenses", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      lenses: {
+        completeness: [found(finding("completeness", 1, "acceptance gap"))],
+        security: [
+          found(
+            finding("security", 1, "security"),
+            finding("security", 2, "defect"),
+          ),
+        ],
+      },
+    },
+  });
+
+  const result = await drain({ agentRunner });
+
+  expect(result).toMatchObject({
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "its review round routed 3 findings to the polisher, which drain can't run yet: completeness-1 (acceptance gap), security-1 (security) and security-2 (defect)",
+        },
+      },
+    ],
+  });
+});
+
+test.each<{
+  name: string;
+  calls: readonly AgentCallOutcome<LensResult>[];
+  reason: string;
+}>([
+  {
+    name: "failed",
+    calls: [{ kind: "failed", reason: "claude-code exited with code 1" }],
+    reason:
+      "the security lens's agent call failed: claude-code exited with code 1",
+  },
+  {
+    name: "ended early",
+    calls: [{ kind: "ended-early", terminalReason: "max_turns" }],
+    reason:
+      "the security lens's agent call ended early (max_turns): it reached its maxTurns limit",
+  },
+  {
+    name: "left the story out of step",
+    calls: [
+      {
+        kind: "out-of-step",
+        reason: "it changed the story's clone: sneaky.txt",
+      },
+    ],
+    reason:
+      "the security lens left the story out of step: it changed the story's clone: sneaky.txt",
+  },
+  {
+    name: "gave no valid result after its 2 result retries",
+    calls: [lensNoResult(), lensNoResult(), lensNoResult()],
+    reason: "the security lens's reply has no <lens-result> block",
+  },
+])(
+  "a story whose security lens $name needs a human once every other lens has settled, with its lens copies removed and its sandbox closed",
+  async ({ calls, reason }) => {
+    const settles = Promise.withResolvers<void>();
+    const agentRunner = new FakeAgentRunner({
+      ledger: {
+        ...opens(done("Recorded every agent call.")),
+        lenses: {
+          completeness: [{ call: found(), until: settles.promise }],
+          security: calls,
+        },
+      },
+    });
+    const events: DrainFeatureEvent[] = [];
+
+    const draining = drain({ agentRunner }, (event) => {
+      events.push(event);
+      // Once the security lens's step has its last call, the completeness
+      // lens may end.
+      if (
+        event.kind === "agent-call-ended" &&
+        event.step === "security" &&
+        agentRunner.calls.filter(
+          (call) => call.kind === "lens-ran" || call.kind === "lens-retried",
+        ).length ===
+          calls.length + 2
+      ) {
+        settles.resolve();
+      }
+    });
+    const result = await draining;
+
+    const kinds = agentRunner.calls.map(callName);
+    expect({
+      ended: events
+        .filter((event) => event.kind === "agent-call-ended")
+        .map((event) => event.step)
+        .slice(-2),
+      last: kinds.slice(-2),
+      outcome: result.kind === "finished" && result.storyRuns[0]?.outcome,
+    }).toEqual({
+      ended: ["security", "completeness"],
+      last: ["lens-copies-removed", "closed"],
+      outcome: { kind: "needs-human", reason },
+    });
+  },
+);
+
+test("a story whose two lenses have problems needs a human for both, named in the config's order", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      lenses: {
+        security: [
+          { kind: "failed", reason: "claude-code exited with code 1" },
+        ],
+        completeness: [{ kind: "ended-early", terminalReason: "max_turns" }],
+      },
+    },
+  });
+
+  const result = await drain({ agentRunner });
+
+  expect(result).toMatchObject({
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "the completeness lens's agent call ended early (max_turns): it reached its maxTurns limit; the security lens's agent call failed: claude-code exited with code 1",
+        },
+      },
+    ],
+  });
+});
+
+test("retries a lens's missing result in its session, in its lens copy, with the lens's step settings, and reports each retry as it starts", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      lenses: { security: [lensNoResult(), found()] },
+    },
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain({ agentRunner }, (event) => events.push(event));
+
+  expect({
+    retried: agentRunner.calls.filter(({ kind }) => kind === "lens-retried"),
+    events: events.filter((event) => event.kind === "result-retry-started"),
+    outcome: result.kind === "finished" && result.storyRuns[0]?.outcome.kind,
+  }).toEqual({
+    retried: [
+      {
+        kind: "lens-retried",
+        story: "ledger",
+        lens: "security",
+        retry: {
+          session: "lens-session-ledger-security",
+          problem: { kind: "missing" },
+          retriesLeft: 1,
+        },
+        settings: DEFAULT_STEPS.lenses.security,
+      },
+    ],
+    events: [
+      {
+        kind: "result-retry-started",
+        story: { id: "ledger", title: "Story ledger" },
+        step: "security",
+        retry: 1,
+        retries: 2,
+        problem: { kind: "missing" },
+      },
+    ],
+    outcome: "drained",
+  });
+});
+
+test("removes a story's lens copies once every other lens has settled when a lens throws, then stops the drain with the error, with its sandbox closed", async () => {
+  const error = new Error("The sandbox's disk is full.");
+  const settles = Promise.withResolvers<void>();
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      lenses: {
+        completeness: [{ call: found(), until: settles.promise }],
+        security: [{ call: error, until: Promise.resolve() }],
+      },
+    },
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  const draining = drain({ agentRunner }, (event) => {
+    events.push(event);
+    if (event.kind === "agent-call-ended" && event.step === "conventions") {
+      settles.resolve();
+    }
+  });
+
+  await expect(draining).rejects.toBe(error);
+  expect({
+    last: agentRunner.calls.map(callName).slice(-2),
+    ended: events
+      .filter((event) => event.kind === "agent-call-ended")
+      .map((event) => event.step)
+      .slice(-1),
+    stepsEnded: events.filter(
+      (event) => event.kind === "step-ended" && event.step !== "implementer",
+    ),
+  }).toEqual({
+    last: ["lens-copies-removed", "closed"],
+    ended: ["completeness"],
+    stepsEnded: [],
+  });
+});
+
+test("a story whose lens copies can't be added needs a human, who learns why, and no lens runs", async () => {
+  const storyRuns = new FakeStoryRunRepository();
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      lensCopies: {
+        fails: "fatal: '/s/ledger/lenses/security' already exists",
+      },
+    },
+  });
+
+  const result = await drain({ agentRunner, storyRuns });
+
+  expect({
+    calls: agentRunner.calls.map(callName),
+    outcome: result.kind === "finished" && result.storyRuns[0]?.outcome,
+    steps: storyRuns.saves.at(-1)?.steps.map(({ step }) => step),
+  }).toEqual({
+    calls: ["opened", "implemented", "full tests", "closed"],
+    outcome: {
+      kind: "needs-human",
+      reason:
+        "its lens copies couldn't be added: fatal: '/s/ledger/lenses/security' already exists",
+    },
+    steps: ["implementer", "full-checks"],
+  });
+});
+
+test("drains a story that no lens reviews, with no review round, when the config's only lens doesn't apply", async () => {
+  const storyRuns = new FakeStoryRunRepository();
+  const agentRunner = ledgerDrains();
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain(
+    { config: configWith({ lenses: ["ui-ux"] }), agentRunner, storyRuns },
+    (event) => events.push(event),
+  );
+
+  expect({
+    calls: agentRunner.calls.map(callName),
+    rounds: events.filter(({ kind }) => kind.startsWith("review-round")),
+    steps: storyRuns.saves.at(-1)?.steps.map(({ step }) => step),
+    outcome: result.kind === "finished" && result.storyRuns[0]?.outcome.kind,
+  }).toEqual({
+    calls: ["opened", "implemented", "full tests", "closed"],
+    rounds: [],
+    steps: ["implementer", "full-checks"],
+    outcome: "drained",
+  });
+});
+
+test("starts each lens's step in the config's order before any lens runs, reports each agent call as it ends, and ends each step in the config's order once all have settled", async () => {
+  const settles = Promise.withResolvers<void>();
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      lenses: { completeness: [{ call: found(), until: settles.promise }] },
+    },
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  await drain({ agentRunner }, (event) => {
+    events.push(event);
+    if (event.kind === "agent-call-ended" && event.step === "security") {
+      settles.resolve();
+    }
+  });
+
+  expect(
+    events.flatMap((event) => {
+      if (event.kind.startsWith("review-round")) return [event.kind];
+      return "step" in event && event.step !== "implementer"
+        ? [`${event.kind} ${event.step}`]
+        : [];
+    }),
+  ).toEqual([
+    "review-round-started",
+    "step-started completeness",
+    "step-started conventions",
+    "step-started security",
+    "agent-call-ended conventions",
+    "agent-call-ended security",
+    "agent-call-ended completeness",
+    "step-ended completeness",
+    "step-ended conventions",
+    "step-ended security",
+    "review-round-ended",
+  ]);
+});
+
+test("records a line in the ledger for each lens's agent call, with the lens's step settings", async () => {
+  const ledger = new FakeLedger();
+
+  await drain({ agentRunner: ledgerDrains(), ledger });
+
+  expect(
+    ledger.lines.flatMap((line) =>
+      line.kind === "agent-call" && line.step !== "implementer"
+        ? [
+            [
+              line.step,
+              line.model,
+              line.effort,
+              line.transcript,
+              line.leftovers,
+            ],
+          ]
+        : [],
+    ),
+  ).toEqual(
+    QUIET_LENSES.map((lens, index) => [
+      lens,
+      DEFAULT_STEPS.lenses[lens].model,
+      DEFAULT_STEPS.lenses[lens].effort,
+      `ledger/${index + 3}-${lens}.transcript.jsonl`,
+      null,
+    ]),
+  );
+});
+
+test("runs no review round for a story whose fix loop needs a human", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      checks: {
+        checks: {
+          tests: [
+            failing(1, "FAIL ledger.test.ts\n"),
+            failing(1, "FAIL ledger.test.ts\n"),
+          ],
+        },
+      },
+      fixer: [FIXED],
+    },
+  });
+
+  await drain({ agentRunner });
+
+  expect(agentRunner.calls.map(callName)).toEqual([
+    "opened",
+    "implemented",
+    "full tests",
+    "fixed",
+    "full tests",
+    "closed",
+  ]);
 });
 
 test("runs the fixer with its step settings when a full check fails, telling it the story, the full checks and the failing runs, and drains the story with the fixer's commit once they pass", async () => {
@@ -1169,6 +1792,7 @@ test("runs the fixer with its step settings when a full check fails, telling it 
     "fixed",
     "full types",
     "full tests",
+    ...quietReview("ledger", 7).calls,
     "closed",
   ]);
   expect(agentRunner.calls.find(({ kind }) => kind === "fixed")).toEqual({
@@ -1227,6 +1851,7 @@ test("resumes the previous fixer call's session in each later round, telling it 
     "full tests",
     "fixer-resumed",
     "full tests",
+    ...quietReview("ledger", 7).calls,
     "closed",
   ]);
   expect(resumed).toEqual([
@@ -1412,6 +2037,7 @@ test("reports each check run as it ends, and the fixer's step as it starts and e
     "agent-call-ended fixer",
     "step-ended fixer",
     "check-run-ended tests",
+    ...quietReview("ledger", 5).steps,
   ]);
   expect(
     events.filter(
@@ -1481,6 +2107,7 @@ test("records a line in the ledger for each check run, with that check's failure
       fingerprint: null,
       output: "ledger/4-full-tests.log",
     },
+    ...quietReview("ledger", 5).transcripts,
   ]);
   expect(ledger.lines[2]).toMatchObject({
     model: DEFAULT_STEPS.fixer.model,
@@ -1518,17 +2145,19 @@ test("saves each round of the full checks, with its failure fingerprint, and eac
     session: "fixer-session-ledger",
   };
   const passed: CompletedStep = { ...TESTS_PASS, round: 1 };
+  const reviewed = quietReview("ledger", 5).step;
   expect(storyRuns.saves.map(({ steps }) => steps)).toStrictEqual([
     [],
     [implemented],
     [implemented, failed],
     [implemented, failed, fixed],
     [implemented, failed, fixed, passed],
-    [implemented, failed, fixed, passed],
+    [implemented, failed, fixed, passed, reviewed],
+    [implemented, failed, fixed, passed, reviewed],
   ]);
 });
 
-test("closes a story's sandbox after its implementer and its full checks", async () => {
+test("closes a story's sandbox after its implementer, its full checks and its review round", async () => {
   const agentRunner = ledgerDrains();
 
   await drain({ agentRunner });
@@ -1537,6 +2166,7 @@ test("closes a story's sandbox after its implementer and its full checks", async
     "opened",
     "implemented",
     "check-ran",
+    ...quietReview("ledger", 3).calls,
     "closed",
   ]);
 });
@@ -1594,6 +2224,7 @@ test("retries an implementer's missing result in its session, and drains the sto
     "implemented",
     "retried",
     "check-ran",
+    ...quietReview("ledger", 4).calls,
     "closed",
   ]);
   expect(agentRunner.calls[2]).toEqual({
@@ -1753,9 +2384,10 @@ test("reports each result retry as it starts, and the step's end with the commit
   expect(
     events.filter(
       (event) =>
-        event.kind === "step-started" ||
-        event.kind === "result-retry-started" ||
-        event.kind === "step-ended",
+        (event.kind === "step-started" ||
+          event.kind === "result-retry-started" ||
+          event.kind === "step-ended") &&
+        event.step === "implementer",
     ),
   ).toEqual([
     {
@@ -1834,6 +2466,7 @@ test("reports each story run and step as it starts and ends, and an earlier stor
       step: "implementer",
       call: ledgerDone,
     },
+    ...quietReview("ledger", 3).events,
     {
       kind: "story-run-ended",
       story: ledger,
@@ -1974,8 +2607,12 @@ test("records a line in the ledger for every agent call, result retries and fail
     label: "",
     costBasis: "list",
   } as const;
-  // Each check run's line has a test of its own.
-  expect(ledger.lines.filter(({ kind }) => kind === "agent-call")).toEqual([
+  // Each check run's line, and each lens's, has a test of its own.
+  expect(
+    ledger.lines.filter(
+      (line) => line.kind === "agent-call" && line.step === "implementer",
+    ),
+  ).toEqual([
     {
       ...each,
       story: "ledger",
@@ -2053,14 +2690,10 @@ test("reports each agent call as it ends, result retries included, with the step
   );
 
   const ledger = { id: "ledger", title: "Story ledger" };
+  // A lens's agent calls have tests of their own.
   expect(
     events
-      .filter(
-        ({ kind }) =>
-          kind !== "drain-started" &&
-          kind !== "check-run-ended" &&
-          !kind.startsWith("story-run"),
-      )
+      .filter((event) => "step" in event && event.step === "implementer")
       .map((event) => event.kind),
   ).toEqual([
     "step-started",
@@ -2069,7 +2702,12 @@ test("reports each agent call as it ends, result retries included, with the step
     "agent-call-ended",
     "step-ended",
   ]);
-  expect(events.filter(({ kind }) => kind === "agent-call-ended")).toEqual([
+  expect(
+    events.filter(
+      (event) =>
+        event.kind === "agent-call-ended" && event.step === "implementer",
+    ),
+  ).toEqual([
     {
       kind: "agent-call-ended",
       story: ledger,
@@ -2121,6 +2759,7 @@ test("never waits on the ledger while it runs, and waits for its writes before i
     "no-result",
     "returned",
     "passed",
+    ...QUIET_LENSES.map(() => "returned"),
   ]);
 });
 
@@ -2156,6 +2795,10 @@ test.each([
       { ...notWritten, about: implementer },
       { ...notWritten, about: implementer },
       { ...notWritten, about: { kind: "check-run", check: "tests" } },
+      ...QUIET_LENSES.map((step) => ({
+        ...notWritten,
+        about: { kind: "agent-call", step },
+      })),
     ]);
     expect(result).toMatchObject({
       kind: "finished",
@@ -2224,13 +2867,15 @@ test("saves a drained story's story run as it starts, after its implementer, and
     outcome: implemented,
     session: "session-ledger",
   } as const;
+  const reviewed = quietReview("ledger", 3).step;
   expect(storyRuns.saves).toStrictEqual([
     LEDGER_RUN,
     { ...LEDGER_RUN, steps: [step] },
     { ...LEDGER_RUN, steps: [step, TESTS_PASS] },
+    { ...LEDGER_RUN, steps: [step, TESTS_PASS, reviewed] },
     {
       ...LEDGER_RUN,
-      steps: [step, TESTS_PASS],
+      steps: [step, TESTS_PASS, reviewed],
       outcome: {
         kind: "drained",
         summary: "Recorded every agent call.",
@@ -2266,11 +2911,13 @@ test("saves the implementer's step once, after its result retries, with the comm
     outcome: { ...retried, commits: 1 },
     session: LATER_SESSION,
   } as const;
+  const reviewed = quietReview("ledger", 4).step;
   expect(storyRuns.saves.map(({ steps }) => steps)).toStrictEqual([
     [],
     [step],
     [step, TESTS_PASS],
-    [step, TESTS_PASS],
+    [step, TESTS_PASS, reviewed],
+    [step, TESTS_PASS, reviewed],
   ]);
 });
 
@@ -2377,6 +3024,7 @@ test("saves the implementer's step of a story whose work didn't land, and the st
     steps: [
       { step: "implementer", outcome: implemented, session: "session-ledger" },
       TESTS_PASS,
+      quietReview("ledger", 3).step,
     ],
     outcome: {
       kind: "needs-human",
@@ -2416,10 +3064,28 @@ test.each([
     lines: ["returned", "passed"],
   },
   {
-    save: "as it ends",
+    save: "after its review round",
     from: 4,
-    calls: ["opened", "implemented", "check-ran", "closed"],
-    lines: ["returned", "passed"],
+    calls: [
+      "opened",
+      "implemented",
+      "check-ran",
+      ...quietReview("ledger", 3).calls,
+      "closed",
+    ],
+    lines: ["returned", "passed", ...QUIET_LENSES.map(() => "returned")],
+  },
+  {
+    save: "as it ends",
+    from: 5,
+    calls: [
+      "opened",
+      "implemented",
+      "check-ran",
+      ...quietReview("ledger", 3).calls,
+      "closed",
+    ],
+    lines: ["returned", "passed", ...QUIET_LENSES.map(() => "returned")],
   },
 ])(
   "stops the drain with the error of a story run's save that fails $save, with its sandbox closed, its story in progress and its ledger lines written",
@@ -2469,8 +3135,8 @@ test.each([
     whileRunning: (tracker: FakeTracker, report: Story) => {
       tracker.setStatus(report.source, "draft");
     },
-    // Its full checks' round besides.
-    saves: 4,
+    // Its full checks' round and its review round besides.
+    saves: 5,
   },
   {
     name: "has a status that can't be written",
@@ -2479,7 +3145,7 @@ test.each([
     whileRunning: (tracker: FakeTracker, report: Story) => {
       tracker.remove(report.source);
     },
-    saves: 4,
+    saves: 5,
   },
 ])(
   "saves no story run for a story that $name, which is skipped",
@@ -2657,6 +3323,125 @@ function fixedInOneRound(): FakeAgentRunner {
       fixer: [FIXED],
     },
   });
+}
+
+/**
+ * A story's quiet review round under the fake config's defaults, whose
+ * lenses all find nothing, as a test that checks every call, event, save or
+ * ledger line sees it. Its lenses' agent calls are the sandbox's runs `from`
+ * to `from + 2`.
+ */
+function quietReview(
+  storyId: string,
+  from: number,
+): {
+  /** The fake agent runner's calls, by their kind. */
+  readonly calls: readonly string[];
+  /** The round's events, all but its agent calls'. */
+  readonly events: readonly DrainFeatureEvent[];
+  /** Its lenses' step events and agent calls' events, as `<kind> <step>`. */
+  readonly steps: readonly string[];
+  /** Its agent calls' ledger lines, as `<step> <transcript>`. */
+  readonly transcripts: readonly string[];
+  /** The step it saves. */
+  readonly step: unknown;
+} {
+  const heading = { id: storyId, title: `Story ${storyId}` };
+  const nothing = {
+    kind: "returned",
+    result: { findings: [], previous: [] },
+    commits: 0,
+  } as const;
+  const routed = { polisher: [], deferred: [], dropped: [] };
+  return {
+    calls: [
+      "lens-copies-added",
+      ...QUIET_LENSES.map(() => "lens-ran"),
+      "lens-copies-removed",
+    ],
+    events: [
+      {
+        kind: "review-round-started",
+        story: heading,
+        round: 1,
+        lenses: QUIET_LENSES,
+        notApplicable: [{ lens: "ui-ux", because: "no-ui-globs" }],
+      },
+      ...QUIET_LENSES.map((lens): DrainFeatureEvent => ({
+        kind: "step-started",
+        story: heading,
+        step: lens,
+        settings: DEFAULT_STEPS.lenses[lens],
+      })),
+      ...QUIET_LENSES.map((lens): DrainFeatureEvent => ({
+        kind: "step-ended",
+        story: heading,
+        step: lens,
+        call: nothing,
+      })),
+      { kind: "review-round-ended", story: heading, round: 1, triage: routed },
+    ],
+    steps: ["step-started", "agent-call-ended", "step-ended"].flatMap((kind) =>
+      QUIET_LENSES.map((lens) => `${kind} ${lens}`),
+    ),
+    transcripts: QUIET_LENSES.map(
+      (lens, index) =>
+        `${lens} ${storyId}/${from + index}-${lens}.transcript.jsonl`,
+    ),
+    step: {
+      step: "review-round",
+      round: 1,
+      head: anyCommit,
+      sandboxHead: `sandbox-head-${storyId}`,
+      lenses: QUIET_LENSES.map((lens) => ({
+        lens,
+        outcome: nothing,
+        session: `lens-session-${storyId}-${lens}`,
+      })),
+      ...routed,
+    },
+  };
+}
+
+/**
+ * A lens's finding, numbered as drain numbers it, about `ledger.txt` unless
+ * it names another file, and with evidence unless it's unproven.
+ */
+function finding(
+  lens: Lens,
+  n: number,
+  category: Category,
+  {
+    file = "ledger.txt",
+    proven = true,
+  }: { file?: string; proven?: boolean } = {},
+): Finding {
+  return {
+    id: `${lens}-${n}`,
+    lens,
+    category,
+    summary: `The ${lens} lens's finding ${n}.`,
+    file,
+    ...(proven
+      ? { evidence: { source: "code", quote: "lines.slice(0, -1)" } }
+      : {}),
+    suggestedFix: "",
+  };
+}
+
+/** A lens's agent call that returned these findings. */
+function found(...findings: Finding[]): AgentCallOutcome<LensResult> {
+  return { kind: "returned", result: { findings, previous: [] }, commits: 0 };
+}
+
+/** A lens's agent call with no `<lens-result>` block. */
+function lensNoResult(): AgentCallOutcome<LensResult> {
+  return {
+    kind: "no-result",
+    problem: { kind: "missing" },
+    commits: 0,
+    session: "lens-session-ledger-security",
+  };
 }
 
 /** A fake agent runner's call by its kind, and a check run by its tier and check. */

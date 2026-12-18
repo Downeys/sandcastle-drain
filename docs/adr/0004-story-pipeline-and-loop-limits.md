@@ -74,6 +74,7 @@ After the last story, the **feature review** runs once over the whole feature (`
 - A story run's state is saved after every step. After an interrupted drain, the next drain skips drained stories and resumes the interrupted story run at its last completed step.
   - The state holds the story, its story run's number, its story branch, each completed step with its outcome and the session of its last agent call, and how the story run ended. It's in `.sandcastle-drain/runs/story-runs/<feature>/<story>/<n>.json`, a file for each story run, numbered from 1 for each story. It's kept outside any drain's folder, since a story run can outlast its drain.
     - Each round of the fix loop's full checks is a step of its own. It holds its round, each check's outcome and the round's failure fingerprint, so a resumed fix loop can tell a repeat of the last round. Each fixer step holds the round its agent call starts, its outcome and its session, which the next round's fixer call resumes.
+    - Each review round is one step, saved once after every lens has settled, since a step can't be saved while another is being saved. It holds its round, the story's `head` on the host that the lenses reviewed, the `sandboxHead` their lens copies started from, each lens's last agent call with its outcome and session, and where triage routed the findings: to the polisher, deferred, or dropped with the reason. A resumed review round runs again from the start.
   - drain saves it three times:
     - when the story run starts, before its story branch is cut, with no steps, so a story that needs a human before any step still has a state
     - after each step
@@ -114,6 +115,13 @@ Spike 5 ran a review round's four lenses at once on one story's sandbox.
   3. The story's clone has no changes.
 
   A story check that fails ends the call out of step, and drain saves the sandbox's commits, as after any other agent call. That catches a lens that writes into the clone through Bash, or moves the story branch from its copy.
+
+- **A round waits for every lens.**
+  - drain waits until every lens's agent calls have settled before it removes the copies, so it never removes a copy under a running agent.
+  - A lens has a problem when its agent call fails, ends early or ends out of step, or when it has no valid structured result after its 2 result retries. Any problem means the story needs a human, and the reason names each lens that had one.
+  - If an agent call throws, drain still removes the copies, then rethrows the first error.
+  - Each lens's step starts, in the config's order, before any lens runs, and ends, in the same order, once all of them settle. Their agent calls, and so their ledger lines, end in the order the lenses finish.
+  - A story with no applicable lens has no review round. Nothing is saved, and the story goes on to drain.
 
 - **What a lens is told.** Its prompt holds the story with its acceptance criteria, the lens's focus, the story's changes, and the latest run of each full check, with its output cut to its last 20,000 characters, as the fixer's is.
   - The changes give the story's base commit and every changed file with its counts. Then they give each file's whole diff, in the changes' order, while it fits in what is left of 100,000 characters. A diff that doesn't fit is skipped, never cut, and the next file is tried. Each skipped file is listed with the `git diff <base> HEAD -- '<file>'` command that prints it.

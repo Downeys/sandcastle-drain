@@ -423,6 +423,207 @@ test.each<[string, DrainFeatureEvent, string]>([
   expect(stdout[0]).toBe(line);
 });
 
+/** A lens's finding that's no use but to count. */
+const FINDING = {
+  id: "security-1",
+  lens: "security",
+  category: "performance",
+  summary: "The ledger reads its whole file for each line.",
+  suggestedFix: "",
+} as const;
+
+/** A lens's step settings when the config sets none. */
+const LENS_SETTINGS: StepSettings = { ...SETTINGS, effort: "high" };
+
+test.each<[string, DrainFeatureEvent, string]>([
+  [
+    "a review round, as it starts, with a lens that doesn't apply",
+    {
+      kind: "review-round-started",
+      story: LEDGER,
+      round: 1,
+      lenses: ["completeness", "conventions", "security"],
+      notApplicable: [{ lens: "ui-ux", because: "no-ui-file-changed" }],
+    },
+    "ledger: review round 1: completeness, conventions and security (ui-ux doesn't apply: no changed file matches ui)",
+  ],
+  [
+    "a review round, as it starts, in a repo with no UI globs",
+    {
+      kind: "review-round-started",
+      story: LEDGER,
+      round: 1,
+      lenses: ["security"],
+      notApplicable: [{ lens: "ui-ux", because: "no-ui-globs" }],
+    },
+    "ledger: review round 1: security (ui-ux doesn't apply: ui isn't set)",
+  ],
+  [
+    "a review round, as it starts, with every lens",
+    {
+      kind: "review-round-started",
+      story: LEDGER,
+      round: 1,
+      lenses: ["completeness", "conventions", "security", "ui-ux"],
+      notApplicable: [],
+    },
+    "ledger: review round 1: completeness, conventions, security and ui-ux",
+  ],
+  [
+    "a lens's step, as it starts",
+    {
+      kind: "step-started",
+      story: LEDGER,
+      step: "ui-ux",
+      settings: LENS_SETTINGS,
+    },
+    "ledger: ui-ux lens started (claude-opus-5-5, effort high)",
+  ],
+  [
+    "a lens's result retry",
+    {
+      kind: "result-retry-started",
+      story: LEDGER,
+      step: "security",
+      retry: 2,
+      retries: 2,
+      problem: { kind: "missing" },
+    },
+    "ledger: security lens returned no valid result, retry 2 of 2",
+  ],
+  [
+    "a lens's agent call",
+    {
+      kind: "agent-call-ended",
+      story: LEDGER,
+      step: "security",
+      settings: LENS_SETTINGS,
+      call: {
+        outcome: {
+          kind: "returned",
+          result: { findings: [], previous: [] },
+          commits: 0,
+        },
+        startedAt: "2026-12-14T10:40:00.000Z",
+        durationMs: 241_000,
+        tokens: {
+          input: 10,
+          output: 20_000,
+          cacheRead: 300_000,
+          cacheWrite: 0,
+        },
+        costUsd: 3.5,
+        compactions: 0,
+        transcript: "ledger/6-security.transcript.jsonl",
+      },
+    },
+    "ledger: security lens's agent call: 4 min 1 s, 320,010 tokens, ~$3.50",
+  ],
+  [
+    "a lens's agent call's line that isn't in the ledger",
+    {
+      kind: "ledger-not-written",
+      story: LEDGER,
+      about: { kind: "agent-call", step: "conventions" },
+      reason: "ENOSPC: no space left on device",
+    },
+    "ledger: an agent call of the conventions lens isn't in the ledger: ENOSPC: no space left on device",
+  ],
+  [
+    "a lens's step that found two problems",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "completeness",
+      call: {
+        kind: "returned",
+        result: { findings: [FINDING, FINDING], previous: [] },
+        commits: 0,
+      },
+    },
+    "ledger: completeness lens returned 2 findings",
+  ],
+  [
+    "a lens's step that found one problem",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "security",
+      call: {
+        kind: "returned",
+        result: { findings: [FINDING], previous: [] },
+        commits: 0,
+      },
+    },
+    "ledger: security lens returned 1 finding",
+  ],
+  [
+    "a lens's step that found nothing",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "security",
+      call: {
+        kind: "returned",
+        result: { findings: [], previous: [] },
+        commits: 0,
+      },
+    },
+    "ledger: security lens returned no findings",
+  ],
+  [
+    "a lens's step that left the story out of step",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "security",
+      call: { kind: "out-of-step", reason: "it changed the story's clone: x" },
+    },
+    "ledger: security lens left the story out of step",
+  ],
+  [
+    "a lens's step that failed",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "conventions",
+      call: { kind: "failed", reason: "claude-code exited with code 1" },
+    },
+    "ledger: conventions lens failed",
+  ],
+  [
+    "a review round, as it ends",
+    {
+      kind: "review-round-ended",
+      story: LEDGER,
+      round: 1,
+      triage: {
+        polisher: [],
+        deferred: [FINDING, FINDING, FINDING],
+        dropped: [
+          { finding: FINDING, because: "suggestion" },
+          { finding: FINDING, because: "no-evidence" },
+        ],
+      },
+    },
+    "ledger: review round 1: 0 findings for the polisher, 3 deferred, 2 dropped",
+  ],
+  [
+    "a review round with one finding for the polisher, as it ends",
+    {
+      kind: "review-round-ended",
+      story: LEDGER,
+      round: 1,
+      triage: { polisher: [FINDING], deferred: [], dropped: [] },
+    },
+    "ledger: review round 1: 1 finding for the polisher, 0 deferred, 0 dropped",
+  ],
+])("says what became of %s", async (_, event, line) => {
+  const stdout = await stdoutOf([event]);
+
+  expect(stdout[0]).toBe(line);
+});
+
 const TOTAL = { id: "total", title: "Total each story's tokens" };
 const REPORT = { id: "report", title: "Sum up a drain" };
 const BUDGET = { id: "budget", title: "Set a budget" };
