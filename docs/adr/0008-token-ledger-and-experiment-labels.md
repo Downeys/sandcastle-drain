@@ -14,11 +14,14 @@ To choose a model and effort for each step, you need each step's time and tokens
     - Every key is always there. A figure drain couldn't read, such as the tokens of an agent call that printed no `result` event, is `null`. So `jq` and `drain report` never have to tell a missing key from a missing figure.
     - `outcome` is what drain made of the agent call: `returned`, `no-result`, `failed`, `ended-early` or `out-of-step`. `terminalReason` keeps Claude Code's own `terminal_reason`, such as `completed` or `max_turns`, or `null`.
     - A retry of a structured result is an agent call of its own ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), with its own line. So is an agent call that failed.
-  - **A check run line records:** check, tier, duration, result and failure fingerprint.
-- **Transcripts.** drain keeps each agent call's raw stream, line for line, and writes it once the call ends, to `<story>/<n>-<step>.transcript.jsonl` in the drain's folder. The patch of anything the agent left uncommitted goes beside it ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
+  - **A check run line records:** drain, feature, story, check, tier, experiment label, start time, duration, outcome, exit code, failure fingerprint and the check's log.
+    - Its keys, in this order: `kind` (`"check-run"`), `drain`, `feature`, `story`, `check`, `tier` (`fast` or `full`), `label`, `startedAt`, `durationMs`, `outcome` (`passed` or `failed`), `exitCode`, `fingerprint` and `output`.
+    - `fingerprint` holds the check's own failure lines, as the failure fingerprint does ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), or `null` once the check passes.
+    - `output` is the check run's log, `<story>/<n>-<tier>-<check>.log` in the drain's folder, which holds the check's stdout and stderr, merged. Setup's log is `<story>/setup.log`. Setup is no check run and has no line.
+- **Transcripts.** drain keeps each agent call's raw stream, line for line, and writes it once the call ends, to `<story>/<n>-<step>.transcript.jsonl` in the drain's folder. `<n>` numbers a sandbox's agent calls and check runs in one sequence, so the story's folder reads in the order they ran. The patch of anything the agent left uncommitted goes beside it ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
   - The line's `transcript` is that path, relative to the drain's folder and with `/` on every host, so the drain summary beside the ledger can link it.
   - A transcript that can't be written stops the drain, as a patch that can't be written does.
-- **Writing the ledger.** After each agent call, the use case emits an `agent-call-ended` domain event with the step's settings and the call's figures. A subscriber turns it into a ledger line.
+- **Writing the ledger.** After each agent call, the use case emits an `agent-call-ended` domain event with the step's settings and the call's figures, and after each check run a `check-run-ended` event with the run. A subscriber turns each into a ledger line.
   - The pipeline never waits on a write. The ledger keeps its lines in the order they came, and the use case waits for the writes still pending only when the drain ends, however it ends.
   - A write that fails emits `ledger-not-written`, which the CLI reports, and the drain carries on.
   - After each agent call, the CLI prints its time, its tokens of every kind added up, and its cost estimate: `ledger: implementer's agent call: 4 min 11 s, 483,503 tokens, ~$2.50`.

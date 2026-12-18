@@ -1,3 +1,4 @@
+import { agentCallProblem } from "../agent-call-problem/agent-call-problem.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
@@ -13,19 +14,11 @@ import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts"
 export function afterImplementer(
   call: AgentCallOutcome<ImplementerResult>,
 ): StoryRunOutcome {
-  if (call.kind === "failed") {
-    return needsHuman(`the implementer's agent call failed: ${call.reason}`);
-  }
-  if (call.kind === "ended-early") {
-    return needsHuman(
-      `the implementer's agent call ended early (${call.terminalReason})${whyEndedEarly(call)}`,
-    );
-  }
+  const problem = agentCallProblem("implementer", call);
+  if (problem !== undefined) return needsHuman(problem);
   if (call.kind === "no-result") return needsHuman(problemText(call.problem));
-  if (call.kind === "out-of-step") {
-    return needsHuman(
-      `the implementer's work isn't all on the host: ${call.reason}`,
-    );
+  if (call.kind !== "returned") {
+    throw new Error(`agentCallProblem passed over a call that ${call.kind}.`);
   }
   const { result, commits } = call;
   switch (result.outcome.kind) {
@@ -68,23 +61,6 @@ function problemText(problem: ResultProblem): string {
       throw new Error(
         `A result problem of an unknown kind: ${JSON.stringify(problem satisfies never)}`,
       );
-  }
-}
-
-/** What an early end's reason means for its step, after a colon. */
-function whyEndedEarly({
-  terminalReason,
-  detail,
-}: Extract<AgentCallOutcome<unknown>, { kind: "ended-early" }>): string {
-  switch (terminalReason) {
-    case "max_turns":
-      return ": it reached its maxTurns limit";
-    case "budget_exhausted":
-      return ": it reached its maxBudgetUsd limit";
-    case "rapid_refill_breaker":
-      return ": its context refilled right after each compaction, so its compactAt may be too small for its tool output";
-    default:
-      return detail === undefined ? "" : `: ${detail}`;
   }
 }
 

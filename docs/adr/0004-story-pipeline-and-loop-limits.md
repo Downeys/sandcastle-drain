@@ -19,7 +19,13 @@ A short loop of implement-then-review produces work that is ready for polish, no
    - `done` with no commits counts as `needs-human`.
 2. **Fix loop.**
    - The full checks run. While they fail, the fixer fixes, resuming its own session within the loop, and the checks run again.
+     - Every full check runs in every round, in the config's order, even after one fails, so the fixer sees every failure at once. A check's stdout and stderr make one output, in the order the check wrote them.
+     - The fixer's prompt holds the story, the full checks, and each failing check's command, exit code and output, cut to its last 20,000 characters. A resumed call's prompt holds only the checks that still fail.
+     - A fixer call that fails, ends early or ends out of step makes the story need a human, and no check runs after it.
+     - A file that a check writes, and that `.gitignore` doesn't cover, is uncommitted work, so it lands in the next fixer call's uncommitted patch. A repo's `.gitignore` should cover what its checks write.
    - The loop stops at the first of: the checks pass; the failure fingerprint repeats the previous round's; or the fixer has run 5 times.
+   - The failure fingerprint holds each failing full check, in the config's order, with its exit code and the lines of its output that report a failure, such as `FAIL`, `error` or `✖`. drain masks times, durations and temp paths in those lines, sorts them and keeps each once. A failing check with no such line keeps all its non-empty lines. A fingerprint equal to the previous round's repeats it.
+     - The failure words are a heuristic. A tool whose lines miss them falls back to all its lines, which errs towards more rounds. A check that keeps failing the same test with a different wrong value repeats, which is the intended trade.
    - A story that is still red needs a human and isn't merged.
 3. **Review round.** The applicable lenses review the story's changes in parallel, read-only, each in its own lens copy (see [Lenses in parallel](#lenses-in-parallel)). Triage routes their findings ([ADR 0005](0005-finding-categories-and-triage.md)).
 4. **Polish.** If anything was routed, the polisher resolves it in a fresh session, and then the fix loop runs again.
@@ -39,9 +45,12 @@ After the last story, the **feature review** runs once over the whole feature (`
 ## Checks
 
 - drain runs only the checks the target repo configures. They come in two tiers: `fast` for the implementer while it works, and `full` for the fix loop.
+- The target repo names them in `.sandcastle-drain/config.yaml`, under `checks.fast` and `checks.full`, each a list of checks with a `name` and the command to `run`. Its setup command is `setup`.
+  - At least one full check is required, so drain refuses to start without the file. Fast checks and setup are optional.
+  - A check's name is letters, digits, `.`, `_` and `-`, starting with a letter or digit, and unique in its tier, since it names the check's log file. drain checks the file as it checks `steps`, and refuses an unknown key.
 - `init` proposes commands it finds in the repo and never invents one.
 - Checks run inside the sandbox. Checks that need Docker, testcontainers, emulators or outside services stay in the repo's pull-request CI.
-- The repo's setup command (installing dependencies, say) runs once per story, before the implementer.
+- The repo's setup command (installing dependencies, say) runs once per story, in the story's sandbox, before the implementer. If it fails, the story needs a human, with the setup's exit code and the end of its output in the reason, and no agent call runs.
 
 ## Steps are configurable
 
@@ -64,6 +73,7 @@ After the last story, the **feature review** runs once over the whole feature (`
 - When a story needs a human, the stories that depend on it are skipped and the rest continue.
 - A story run's state is saved after every step. After an interrupted drain, the next drain skips drained stories and resumes the interrupted story run at its last completed step.
   - The state holds the story, its story run's number, its story branch, each completed step with its outcome and the session of its last agent call, and how the story run ended. It's in `.sandcastle-drain/runs/story-runs/<feature>/<story>/<n>.json`, a file for each story run, numbered from 1 for each story. It's kept outside any drain's folder, since a story run can outlast its drain.
+    - Each round of the fix loop's full checks is a step of its own. It holds its round, each check's outcome and the round's failure fingerprint, so a resumed fix loop can tell a repeat of the last round. Each fixer step holds the round its agent call starts, its outcome and its session, which the next round's fixer call resumes.
   - drain saves it three times:
     - when the story run starts, before its story branch is cut, with no steps, so a story that needs a human before any step still has a state
     - after each step

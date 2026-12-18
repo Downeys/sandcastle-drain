@@ -1,24 +1,29 @@
+import type { StoryHeading } from "../../../domain/drain-event/types/story-heading.ts";
+import { failureFingerprintOf } from "../../../domain/failure-fingerprint-of/failure-fingerprint-of.ts";
 import type { LedgerLine } from "../../../domain/ledger-line/ledger-line.ts";
 import type { Ledger } from "../../contracts/ledger/ledger.ts";
 import type { DrainFeatureEvent } from "../types/drain-feature-event.ts";
 
+/** What a drain's ledger lines all hold. */
+type DrainFields = {
+  /** The drain's id. */
+  readonly drain: string;
+  /** The feature's slug. */
+  readonly feature: string;
+  /** The drain's experiment label (GLOSSARY.md), or `""`. */
+  readonly label: string;
+};
+
 /**
  * A subscriber to a drain's events that records a line in the ledger for
- * each agent call (ADR 0008). It hears each event without holding the drain
- * up: a write runs on its own, and a write that fails, or throws, becomes a
- * `ledger-not-written` event for `onEvent`. `settled` waits for every write
- * still running.
+ * each agent call and each check run (ADR 0008). It hears each event without
+ * holding the drain up: a write runs on its own, and a write that fails, or
+ * throws, becomes a `ledger-not-written` event for `onEvent`. `settled` waits
+ * for every write still running.
  */
 export function ledgerSubscriber(
   ledger: Ledger,
-  drain: {
-    /** The drain's id. */
-    readonly drain: string;
-    /** The feature's slug. */
-    readonly feature: string;
-    /** The drain's experiment label (GLOSSARY.md), or `""`. */
-    readonly label: string;
-  },
+  drain: DrainFields,
   onEvent: (event: DrainFeatureEvent) => void,
 ): {
   readonly hear: (event: DrainFeatureEvent) => void;
@@ -27,10 +32,11 @@ export function ledgerSubscriber(
   const writes = new Set<Promise<void>>();
   return {
     hear: (event) => {
-      if (event.kind !== "agent-call-ended") return;
-      const { story, step } = event;
+      const recorded = recordedOf(event, drain);
+      if (recorded === undefined) return;
+      const { story, line, about } = recorded;
       const write = ledger
-        .record(lineOf(event, drain))
+        .record(line)
         .then(
           (written) =>
             written.kind === "unwritable" ? written.reason : undefined,
@@ -40,7 +46,7 @@ export function ledgerSubscriber(
         .then((reason) => {
           writes.delete(write);
           if (reason !== undefined) {
-            onEvent({ kind: "ledger-not-written", story, step, reason });
+            onEvent({ kind: "ledger-not-written", story, about, reason });
           }
         });
       writes.add(write);
@@ -51,15 +57,49 @@ export function ledgerSubscriber(
   };
 }
 
+/**
+ * The ledger line of an event that has one, and what it's about, for the
+ * event that says it wasn't written.
+ */
+function recordedOf(
+  event: DrainFeatureEvent,
+  drain: DrainFields,
+):
+  | {
+      readonly story: StoryHeading;
+      readonly line: LedgerLine;
+      readonly about: Extract<
+        DrainFeatureEvent,
+        { kind: "ledger-not-written" }
+      >["about"];
+    }
+  | undefined {
+  if (event.kind === "agent-call-ended") {
+    return {
+      story: event.story,
+      line: agentCallLine(event, drain),
+      about: { kind: "agent-call", step: event.step },
+    };
+  }
+  if (event.kind === "check-run-ended") {
+    return {
+      story: event.story,
+      line: checkRunLine(event, drain),
+      about: { kind: "check-run", check: event.run.check.name },
+    };
+  }
+  return undefined;
+}
+
 /** An agent call's ledger line, with `null` for each figure it didn't report. */
-function lineOf(
+function agentCallLine(
   {
     story,
     step,
     settings,
     call,
   }: Extract<DrainFeatureEvent, { kind: "agent-call-ended" }>,
-  { drain, feature, label }: Parameters<typeof ledgerSubscriber>[1],
+  { drain, feature, label }: DrainFields,
 ): LedgerLine {
   return {
     kind: "agent-call",
@@ -80,5 +120,31 @@ function lineOf(
     outcome: call.outcome.kind,
     terminalReason: call.terminalReason ?? null,
     transcript: call.transcript,
+  };
+}
+
+/**
+ * A check run's ledger line, with the check's own part of the failure
+ * fingerprint, or `null` once it passes.
+ */
+function checkRunLine(
+  { story, run }: Extract<DrainFeatureEvent, { kind: "check-run-ended" }>,
+  { drain, feature, label }: DrainFields,
+): LedgerLine {
+  const failed = failureFingerprintOf([run])?.[0];
+  return {
+    kind: "check-run",
+    drain,
+    feature,
+    story: story.id,
+    check: run.check.name,
+    tier: run.tier,
+    label,
+    startedAt: run.startedAt,
+    durationMs: run.durationMs,
+    outcome: run.outcome.kind,
+    exitCode: run.outcome.kind === "failed" ? run.outcome.exitCode : 0,
+    fingerprint: failed === undefined ? null : [...failed.failures],
+    output: run.log,
   };
 }

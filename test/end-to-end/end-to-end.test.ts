@@ -60,9 +60,43 @@ const REPORT_USAGE: ModelUsage = {
   costUSD: 1.75,
 };
 
+/** The least config drain starts with: one full check. */
+const FULL_CHECK = "checks:\n  full:\n    - name: tests\n      run: 'true'";
+
+/**
+ * A config whose setup and full check work only in a story's sandbox: the
+ * check needs the setup's ignored file, and a file that only the fixer
+ * commits.
+ */
+const CHECKS = [
+  "setup: mkdir -p node_modules && echo ready > node_modules/.setup",
+  "checks:",
+  "  fast:",
+  "    - name: ledger",
+  "      run: test -f ledger.txt",
+  "  full:",
+  "    - name: fixed",
+  `      run: 'test -f node_modules/.setup && test -f fixed.txt || { echo "FAIL fixed.txt is missing"; exit 1; }'`,
+].join("\n");
+
 /** Text that every result retry's prompt holds. */
 const RETRY_TEXT =
   "Your previous response did not produce valid structured output.";
+
+/** Text that the fixer's first prompt holds. */
+const FIXER_TEXT = "You are the fixer";
+
+/** The session the ledger's fixer reports. */
+const FIXER_SESSION = "f12e5e55-1ed9-4c4e-8f00-000000000006";
+
+/** What the ledger's fixer took. */
+const FIXER_USAGE: ModelUsage = {
+  inputTokens: 820,
+  outputTokens: 6_400,
+  cacheReadInputTokens: 120_000,
+  cacheCreationInputTokens: 15_360,
+  costUSD: 0.9,
+};
 
 test(
   "drains a feature of three stories: one is drained, one needs a human, and the one that depends on it is skipped, then and in a second drain",
@@ -81,8 +115,11 @@ test(
     await commitOn(repo, "main", {
       // A file stored with CRLF, which the ledger's implementer edits.
       "totals.csv": "story,tokens\r\nledger,0\r\n",
-      // The implementer's settings, over its defaults.
+      // What the setup writes, which no patch may carry.
+      ".gitignore": "node_modules/\n",
+      // The checks, and the implementer's settings over its defaults.
       ".sandcastle-drain/config.yaml": [
+        CHECKS,
         "steps:",
         "  implementer:",
         "    maxTurns: 150",
@@ -157,6 +194,23 @@ test(
           },
         },
         {
+          // The full check fails until the fixer commits the file it needs.
+          promptContains: FIXER_TEXT,
+          commits: [
+            {
+              message: "fix(ledger): add fixed.txt",
+              files: { "fixed.txt": "Fixed.\n" },
+            },
+          ],
+          sessionId: FIXER_SESSION,
+          stream: [{ text: "Added fixed.txt, which the check needs." }],
+          result: {
+            num_turns: 3,
+            modelUsage: { [MODEL]: FIXER_USAGE },
+            model_usage_since_last_result: { [MODEL]: FIXER_USAGE },
+          },
+        },
+        {
           promptContains: REPORT_TEXT,
           stream: [
             {
@@ -195,13 +249,20 @@ test(
       "  report  Sum up a drain",
       "  total   Total each story's tokens",
       "ledger: started on story/accounting/ledger",
+      "ledger: setup passed, <time>",
       "ledger: implementer started (claude-opus-5-5, effort xhigh)",
       "ledger: implementer's agent call: <time>, 483,503 tokens, ~$2.50",
       "ledger: implementer returned no valid result, retry 1 of 2",
       "ledger: implementer's agent call: <time>, 57,660 tokens, ~$0.25",
       "ledger: implementer returned done, with 1 commit",
+      "ledger: full check fixed failed (exit 1), <time>",
+      "ledger: fixer started (claude-opus-5-5, effort high), run 1 of 5",
+      "ledger: fixer's agent call: <time>, 142,580 tokens, ~$0.90",
+      "ledger: fixer finished, with 1 commit",
+      "ledger: full check fixed passed, <time>",
       "ledger: drained",
       "report: started on story/accounting/report",
+      "report: setup passed, <time>",
       "report: implementer started (claude-opus-5-5, effort xhigh)",
       "report: implementer's agent call: <time>, 251,984 tokens, ~$1.75",
       "report: implementer returned needs-human",
@@ -230,9 +291,14 @@ test(
     expect(await repo.git("show", "feature/accounting:totals.csv")).toBe(
       "story,tokens\r\nledger,120",
     );
+    // The fixer's commit, which made the full check pass, landed too.
+    expect(await repo.git("show", "feature/accounting:fixed.txt")).toBe(
+      "Fixed.",
+    );
+    // The story branch has the implementer's commit, then the fixer's.
     expect(
-      await repo.git("rev-list", "main..story/accounting/ledger"),
-    ).toHaveLength(40);
+      await repo.git("log", "--format=%s", "main..story/accounting/ledger"),
+    ).toBe("fix(ledger): add fixed.txt\nfeat(ledger): record every agent call");
     expect(await repo.git("show", "story/accounting/ledger:ledger.txt")).toBe(
       "one line per agent call",
     );
@@ -244,33 +310,43 @@ test(
     expect(await repo.git("rev-parse", "story/accounting/report")).toBe(landed);
 
     const invocations = await stub.invocations();
-    const reportPrompt = invocations.find(({ prompt }) =>
-      prompt.includes(REPORT_TEXT),
-    )?.prompt;
-    expect(reportPrompt).toContain(LEDGER_SUMMARY);
+    const promptWith = (text: string) =>
+      invocations.find(({ prompt }) => prompt.includes(text))?.prompt;
+    // The implementer's prompt lists the fast checks, and the fixer's holds
+    // the full check's failing run.
+    expect(promptWith(LEDGER_TEXT)).toContain(
+      "- `ledger`: `test -f ledger.txt`",
+    );
+    expect(promptWith(FIXER_TEXT)).toContain("FAIL fixed.txt is missing");
+    expect(promptWith(REPORT_TEXT)).toContain(LEDGER_SUMMARY);
     // The result retry resumed the session of the ledger's first agent call.
     const retryArgs =
       invocations.find(({ prompt }) => prompt.includes(RETRY_TEXT))?.args ?? [];
     expect(flagValue(retryArgs, "--resume")).toBe(LEDGER_SESSION);
-    // Every agent call, the result retry's included, ran with the
-    // implementer's settings: config.yaml's over the defaults.
+    // Every implementer's agent call, the result retry's included, ran with
+    // the implementer's settings: config.yaml's over the defaults. The fixer
+    // ran with its defaults.
+    const hooks = {
+      PreCompact: [{ hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] }],
+    };
     const implementerSettings = {
       model: "claude-opus-5-5",
       effort: "xhigh",
       maxTurns: "150",
       maxBudgetUsd: undefined,
-      settings: {
-        autoCompactWindow: 300_000,
-        hooks: {
-          PreCompact: [
-            { hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] },
-          ],
-        },
-      },
+      settings: { autoCompactWindow: 300_000, hooks },
+    };
+    const fixerSettings = {
+      model: "claude-opus-5-5",
+      effort: "high",
+      maxTurns: undefined,
+      maxBudgetUsd: undefined,
+      settings: { autoCompactWindow: 200_000, hooks },
     };
     expect(invocations.map(({ args }) => stepFlags(args))).toEqual([
       implementerSettings,
       implementerSettings,
+      fixerSettings,
       implementerSettings,
     ]);
 
@@ -293,11 +369,16 @@ test(
       ),
       "utf8",
     );
-    expect(leftovers).toContain("diff --git a/scratch.txt b/scratch.txt");
+    // It holds no file the setup wrote, which .gitignore leaves out.
+    expect(leftovers.match(/^diff --git .*$/gmu)).toEqual([
+      "diff --git a/scratch.txt b/scratch.txt",
+    ]);
     expect(leftovers).toContain("+Scratch work.");
 
     // The drain's ledger holds a line for each agent call the stub answered,
     // with the stub's tokens, and each line points to its call's transcript.
+    // Between them are a line for each run of the full check, which points
+    // to its output.
     const anyTime: unknown = expect.stringMatching(
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
     );
@@ -315,6 +396,17 @@ test(
       costBasis: "list",
       compactions: 0,
       terminalReason: "completed",
+    };
+    const checkRun = {
+      kind: "check-run",
+      drain: drains[0],
+      feature: "accounting",
+      story: "ledger",
+      check: "fixed",
+      tier: "full",
+      label: "",
+      startedAt: anyTime,
+      durationMs: anyDuration,
     };
     const lines = await ledgerLines(runs);
     expect(lines).toEqual([
@@ -347,6 +439,36 @@ test(
         transcript: "ledger/2-implementer.transcript.jsonl",
       },
       {
+        ...checkRun,
+        outcome: "failed",
+        exitCode: 1,
+        fingerprint: ["FAIL fixed.txt is missing"],
+        output: "ledger/3-full-fixed.log",
+      },
+      {
+        ...each,
+        story: "ledger",
+        step: "fixer",
+        effort: "high",
+        tokens: {
+          input: 820,
+          output: 6_400,
+          cacheRead: 120_000,
+          cacheWrite: 15_360,
+        },
+        costUsd: 0.9,
+        turns: 3,
+        outcome: "returned",
+        transcript: "ledger/4-fixer.transcript.jsonl",
+      },
+      {
+        ...checkRun,
+        outcome: "passed",
+        exitCode: 0,
+        fingerprint: null,
+        output: "ledger/5-full-fixed.log",
+      },
+      {
         ...each,
         story: "report",
         tokens: {
@@ -361,20 +483,24 @@ test(
         transcript: "report/1-implementer.transcript.jsonl",
       },
     ]);
+    const drainFile = (file: string) =>
+      readFile(path.join(runs, drains[0] ?? "", ...file.split("/")), "utf8");
     for (const [line, turns] of [
       [lines[0], 9],
       [lines[1], 2],
-      [lines[2], 5],
+      [lines[3], 3],
+      [lines[5], 5],
     ] as const) {
-      const transcript = await readFile(
-        path.join(runs, drains[0] ?? "", ...transcriptOf(line).split("/")),
-        "utf8",
-      );
+      const transcript = await drainFile(pathOf(line, "transcript"));
       const last: unknown = JSON.parse(
         transcript.trimEnd().split("\n").at(-1) ?? "",
       );
       expect(last).toMatchObject({ type: "result", num_turns: turns });
     }
+    expect(await drainFile(pathOf(lines[2], "output"))).toBe(
+      "FAIL fixed.txt is missing\n",
+    );
+    expect(await drainFile(pathOf(lines[4], "output"))).toBe("");
     expect(
       await repo.git(
         "ls-tree",
@@ -384,9 +510,8 @@ test(
       ),
     ).toBe("");
 
-    // Each story that ran has its story run's state, with its implementer's
-    // step and how it ended, in files with LF line ends. The skipped story
-    // has none.
+    // Each story that ran has its story run's state, with its steps and how
+    // it ended, in files with LF line ends. The skipped story has none.
     const states = await storyRunFiles(runs);
     expect(Object.keys(states)).toEqual([
       "accounting/ledger/1.json",
@@ -416,6 +541,32 @@ test(
           // The result retry's, which resumed the first call's.
           session: LEDGER_SESSION,
           outcome: { kind: "returned", result: ledgerResult, commits: 1 },
+        },
+        {
+          step: "full-checks",
+          round: 0,
+          checks: [
+            { check: "fixed", outcome: { kind: "failed", exitCode: 1 } },
+          ],
+          fingerprint: [
+            {
+              check: "fixed",
+              exitCode: 1,
+              failures: ["FAIL fixed.txt is missing"],
+            },
+          ],
+        },
+        {
+          step: "fixer",
+          round: 1,
+          session: FIXER_SESSION,
+          outcome: { kind: "returned", result: null, commits: 1 },
+        },
+        {
+          step: "full-checks",
+          round: 1,
+          checks: [{ check: "fixed", outcome: { kind: "passed" } }],
+          fingerprint: null,
         },
       ],
       outcome: {
@@ -525,6 +676,7 @@ test(
     });
     await commitOn(repo, "main", {
       ".sandcastle-drain/config.yaml": [
+        FULL_CHECK,
         "steps:",
         "  implementer:",
         "    compactAt: 50000",
@@ -722,8 +874,8 @@ test(
 
 /**
  * drain's own lines of output, without the two lines that sandcastle logs
- * for each agent call, and without colours. Each agent call's time, which
- * varies from run to run, is written `<time>`.
+ * for each agent call, and without colours. The time of each agent call,
+ * setup and check run, which varies from run to run, is written `<time>`.
  */
 function drainLines(stdout: string): string[] {
   return stripVTControlCharacters(stdout)
@@ -731,10 +883,14 @@ function drainLines(stdout: string): string[] {
     .filter(
       (line) =>
         line !== "" &&
-        !line.startsWith("[implementer] Started on branch ") &&
+        !/^\[(?:implementer|fixer)\] Started on branch /u.test(line) &&
         !/^\s+tail -f /.test(line),
     )
-    .map((line) => line.replace(/(agent call: )[^,]+,/u, "$1<time>,"));
+    .map((line) =>
+      line
+        .replace(/(agent call: )[^,]+,/u, "$1<time>,")
+        .replace(/((?:passed|failed \(exit \d+\)), ).+$/u, "$1<time>"),
+    );
 }
 
 /** The lines of every drain's ledger in the runs folder, oldest drain first. */
@@ -781,17 +937,16 @@ async function storyRunFiles(runs: string): Promise<Record<string, string>> {
   );
 }
 
-/** A ledger line's transcript, a POSIX path from its drain's folder. */
-function transcriptOf(line: unknown): string {
-  if (
-    typeof line === "object" &&
-    line !== null &&
-    "transcript" in line &&
-    typeof line.transcript === "string"
-  ) {
-    return line.transcript;
+/**
+ * A ledger line's path to an agent call's transcript or a check run's
+ * output, a POSIX path from its drain's folder.
+ */
+function pathOf(line: unknown, key: "transcript" | "output"): string {
+  if (typeof line === "object" && line !== null) {
+    const value: unknown = Reflect.get(line, key);
+    if (typeof value === "string") return value;
   }
-  throw new Error(`A ledger line with no transcript: ${JSON.stringify(line)}`);
+  throw new Error(`A ledger line with no ${key}: ${JSON.stringify(line)}`);
 }
 
 /** The flags of an agent call's command line that its step's settings set. */
@@ -870,7 +1025,10 @@ function result(json: unknown): string {
   return `Done.\n\n<implementer-result>\n${JSON.stringify(json)}\n</implementer-result>`;
 }
 
-/** A scratch repo with these files committed in `docs/features/accounting/`. */
+/**
+ * A scratch repo with these files committed in `docs/features/accounting/`,
+ * and a config that names a full check.
+ */
 async function repoWithFeature(
   files: Record<string, string>,
 ): Promise<ScratchRepo> {
@@ -880,7 +1038,12 @@ async function repoWithFeature(
   for (const [name, text] of Object.entries(files)) {
     await writeFile(path.join(folder, name), text);
   }
-  await repo.git("add", "docs");
+  await mkdir(path.join(repo.path, ".sandcastle-drain"));
+  await writeFile(
+    path.join(repo.path, ".sandcastle-drain", "config.yaml"),
+    `${FULL_CHECK}\n`,
+  );
+  await repo.git("add", "docs", ".sandcastle-drain");
   await repo.git("commit", "--quiet", "--message", "docs: plan accounting");
   return repo;
 }

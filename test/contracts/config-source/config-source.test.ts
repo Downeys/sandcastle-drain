@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import { stringify } from "yaml";
 import type { ConfigSource } from "../../../src/application/contracts/config-source/config-source.ts";
 import { FakeConfigSource } from "../../../src/application/contracts/config-source/fakes/fake-config-source.ts";
+import type { Check } from "../../../src/domain/check/check.ts";
 import type { Config } from "../../../src/domain/config/config.ts";
 import type { StepSettings } from "../../../src/domain/step-settings/step-settings.ts";
 import type { Effort } from "../../../src/domain/step-settings/types/effort.ts";
@@ -24,15 +25,34 @@ const implementations: readonly Implementation[] = [
   },
   {
     name: "YamlConfigSource",
-    arrange: async (config) => {
-      const { lenses, ...steps } = config.steps;
-      return configSourceWith(stringify({ steps: { ...steps, ...lenses } }));
+    arrange: async ({ setup, checks, steps: { lenses, ...steps } }) => {
+      return configSourceWith(
+        stringify({
+          ...(setup === undefined ? {} : { setup }),
+          checks: { fast: tier(checks.fast), full: tier(checks.full) },
+          steps: { ...steps, ...lenses },
+        }),
+      );
     },
   },
 ];
 
-/** A config that sets every setting of every step, none to its default. */
+/**
+ * A config that sets every setting: setup, checks in both tiers, and every
+ * setting of every step, none to its default.
+ */
 const everySetting: Config = {
+  setup: "npm ci && npm run build",
+  checks: {
+    fast: [
+      { name: "lint", command: "npm run lint" },
+      { name: "unit-tests", command: "npm test -- --project unit" },
+    ],
+    full: [
+      { name: "types", command: "npm run typecheck" },
+      { name: "tests_1.all", command: "npm test\nnpm run test:e2e" },
+    ],
+  },
   steps: {
     implementer: {
       model: "claude-sonnet-5-5",
@@ -100,8 +120,13 @@ describe.each(implementations)("$name", ({ arrange }) => {
 });
 
 describe("YamlConfigSource, at the edge", () => {
+  /** The least a config file must name: one full check. */
+  const FULL_CHECK =
+    "checks:\n  full:\n    - name: tests\n      run: npm test\n";
+
   /** The defaults of ADR 0004 and ADR 0007, as the story gives them. */
   const defaults: Config = {
+    checks: { fast: [], full: [{ name: "tests", command: "npm test" }] },
     steps: {
       implementer: opus("xhigh"),
       fixer: opus("high"),
@@ -115,44 +140,88 @@ describe("YamlConfigSource, at the edge", () => {
     },
   };
 
-  test("gives the defaults when the target repo has no config file", async () => {
+  /** The problem of a target repo with no config file. */
+  const missing = {
+    kind: "unreadable",
+    problems: [
+      {
+        source: ".sandcastle-drain/config.yaml",
+        reason:
+          "is missing, and drain needs it to name at least one full check, under checks.full",
+      },
+    ],
+  };
+
+  test("refuses to start when the target repo has no config file, since drain needs a full check", async () => {
     const source = new YamlConfigSource({
       root: await tempFolder("drain-config-"),
     });
 
-    expect(await source.read()).toEqual({ kind: "read", config: defaults });
+    expect(await source.read()).toEqual(missing);
   });
 
-  test("gives the defaults when .sandcastle-drain is a file, not a folder", async () => {
+  test("refuses to start when .sandcastle-drain is a file, not a folder", async () => {
     const root = await tempFolder("drain-config-");
     await writeFile(path.join(root, ".sandcastle-drain"), "");
 
-    expect(await new YamlConfigSource({ root }).read()).toEqual({
-      kind: "read",
-      config: defaults,
-    });
+    expect(await new YamlConfigSource({ root }).read()).toEqual(missing);
   });
 
   test.each([
-    ["an empty file", ""],
-    ["a file of comments", "# Set each step's settings here.\n"],
+    ["a file that names only a full check", ""],
     ["steps with no value", "steps:\n"],
     ["a step with no value", "steps:\n  implementer:\n  security:\n"],
-  ])("gives the defaults for %s", async (_, text) => {
-    expect(await (await configSourceWith(text)).read()).toEqual({
+  ])("gives each step its defaults for %s", async (_, text) => {
+    expect(await (await configSourceWith(text + FULL_CHECK)).read()).toEqual({
       kind: "read",
       config: defaults,
     });
   });
 
-  test("changes only the settings a file sets, and every other step keeps its defaults", async () => {
+  test("takes a fast tier with no value as no fast checks", async () => {
     const source = await configSourceWith(
-      "steps:\n  implementer:\n    maxTurns: 150\n  security:\n    effort: xhigh\n",
+      "checks:\n  fast:\n  full:\n    - name: tests\n      run: npm test\n",
+    );
+
+    expect(await source.read()).toEqual({ kind: "read", config: defaults });
+  });
+
+  test("lets each tier hold a check of the same name as the other's", async () => {
+    const source = await configSourceWith(
+      [
+        "checks:",
+        "  fast:",
+        "    - name: tests",
+        "      run: npm test -- --changed",
+        "  full:",
+        "    - name: tests",
+        "      run: npm test",
+        "",
+      ].join("\n"),
     );
 
     expect(await source.read()).toEqual({
       kind: "read",
       config: {
+        ...defaults,
+        checks: {
+          fast: [{ name: "tests", command: "npm test -- --changed" }],
+          full: [{ name: "tests", command: "npm test" }],
+        },
+      },
+    });
+  });
+
+  test("changes only the settings a file sets, and every other step keeps its defaults", async () => {
+    const source = await configSourceWith(
+      "steps:\n  implementer:\n    maxTurns: 150\n  security:\n    effort: xhigh\n" +
+        FULL_CHECK,
+    );
+
+    expect(await source.read()).toEqual({
+      kind: "read",
+      config: {
+        ...defaults,
         steps: {
           ...defaults.steps,
           implementer: { ...opus("xhigh"), maxTurns: 150 },
@@ -164,7 +233,7 @@ describe("YamlConfigSource, at the edge", () => {
 
   test("takes a compactAt of 100000 tokens, the smallest Claude Code honours", async () => {
     const source = await configSourceWith(
-      "steps:\n  fixer:\n    compactAt: 100000\n",
+      "steps:\n  fixer:\n    compactAt: 100000\n" + FULL_CHECK,
     );
 
     expect(await source.read()).toMatchObject({
@@ -266,18 +335,138 @@ describe("YamlConfigSource, at the edge", () => {
     ],
     [
       "a top-level key it doesn't know",
-      "checks:\n  fast: npm test\n",
-      'has an unknown key "checks"',
+      "delivery: pr\n",
+      'has an unknown key "delivery"',
+    ],
+    [
+      "a setup with no value",
+      "setup:\n",
+      "setup has no value. Leave it out if the repo needs no setup",
+    ],
+    [
+      "a blank setup",
+      "setup: '  '\n",
+      "setup must be a command, such as npm ci",
+    ],
+    [
+      "a setup that isn't text",
+      "setup:\n  - npm ci\n",
+      "setup must be a command, such as npm ci",
+    ],
+    [
+      "a check tier it doesn't know",
+      "checks:\n  slow: []\n  full:\n    - name: tests\n      run: npm test\n",
+      'checks has an unknown check tier "slow". The check tiers are fast and full',
+    ],
+    [
+      "a fast tier that isn't a list",
+      "checks:\n  fast: npm run lint\n  full:\n    - name: tests\n      run: npm test\n",
+      'checks.fast must be a list of checks, such as "- name: lint" with "run: npm run lint"',
+    ],
+    [
+      "a fast check whose name has a space",
+      "checks:\n  fast:\n    - name: unit tests\n      run: npm test\n  full:\n    - name: tests\n      run: npm test\n",
+      'checks.fast.0.name must be letters, digits, ".", "_" and "-", starting with a letter or digit, such as unit-tests',
+    ],
+  ])("refuses %s, and says why", async (_, text, reason) => {
+    // Every file needs a full check, which only the check tests leave out.
+    const file = text.startsWith("checks:") ? text : text + FULL_CHECK;
+
+    expect(await (await configSourceWith(file)).read()).toEqual({
+      kind: "unreadable",
+      problems: [{ source: ".sandcastle-drain/config.yaml", reason }],
+    });
+  });
+
+  test.each([
+    ["an empty file", ""],
+    ["a file of comments", "# Name the checks here.\n"],
+    ["a file of steps alone", "steps:\n  implementer:\n    maxTurns: 150\n"],
+    ["checks with no value", "checks:\n"],
+    [
+      "checks with no full tier",
+      "checks:\n  fast:\n    - name: lint\n      run: npm run lint\n",
+    ],
+    ["a full tier with no value", "checks:\n  full:\n"],
+    ["an empty full tier", "checks:\n  full: []\n"],
+  ])("refuses %s, which names no full check", async (_, text) => {
+    expect(await (await configSourceWith(text)).read()).toEqual({
+      kind: "unreadable",
+      problems: [
+        {
+          source: ".sandcastle-drain/config.yaml",
+          reason:
+            'checks.full needs at least one check, such as "- name: tests" with "run: npm test"',
+        },
+      ],
+    });
+  });
+
+  test.each([
+    [
+      "checks that aren't a map",
+      "checks: npm test\n",
+      "checks must be a map from each check tier to its checks, such as full",
+    ],
+    [
+      "a full tier that isn't a list",
+      "checks:\n  full: npm test\n",
+      'checks.full must be a list of checks, such as "- name: tests" with "run: npm test"',
+    ],
+    [
+      "a check that isn't a map",
+      "checks:\n  full:\n    - npm test\n",
+      "checks.full.0 must be a check, with its name and run",
+    ],
+    [
+      "a check key it doesn't know",
+      "checks:\n  full:\n    - name: tests\n      run: npm test\n      timeout: 60\n",
+      'checks.full.0 has an unknown key "timeout"',
+    ],
+    [
+      "a check with no name",
+      "checks:\n  full:\n    - run: npm test\n",
+      'checks.full.0.name must be letters, digits, ".", "_" and "-", starting with a letter or digit, such as unit-tests',
+    ],
+    [
+      "a check name with a slash",
+      "checks:\n  full:\n    - name: ../tests\n      run: npm test\n",
+      'checks.full.0.name must be letters, digits, ".", "_" and "-", starting with a letter or digit, such as unit-tests',
+    ],
+    [
+      "a check name that starts with a dot",
+      "checks:\n  full:\n    - name: .tests\n      run: npm test\n",
+      'checks.full.0.name must be letters, digits, ".", "_" and "-", starting with a letter or digit, such as unit-tests',
+    ],
+    [
+      "a check with no run",
+      "checks:\n  full:\n    - name: tests\n",
+      "checks.full.0.run must be a command, such as npm test",
+    ],
+    [
+      "a blank run",
+      "checks:\n  full:\n    - name: tests\n      run: ' '\n",
+      "checks.full.0.run must be a command, such as npm test",
+    ],
+    [
+      "a run that isn't text",
+      "checks:\n  full:\n    - name: tests\n      run: 5\n",
+      "checks.full.0.run must be a command, such as npm test",
+    ],
+    [
+      "two checks of one tier with one name",
+      "checks:\n  full:\n    - name: tests\n      run: npm test\n    - name: types\n      run: npm run typecheck\n    - name: tests\n      run: npm run test:e2e\n",
+      'checks.full has two checks named "tests"',
     ],
     [
       "a file that isn't a map",
       "- steps\n",
-      "must be a map of settings, such as steps",
+      "must be a map of settings, such as checks",
     ],
     [
       "a file of text",
       "Opus everywhere, please.\n",
-      "must be a map of settings, such as steps",
+      "must be a map of settings, such as checks",
     ],
   ])("refuses %s, and says why", async (_, text, reason) => {
     expect(await (await configSourceWith(text)).read()).toEqual({
@@ -298,7 +487,7 @@ describe("YamlConfigSource, at the edge", () => {
       "isn't valid YAML at line 3: Nested mappings are not allowed in compact mappings",
     ],
   ])("refuses a file with %s, at its line", async (_, text, reason) => {
-    expect(await (await configSourceWith(text)).read()).toEqual({
+    expect(await (await configSourceWith(text + FULL_CHECK)).read()).toEqual({
       kind: "unreadable",
       problems: [{ source: ".sandcastle-drain/config.yaml", reason }],
     });
@@ -307,6 +496,11 @@ describe("YamlConfigSource, at the edge", () => {
   test("names every problem at once, in the file's order", async () => {
     const source = await configSourceWith(
       [
+        "setup: ' '",
+        "checks:",
+        "  full:",
+        "    - name: unit tests",
+        "      run: npm test",
         "steps:",
         "  implementer:",
         "    compactAt: 50000",
@@ -320,6 +514,8 @@ describe("YamlConfigSource, at the edge", () => {
     expect(await source.read()).toEqual({
       kind: "unreadable",
       problems: [
+        "setup must be a command, such as npm ci",
+        'checks.full.0.name must be letters, digits, ".", "_" and "-", starting with a letter or digit, such as unit-tests',
         "steps.implementer.compactAt is 50000, but Claude Code ignores a compactAt under 100000 tokens",
         'steps.implementer has an unknown key "efort"',
         'steps.security.effort is "extreme", which isn\'t one of low, medium, high, xhigh, max',
@@ -328,7 +524,7 @@ describe("YamlConfigSource, at the edge", () => {
   });
 
   test("reads a file with CRLF line endings and a byte order mark as it reads an LF one", async () => {
-    const text = "steps:\n  implementer:\n    maxTurns: 150\n";
+    const text = "steps:\n  implementer:\n    maxTurns: 150\n" + FULL_CHECK;
     const lf = await (await configSourceWith(text)).read();
 
     const crlf = await (
@@ -337,11 +533,19 @@ describe("YamlConfigSource, at the edge", () => {
 
     expect(lf).toMatchObject({
       kind: "read",
-      config: { steps: { implementer: { maxTurns: 150 } } },
+      config: {
+        checks: { full: [{ name: "tests", command: "npm test" }] },
+        steps: { implementer: { maxTurns: 150 } },
+      },
     });
     expect(crlf).toEqual(lf);
   });
 });
+
+/** A check tier's checks as a config file names them, each command as `run`. */
+function tier(checks: readonly Check[]) {
+  return checks.map(({ name, command }) => ({ name, run: command }));
+}
 
 /** A step's defaults: Claude Opus 5.5 at this effort, compacting at 200,000 tokens. */
 function opus(effort: Effort): StepSettings {

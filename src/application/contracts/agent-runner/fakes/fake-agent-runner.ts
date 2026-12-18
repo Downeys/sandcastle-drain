@@ -2,19 +2,25 @@ import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
+import type { Check } from "../../../../domain/check/check.ts";
+import type { CheckTier } from "../../../../domain/types/check-tier.ts";
+import type { Step } from "../../../../domain/types/step.ts";
+import { FakeCheckRunner } from "../../check-runner/fakes/fake-check-runner.ts";
 import type { AgentRunner } from "../agent-runner.ts";
+import type { FixerInput } from "../types/fixer-input.ts";
+import type { FixerResume } from "../types/fixer-resume.ts";
 import type { ImplementerInput } from "../types/implementer-input.ts";
 import type { ResultRetry } from "../types/result-retry.ts";
 import type { SandboxOpening } from "../types/sandbox-opening.ts";
 
 /**
- * What one agent call comes to, with what it took, or the error it throws.
- * A call given as an outcome alone takes the default figures. Its session is
- * then a `no-result` outcome's own, or else the one a result retry resumes,
- * or else `session-<story id>`.
+ * What one agent call comes to, with its structured result `R` and what it
+ * took, or the error it throws. A call given as an outcome alone takes the
+ * default figures. Its session is then a `no-result` outcome's own, or else
+ * the one the call resumes, or else `session-<story id>` for the
+ * implementer and `fixer-session-<story id>` for the fixer.
  */
-type ScriptedCall =
-  AgentCall<ImplementerResult> | AgentCallOutcome<ImplementerResult> | Error;
+type ScriptedCall<R> = AgentCall<R> | AgentCallOutcome<R> | Error;
 
 /**
  * What happens to one story: its sandbox doesn't open, or it opens and its
@@ -24,14 +30,23 @@ type ScriptedStory =
   | { readonly kind: "unavailable"; readonly reason: string }
   | {
       readonly kind: "opens";
-      readonly implementer: ScriptedCall;
+      readonly implementer: ScriptedCall<ImplementerResult>;
       /** The implementer's result retries, in order. Defaults to none. */
-      readonly retries?: readonly ScriptedCall[];
+      readonly retries?: readonly ScriptedCall<ImplementerResult>[];
       /**
-       * Runs while the implementer works, and while each retry does, before
-       * it ends, as a person's work on the host might.
+       * The fixer's agent calls, in order: the fix loop's first, then each
+       * that resumes it. Defaults to none.
+       */
+      readonly fixer?: readonly ScriptedCall<null>[];
+      /**
+       * Runs while each agent call works, before it ends, as a person's work
+       * on the host might.
        */
       readonly whileRunning?: () => void;
+      /** What setup and each check come to, as the fake check runner takes it. */
+      readonly checks?: ConstructorParameters<
+        typeof FakeCheckRunner
+      >[0]["script"];
     };
 
 /** One thing a test can see the fake do, in the order it happened. */
@@ -49,6 +64,29 @@ type FakeAgentRunnerCall =
       readonly retry: ResultRetry;
       readonly settings: StepSettings;
     }
+  | {
+      readonly kind: "fixed";
+      readonly story: string;
+      readonly input: FixerInput;
+      readonly settings: StepSettings;
+    }
+  | {
+      readonly kind: "fixer-resumed";
+      readonly story: string;
+      readonly resume: FixerResume;
+      readonly settings: StepSettings;
+    }
+  | {
+      readonly kind: "setup-ran";
+      readonly story: string;
+      readonly command: string;
+    }
+  | {
+      readonly kind: "check-ran";
+      readonly story: string;
+      readonly check: Check;
+      readonly tier: CheckTier;
+    }
   | { readonly kind: "closed"; readonly story: string };
 
 /** An agent runner that replays a script, by story id, and records its calls. */
@@ -60,7 +98,10 @@ export class FakeAgentRunner implements AgentRunner {
     this.#script = script;
   }
 
-  /** Every sandbox opened, agent call run and sandbox closed, in order. */
+  /**
+   * Every sandbox opened, agent call run, setup and check run, and sandbox
+   * closed, in order.
+   */
   get calls(): readonly FakeAgentRunnerCall[] {
     return this.#calls;
   }
@@ -78,17 +119,31 @@ export class FakeAgentRunner implements AgentRunner {
     }
     this.#calls.push({ kind: "opened", story: story.id, branch: story.branch });
     const retries = [...(scripted.retries ?? [])];
-    let calls = 0;
-    const replay = (
-      call: ScriptedCall,
+    const fixes = [...(scripted.fixer ?? [])];
+    // The sandbox's agent calls and check runs, numbered as the sandcastle
+    // agent runner numbers them.
+    let runs = 0;
+    const numbered = () => (runs += 1);
+    const replay = <R>(
+      call: ScriptedCall<R>,
+      step: Step,
       session: string,
-    ): AgentCall<ImplementerResult> => {
-      calls += 1;
+    ): AgentCall<R> => {
+      const number = numbered();
       scripted.whileRunning?.();
       if (call instanceof Error) throw call;
       return "kind" in call
-        ? withDefaultFigures(call, `${story.id}/${calls}-implementer`, session)
+        ? withDefaultFigures(call, `${story.id}/${number}-${step}`, session)
         : call;
+    };
+    const nextFix = (): ScriptedCall<null> => {
+      const next = fixes.shift();
+      if (next === undefined) {
+        throw new Error(
+          `The fake agent runner has no fixer call scripted for ${story.id}.`,
+        );
+      }
+      return next;
     };
     return {
       kind: "opened",
@@ -100,7 +155,11 @@ export class FakeAgentRunner implements AgentRunner {
             input,
             settings,
           });
-          return replay(scripted.implementer, `session-${story.id}`);
+          return replay(
+            scripted.implementer,
+            "implementer",
+            `session-${story.id}`,
+          );
         },
         retryImplementer: async (retry, settings) => {
           this.#calls.push({
@@ -115,8 +174,27 @@ export class FakeAgentRunner implements AgentRunner {
               `The fake agent runner has no retry scripted for ${story.id}.`,
             );
           }
-          return replay(next, retry.session);
+          return replay(next, "implementer", retry.session);
         },
+        runFixer: async (input, settings) => {
+          this.#calls.push({ kind: "fixed", story: story.id, input, settings });
+          return replay(nextFix(), "fixer", `fixer-session-${story.id}`);
+        },
+        resumeFixer: async (resume, settings) => {
+          this.#calls.push({
+            kind: "fixer-resumed",
+            story: story.id,
+            resume,
+            settings,
+          });
+          return replay(nextFix(), "fixer", resume.session);
+        },
+        checks: new FakeCheckRunner({
+          story: story.id,
+          ...(scripted.checks === undefined ? {} : { script: scripted.checks }),
+          numbered,
+          log: this.#calls,
+        }),
         close: async () => {
           this.#calls.push({ kind: "closed", story: story.id });
         },
@@ -130,11 +208,11 @@ export class FakeAgentRunner implements AgentRunner {
  * transcript named as the sandcastle agent runner names it, and this
  * session, unless the outcome holds its own.
  */
-function withDefaultFigures(
-  outcome: AgentCallOutcome<ImplementerResult>,
+function withDefaultFigures<R>(
+  outcome: AgentCallOutcome<R>,
   name: string,
   session: string,
-): AgentCall<ImplementerResult> {
+): AgentCall<R> {
   const terminalReason =
     outcome.kind === "ended-early"
       ? outcome.terminalReason

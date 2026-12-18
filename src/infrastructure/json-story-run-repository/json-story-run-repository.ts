@@ -15,6 +15,7 @@ import type { StoryRunRead } from "../../application/contracts/story-run-reposit
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
+import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
 import { RUNS_FOLDER } from "../constants/runs-folder.ts";
 import { excludeFolders } from "../utils/exclude-folders.ts";
@@ -196,11 +197,7 @@ function fileOf(storyRun: StoryRun): StoryRunFile {
     story: storyRun.story,
     number: storyRun.number,
     storyBranch: storyRun.storyBranch,
-    steps: storyRun.steps.map((step) => ({
-      step: step.step,
-      session: step.session ?? null,
-      outcome: agentCallOutcomeFile(step.outcome),
-    })),
+    steps: storyRun.steps.map(stepFile),
     outcome:
       storyRun.outcome === undefined
         ? null
@@ -208,15 +205,59 @@ function fileOf(storyRun: StoryRun): StoryRunFile {
   };
 }
 
-/** A step's outcome, as `fileOf` writes it. */
-function agentCallOutcomeFile(
-  outcome: AgentCallOutcome<ImplementerResult>,
-): StoryRunFile["steps"][number]["outcome"] {
+/** A completed step, as `fileOf` writes it. */
+function stepFile(step: CompletedStep): StoryRunFile["steps"][number] {
+  switch (step.step) {
+    case "implementer":
+      return {
+        step: step.step,
+        session: step.session ?? null,
+        outcome: agentCallOutcomeFile(step.outcome, implementerResultFile),
+      };
+    case "full-checks":
+      return {
+        step: step.step,
+        round: step.round,
+        checks: step.checks.map(({ check, outcome }) => ({
+          check,
+          outcome:
+            outcome.kind === "passed"
+              ? { kind: outcome.kind }
+              : { kind: outcome.kind, exitCode: outcome.exitCode },
+        })),
+        fingerprint:
+          step.fingerprint === undefined
+            ? null
+            : step.fingerprint.map(({ check, exitCode, failures }) => ({
+                check,
+                exitCode,
+                failures: [...failures],
+              })),
+      };
+    case "fixer":
+      return {
+        step: step.step,
+        round: step.round,
+        session: step.session ?? null,
+        outcome: agentCallOutcomeFile(step.outcome, () => null),
+      };
+    default:
+      throw new Error(
+        `A step of an unknown kind: ${JSON.stringify(step satisfies never)}`,
+      );
+  }
+}
+
+/** An agent call's outcome, its result as `resultFile` writes it. */
+function agentCallOutcomeFile<R, F>(
+  outcome: AgentCallOutcome<R>,
+  resultFile: (result: R) => F,
+) {
   switch (outcome.kind) {
     case "returned":
       return {
         kind: outcome.kind,
-        result: implementerResultFile(outcome.result),
+        result: resultFile(outcome.result),
         commits: outcome.commits,
       };
     case "failed":

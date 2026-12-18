@@ -1,5 +1,4 @@
 import * as z from "zod";
-import type { AgentCallOutcome } from "../../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../domain/implementer-result/implementer-result.ts";
 import type { StoryRun } from "../../../domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../../domain/story-run/types/completed-step.ts";
@@ -37,50 +36,96 @@ const implementerResult = z
 
 const commits = z.int().nonnegative();
 
-const agentCallOutcome = z
-  .discriminatedUnion("kind", [
-    z.object({
-      kind: z.literal("returned"),
-      result: implementerResult,
-      commits,
-    }),
-    z.object({ kind: z.literal("failed"), reason: z.string() }),
-    z.object({
+/**
+ * An agent call's outcome, other than `returned`, which is the same for
+ * every step's agent calls.
+ */
+const OTHER_OUTCOMES = [
+  z.object({ kind: z.literal("failed"), reason: z.string() }),
+  z
+    .object({
       kind: z.literal("ended-early"),
       terminalReason: z.string(),
       detail: z.string().nullable(),
-    }),
-    z.object({
-      kind: z.literal("no-result"),
-      problem: z.discriminatedUnion("kind", [
-        z.object({ kind: z.literal("missing") }),
-        z.object({
-          kind: z.enum(["invalid-json", "fails-schema"]),
-          detail: z.string(),
-          block: z.string(),
-        }),
-      ]),
-      commits,
-      session: z.string(),
-    }),
-    z.object({ kind: z.literal("out-of-step"), reason: z.string() }),
-  ])
-  .transform((outcome): AgentCallOutcome<ImplementerResult> => {
-    if (outcome.kind !== "ended-early") return outcome;
-    const { detail, ...rest } = outcome;
-    return { ...rest, ...(detail === null ? {} : { detail }) };
-  });
+    })
+    .transform(({ detail, ...outcome }) => ({
+      ...outcome,
+      ...(detail === null ? {} : { detail }),
+    })),
+  z.object({
+    kind: z.literal("no-result"),
+    problem: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("missing") }),
+      z.object({
+        kind: z.enum(["invalid-json", "fails-schema"]),
+        detail: z.string(),
+        block: z.string(),
+      }),
+    ]),
+    commits,
+    session: z.string(),
+  }),
+  z.object({ kind: z.literal("out-of-step"), reason: z.string() }),
+] as const;
+
+/** An agent call's outcome, whose structured result `result` reads. */
+function agentCallOutcome<R extends z.ZodType>(result: R) {
+  return z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("returned"), result, commits }),
+    ...OTHER_OUTCOMES,
+  ]);
+}
+
+const checkOutcome = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("passed") }),
+  z.object({ kind: z.literal("failed"), exitCode: z.int() }),
+]);
+
+const failureFingerprint = z.array(
+  z.object({
+    check: z.string(),
+    exitCode: z.int(),
+    failures: z.array(z.string()),
+  }),
+);
 
 const completedStep = z
-  .object({
-    step: z.literal("implementer"),
-    session: z.string().nullable(),
-    outcome: agentCallOutcome,
-  })
-  .transform(({ session, ...step }): CompletedStep => ({
-    ...step,
-    ...(session === null ? {} : { session }),
-  }));
+  .discriminatedUnion("step", [
+    z.object({
+      step: z.literal("implementer"),
+      session: z.string().nullable(),
+      outcome: agentCallOutcome(implementerResult),
+    }),
+    z.object({
+      step: z.literal("full-checks"),
+      round: z.int().nonnegative(),
+      checks: z.array(z.object({ check: z.string(), outcome: checkOutcome })),
+      fingerprint: failureFingerprint.nullable(),
+    }),
+    z.object({
+      step: z.literal("fixer"),
+      round: z.int().positive(),
+      session: z.string().nullable(),
+      outcome: agentCallOutcome(z.null()),
+    }),
+  ])
+  .transform((step): CompletedStep => {
+    switch (step.step) {
+      case "implementer":
+      case "fixer": {
+        const { session, ...rest } = step;
+        return { ...rest, ...(session === null ? {} : { session }) };
+      }
+      case "full-checks": {
+        const { fingerprint, ...rest } = step;
+        return { ...rest, ...(fingerprint === null ? {} : { fingerprint }) };
+      }
+      default:
+        throw new Error(
+          `A step of an unknown kind: ${JSON.stringify(step satisfies never)}`,
+        );
+    }
+  });
 
 const storyRunOutcome = z
   .discriminatedUnion("kind", [

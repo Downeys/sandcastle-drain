@@ -20,10 +20,17 @@ Your story, with its acceptance criteria:
 {{storyText}}
 </story>
 
+This repository's fast checks:
+
+<fast-checks>
+{{fastChecks}}
+</fast-checks>
+
 ## How to work
 
 - Follow this repository's own conventions and its Claude configuration, such as its `CLAUDE.md` and `.claude/` folder.
 - Work test-first, and commit after every slice that turns green.
+- Run the fast checks while you work and before each commit, and keep them passing.
 - Write commit messages in this repository's conventions. Your commits travel as patches, which lose two things: never start a subject with `[`, and never put a `---` line in a message body.
 - Stay on the branch you are on. Don't switch branches, and don't push.
 - Use `done` only when every acceptance criterion is met and your work is committed.

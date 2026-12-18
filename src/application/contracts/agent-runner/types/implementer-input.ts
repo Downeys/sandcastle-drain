@@ -1,3 +1,4 @@
+import type { Check } from "../../../../domain/check/check.ts";
 import type { Story } from "../../../../domain/story/story.ts";
 
 /** What the implementer is told about its story (ADR 0004). */
@@ -12,4 +13,6 @@ export type ImplementerInput = {
     readonly title: string;
     readonly summary: string;
   }[];
+  /** The target repo's fast checks, to run while it works, in order. */
+  readonly fastChecks: readonly Check[];
 };

@@ -180,7 +180,10 @@ test("says when a step's agent call ended early, and why", async () => {
 /** An implementer's agent call that took 4.25 s, as its event gives it. */
 function agentCallEnded(
   call: Partial<
-    Extract<DrainFeatureEvent, { kind: "agent-call-ended" }>["call"]
+    Extract<
+      DrainFeatureEvent,
+      { kind: "agent-call-ended"; step: "implementer" }
+    >["call"]
   > = {},
 ): DrainFeatureEvent {
   return {
@@ -254,7 +257,7 @@ test("says when an agent call isn't in the ledger, and why", async () => {
     {
       kind: "ledger-not-written",
       story: LEDGER,
-      step: "implementer",
+      about: { kind: "agent-call", step: "implementer" },
       reason:
         "ENOSPC: no space left on device,\n  write '.sandcastle-drain/runs/2026-12-14T103205Z/ledger.jsonl'",
     },
@@ -263,6 +266,161 @@ test("says when an agent call isn't in the ledger, and why", async () => {
   expect(stdout[0]).toBe(
     "ledger: an agent call of the implementer isn't in the ledger: ENOSPC: no space left on device, write '.sandcastle-drain/runs/2026-12-14T103205Z/ledger.jsonl'",
   );
+});
+
+/** The fixer's step settings when the config sets none. */
+const FIXER: StepSettings = { ...SETTINGS, effort: "high" };
+
+/** The full check `fixed`'s run, which took 0.4 s and failed with exit 1. */
+const FIXED_FAILS: Extract<
+  DrainFeatureEvent,
+  { kind: "check-run-ended" }
+>["run"] = {
+  check: { name: "fixed", command: "test -f fixed.txt" },
+  tier: "full",
+  startedAt: "2026-12-14T10:33:00.000Z",
+  durationMs: 400,
+  outcome: { kind: "failed", exitCode: 1 },
+  output: "FAIL fixed.txt is missing\n",
+  log: "ledger/3-full-fixed.log",
+};
+
+/** The setup's run, which took 3.1 s and passed. */
+const SETUP_PASSES: Extract<DrainFeatureEvent, { kind: "setup-ended" }>["run"] =
+  {
+    command: "npm ci",
+    startedAt: "2026-12-14T10:32:05.000Z",
+    durationMs: 3_150,
+    outcome: { kind: "passed" },
+    output: "added 12 packages\n",
+    log: "ledger/setup.log",
+  };
+
+test.each<[string, DrainFeatureEvent, string]>([
+  [
+    "setup that passed",
+    { kind: "setup-ended", story: LEDGER, run: SETUP_PASSES },
+    "ledger: setup passed, 3.1 s",
+  ],
+  [
+    "setup that failed",
+    {
+      kind: "setup-ended",
+      story: LEDGER,
+      run: { ...SETUP_PASSES, outcome: { kind: "failed", exitCode: 1 } },
+    },
+    "ledger: setup failed (exit 1), 3.1 s",
+  ],
+  [
+    "a full check that failed",
+    { kind: "check-run-ended", story: LEDGER, run: FIXED_FAILS },
+    "ledger: full check fixed failed (exit 1), 0.4 s",
+  ],
+  [
+    "a full check that passed",
+    {
+      kind: "check-run-ended",
+      story: LEDGER,
+      run: { ...FIXED_FAILS, durationMs: 300, outcome: { kind: "passed" } },
+    },
+    "ledger: full check fixed passed, 0.3 s",
+  ],
+  [
+    "the fixer's step, as it starts, with its run",
+    {
+      kind: "step-started",
+      story: LEDGER,
+      step: "fixer",
+      settings: FIXER,
+      run: { number: 1, of: 5 },
+    },
+    "ledger: fixer started (claude-opus-5-5, effort high), run 1 of 5",
+  ],
+  [
+    "a fixer's agent call",
+    {
+      kind: "agent-call-ended",
+      story: LEDGER,
+      step: "fixer",
+      settings: FIXER,
+      call: {
+        outcome: { kind: "returned", result: null, commits: 1 },
+        startedAt: "2026-12-14T10:33:01.000Z",
+        durationMs: 4_250,
+        tokens: { input: 3, output: 500, cacheRead: 20_000, cacheWrite: 1_497 },
+        costUsd: 0.5,
+        turns: 9,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/4-fixer.transcript.jsonl",
+      },
+    },
+    "ledger: fixer's agent call: 4.2 s, 22,000 tokens, ~$0.50",
+  ],
+  [
+    "the fixer's step, ended with a commit",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "fixer",
+      call: { kind: "returned", result: null, commits: 1 },
+    },
+    "ledger: fixer finished, with 1 commit",
+  ],
+  [
+    "the fixer's step, ended with commits",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "fixer",
+      call: { kind: "returned", result: null, commits: 3 },
+    },
+    "ledger: fixer finished, with 3 commits",
+  ],
+  [
+    "the fixer's step, ended with no commit",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "fixer",
+      call: { kind: "returned", result: null, commits: 0 },
+    },
+    "ledger: fixer finished, with no commit",
+  ],
+  [
+    "the fixer's step, failed",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "fixer",
+      call: { kind: "failed", reason: "claude-code exited with code 1" },
+    },
+    "ledger: fixer failed",
+  ],
+  [
+    "the fixer's step, ended out of step",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "fixer",
+      call: { kind: "out-of-step", reason: "the story branch is gone" },
+    },
+    "ledger: fixer ended out of step with the host",
+  ],
+  [
+    "a check run's line that isn't in the ledger",
+    {
+      kind: "ledger-not-written",
+      story: LEDGER,
+      about: { kind: "check-run", check: "fixed" },
+      reason: "ENOSPC: no space left on device",
+    },
+    "ledger: a run of the check fixed isn't in the ledger: ENOSPC: no space left on device",
+  ],
+])("says what became of %s", async (_, event, line) => {
+  const stdout = await stdoutOf([event]);
+
+  expect(stdout[0]).toBe(line);
 });
 
 const TOTAL = { id: "total", title: "Total each story's tokens" };

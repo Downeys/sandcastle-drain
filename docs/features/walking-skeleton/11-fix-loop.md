@@ -1,6 +1,6 @@
 ---
 title: Run the checks and the fix loop
-status: ready
+status: drained
 dependencies: [result-retries, ledger, story-run-state]
 ---
 

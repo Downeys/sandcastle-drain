@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { DEFAULT_CONFIG } from "../../../domain/config/constants/default-config.ts";
+import { DEFAULT_STEPS } from "../../../domain/config/constants/default-steps.ts";
 import { EFFORTS } from "../../../domain/step-settings/constants/efforts.ts";
 import { MIN_COMPACT_AT } from "../../../domain/step-settings/constants/min-compact-at.ts";
 
@@ -8,8 +8,78 @@ const STEPS = [
   "implementer",
   "fixer",
   "polisher",
-  ...Object.keys(DEFAULT_CONFIG.steps.lenses),
+  ...Object.keys(DEFAULT_STEPS.lenses),
 ];
+
+/** A check's name, which is safe in a log file's name. */
+const CHECK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+
+const CHECK_NAME_PROBLEM =
+  'must be letters, digits, ".", "_" and "-", starting with a letter or digit, such as unit-tests';
+
+const NO_FULL_CHECK =
+  'needs at least one check, such as "- name: tests" with "run: npm test"';
+
+/** A shell command: text with something besides spaces in it. */
+function command(problem: string, noValue?: string) {
+  return z
+    .string({ error: setting(problem, noValue ?? problem) })
+    .regex(/\S/u, { error: problem });
+}
+
+const check = z.strictObject(
+  {
+    name: z
+      .string({ error: CHECK_NAME_PROBLEM })
+      .regex(CHECK_NAME, { error: CHECK_NAME_PROBLEM }),
+    run: command("must be a command, such as npm test"),
+  },
+  { error: map("key", "must be a check, with its name and run") },
+);
+
+/** A check tier's checks, each name once. */
+function tier(notAList: (input: unknown) => string) {
+  return z
+    .array(check, { error: (issue) => notAList(issue.input) })
+    .superRefine((checks, context) => {
+      for (const [name, named] of Map.groupBy(checks, (each) => each.name)) {
+        if (named.length < 2) continue;
+        const count = named.length === 2 ? "two" : String(named.length);
+        context.addIssue({
+          code: "custom",
+          message: `has ${count} checks named ${JSON.stringify(name)}`,
+          input: checks,
+        });
+      }
+    });
+}
+
+const checks = z.preprocess(
+  // `checks` with no value, or none at all, names no full check.
+  (input) => input ?? {},
+  z.strictObject(
+    {
+      fast: tier(
+        () =>
+          'must be a list of checks, such as "- name: lint" with "run: npm run lint"',
+      )
+        .nullable()
+        .exactOptional(),
+      full: tier((input) =>
+        input === undefined || input === null
+          ? NO_FULL_CHECK
+          : 'must be a list of checks, such as "- name: tests" with "run: npm test"',
+      ).min(1, { error: NO_FULL_CHECK }),
+    },
+    {
+      error: map(
+        "check tier",
+        "must be a map from each check tier to its checks, such as full",
+        ". The check tiers are fast and full",
+      ),
+    },
+  ),
+);
 
 const stepSettings = z
   .strictObject(
@@ -66,27 +136,39 @@ const steps = z
   .nullable();
 
 /**
- * `.sandcastle-drain/config.yaml`: each step's settings under `steps`, by the
+ * `.sandcastle-drain/config.yaml`: the target repo's setup command, its
+ * checks under `checks`, by check tier, as lists of `name` and `run`, with at
+ * least one full check, and each step's settings under `steps`, by the
  * step's name. A setting it leaves out keeps its default. Each issue's
  * message reads after the dotted path to its key, such as
  * `steps.implementer.maxTurns`.
  */
-export const CONFIG_FILE_SCHEMA = z
-  .strictObject(
-    { steps: steps.exactOptional() },
-    { error: map("key", "must be a map of settings, such as steps") },
-  )
-  .nullable();
+export const CONFIG_FILE_SCHEMA = z.preprocess(
+  // An empty file, or one of comments, names no full check.
+  (input) => input ?? {},
+  z.strictObject(
+    {
+      setup: command(
+        "must be a command, such as npm ci",
+        "has no value. Leave it out if the repo needs no setup",
+      ).exactOptional(),
+      checks,
+      steps: steps.exactOptional(),
+    },
+    { error: map("key", "must be a map of settings, such as checks") },
+  ),
+);
 
 /**
- * A setting's message: `has no value` for a key a file leaves empty, which
- * a later override file may give a meaning, and else `problem`.
+ * A setting's message: `noValue` for a key a file leaves empty, which a
+ * later override file may give a meaning, and else `problem`.
  */
-function setting(problem: string | ((input: unknown) => string)) {
+function setting(
+  problem: string | ((input: unknown) => string),
+  noValue = "has no value. Leave it out to use the default",
+) {
   return (issue: { readonly input?: unknown }) => {
-    if (issue.input === null) {
-      return "has no value. Leave it out to use the default";
-    }
+    if (issue.input === null) return noValue;
     return typeof problem === "string" ? problem : problem(issue.input);
   };
 }

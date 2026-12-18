@@ -11,6 +11,8 @@ import {
 } from "@ai-hero/sandcastle";
 import type { ZodType } from "zod";
 import type { AgentRunner } from "../../application/contracts/agent-runner/agent-runner.ts";
+import type { FixerInput } from "../../application/contracts/agent-runner/types/fixer-input.ts";
+import type { FixerResume } from "../../application/contracts/agent-runner/types/fixer-resume.ts";
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
 import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
@@ -20,6 +22,7 @@ import type { ImplementerResult } from "../../domain/implementer-result/implemen
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { Step } from "../../domain/types/step.ts";
 import { RUNS_FOLDER } from "../constants/runs-folder.ts";
+import { SandcastleCheckRunner } from "../sandcastle-check-runner/sandcastle-check-runner.ts";
 import { excludeFolders } from "../utils/exclude-folders.ts";
 import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
@@ -28,8 +31,10 @@ import { PRE_COMPACT_HOOK } from "./constants/pre-compact-hook.ts";
 import type { ModelUsage } from "./types/model-usage.ts";
 import type { ResultEvent } from "./types/result-event.ts";
 import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts";
-import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { asAgentCall } from "./utils/as-agent-call.ts";
+import { fixerPrompt } from "./utils/fixer-prompt.ts";
+import { fixerResumedPrompt } from "./utils/fixer-resumed-prompt.ts";
+import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
 import { resultRetryPrompt } from "./utils/result-retry-prompt.ts";
 import { thisCallSpend } from "./utils/this-call-spend.ts";
@@ -78,8 +83,11 @@ type OpenSandbox = {
   readonly logs: string;
   /** The runner's clock. */
   readonly now: () => Date;
-  /** How many agent calls the sandbox has run so far. */
-  calls: number;
+  /**
+   * How many agent calls and check runs the sandbox has run so far, which
+   * number their transcripts and logs in one sequence.
+   */
+  runs: number;
   /**
    * The latest `modelUsage` of each session in the sandbox, by session id,
    * for a call whose `result` event lacks its own usage (ADR 0008).
@@ -169,7 +177,7 @@ export class SandcastleAgentRunner implements AgentRunner {
       openingHead,
       logs: path.join(this.#logs, story.id),
       now: this.#now,
-      calls: 0,
+      runs: 0,
       sessionUsage: new Map(),
     };
     return {
@@ -179,6 +187,15 @@ export class SandcastleAgentRunner implements AgentRunner {
           runImplementer(open, input, settings),
         retryImplementer: (retry, settings) =>
           retryImplementer(open, retry, settings),
+        runFixer: (input, settings) => runFixer(open, input, settings),
+        resumeFixer: (resume, settings) => resumeFixer(open, resume, settings),
+        checks: new SandcastleCheckRunner({
+          sandbox,
+          story: story.id,
+          logs: open.logs,
+          now: this.#now,
+          numbered: () => (open.runs += 1),
+        }),
         close: async () => {
           await sandbox.close();
         },
@@ -223,6 +240,35 @@ async function retryImplementer(
   });
 }
 
+/** The fix loop's first fixer call (ADR 0004). */
+async function runFixer(
+  open: OpenSandbox,
+  input: FixerInput,
+  settings: StepSettings,
+): Promise<AgentCall<null>> {
+  return plainCall(open, {
+    step: "fixer",
+    agent: agentFor(settings),
+    prompt: await fixerPrompt(input),
+  });
+}
+
+/**
+ * A fixer's call that resumes the session of the fix loop's previous fixer
+ * call, as a result retry resumes the implementer's.
+ */
+async function resumeFixer(
+  open: OpenSandbox,
+  resume: FixerResume,
+  settings: StepSettings,
+): Promise<AgentCall<null>> {
+  return plainCall(open, {
+    step: "fixer",
+    agent: agentFor(settings, ["--resume", resume.session]),
+    prompt: await fixerResumedPrompt(resume),
+  });
+}
+
 /**
  * Claude Code with a step's settings (ADR 0004, ADR 0007): its model and
  * effort, its limits when they're set, and in its `--settings` the
@@ -259,11 +305,9 @@ function agentFor(
 async function structuredCall<R>(
   open: OpenSandbox,
   {
-    step,
     tag,
     schema,
-    agent,
-    prompt,
+    ...call
   }: {
     readonly step: Step;
     readonly tag: string;
@@ -271,6 +315,46 @@ async function structuredCall<R>(
     readonly agent: AgentProvider;
     readonly prompt: string;
   },
+): Promise<AgentCall<R>> {
+  return callWithFigures(open, call, (end) => outcomeOf(end, tag, schema));
+}
+
+/**
+ * Runs an agent call that gives no structured result, such as the fixer's.
+ * What it comes to is its commits. It gives back the call with what it took
+ * (ADR 0008).
+ */
+async function plainCall(
+  open: OpenSandbox,
+  call: {
+    readonly step: Step;
+    readonly agent: AgentProvider;
+    readonly prompt: string;
+  },
+): Promise<AgentCall<null>> {
+  return callWithFigures(open, call, (end) =>
+    end.kind === "ran"
+      ? { kind: "returned", result: null, commits: end.run.commits.length }
+      : end,
+  );
+}
+
+/**
+ * Runs an agent call, reads what it came to with `read`, and gives back the
+ * call with what it took (ADR 0008).
+ */
+async function callWithFigures<R>(
+  open: OpenSandbox,
+  {
+    step,
+    agent,
+    prompt,
+  }: {
+    readonly step: Step;
+    readonly agent: AgentProvider;
+    readonly prompt: string;
+  },
+  read: (end: CallEnd) => AgentCallOutcome<R>,
 ): Promise<AgentCall<R>> {
   const call = await runCall(open, { agent, prompt, step });
   const { result } = call;
@@ -286,7 +370,7 @@ async function structuredCall<R>(
     open.sessionUsage.set(session, result.modelUsage);
   }
   return {
-    outcome: outcomeOf(call.end, tag, schema),
+    outcome: read(call.end),
     startedAt: call.startedAt,
     durationMs: call.durationMs,
     ...spend,
@@ -397,8 +481,8 @@ async function runCall(
   /** The call's transcript, as a POSIX path from the drain's folder. */
   readonly transcript: string;
 }> {
-  open.calls += 1;
-  const call = `${open.calls}-${step}`;
+  open.runs += 1;
+  const call = `${open.runs}-${step}`;
   const stream = watchingStream(agent);
   const wrapped = asAgentCall(withCleanTree(stream.agent));
   let end: CallEnd;

@@ -39,11 +39,41 @@ export class JsonLinesLedger implements Ledger {
 }
 
 /**
- * A line with its keys in the ledger's fixed order, whatever order they were
- * given in, so the file reads the same from drain to drain. Story 11's check
- * run lines get an order of their own.
+ * A line with its keys in the ledger's fixed order for its kind (ADR 0008),
+ * whatever order they were given in, so the file reads the same from drain
+ * to drain.
  */
 function inOrder(line: LedgerLine): LedgerLine {
+  switch (line.kind) {
+    case "agent-call":
+      return agentCallInOrder(line);
+    case "check-run":
+      return {
+        kind: line.kind,
+        drain: line.drain,
+        feature: line.feature,
+        story: line.story,
+        check: line.check,
+        tier: line.tier,
+        label: line.label,
+        startedAt: line.startedAt,
+        durationMs: line.durationMs,
+        outcome: line.outcome,
+        exitCode: line.exitCode,
+        fingerprint: line.fingerprint === null ? null : [...line.fingerprint],
+        output: line.output,
+      };
+    default:
+      throw new Error(
+        `A ledger line of an unknown kind: ${JSON.stringify(line satisfies never)}`,
+      );
+  }
+}
+
+/** An agent call's line, with its keys in the ledger's fixed order. */
+function agentCallInOrder(
+  line: Extract<LedgerLine, { readonly kind: "agent-call" }>,
+): LedgerLine {
   const { tokens } = line;
   return {
     kind: line.kind,

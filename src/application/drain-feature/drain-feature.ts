@@ -10,12 +10,11 @@ import type { OrderProblem } from "../../domain/drain-order/types/order-problem.
 import type { Feature } from "../../domain/feature/feature.ts";
 import { squashCommitFor } from "../../domain/squash-commit-for/squash-commit-for.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
-import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { waitingOn } from "../../domain/waiting-on/waiting-on.ts";
 import type { Story } from "../../domain/story/story.ts";
-import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
+import type { Config } from "../../domain/config/config.ts";
 import type { StoryHeading } from "../../domain/drain-event/types/story-heading.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
@@ -29,6 +28,8 @@ import type { StatusWrite } from "../contracts/tracker/types/status-write.ts";
 import type { Problem } from "../types/problem.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
+import type { StoryRunState } from "./types/story-run-state.ts";
+import { fixLoop } from "./utils/fix-loop.ts";
 import { ledgerSubscriber } from "./utils/ledger-subscriber.ts";
 
 /** How many result retries a step's agent call gets (ADR 0004). */
@@ -184,7 +185,7 @@ export async function drainFeature(
     return await runStories(feature, ready, {
       featureBranch,
       brought,
-      settings: configRead.config.steps.implementer,
+      config: configRead.config,
       tracker,
       git,
       agentRunner,
@@ -205,7 +206,7 @@ async function runStories(
   {
     featureBranch,
     brought,
-    settings,
+    config,
     tracker,
     git,
     agentRunner,
@@ -215,8 +216,7 @@ async function runStories(
     readonly featureBranch: string;
     /** How the drain brought the feature branch up to date. */
     readonly brought: Partial<Extract<DrainEvent, { kind: "drain-started" }>>;
-    /** The implementer's step settings. */
-    readonly settings: StepSettings;
+    readonly config: Config;
     readonly tracker: Tracker;
     readonly git: Git;
     readonly agentRunner: AgentRunner;
@@ -303,7 +303,7 @@ async function runStories(
         title: titles.get(id) ?? id,
         summary,
       })),
-      settings,
+      config,
       git,
       agentRunner,
       state,
@@ -351,7 +351,7 @@ async function runStory(
     feature,
     featureBranch,
     drainedStories,
-    settings,
+    config,
     git,
     agentRunner,
     state,
@@ -360,8 +360,7 @@ async function runStory(
     readonly feature: Feature;
     readonly featureBranch: string;
     readonly drainedStories: ImplementerInput["drainedStories"];
-    /** The implementer's step settings. */
-    readonly settings: StepSettings;
+    readonly config: Config;
     readonly git: Git;
     readonly agentRunner: AgentRunner;
     /** The story run's state, which saves each step it completes. */
@@ -415,8 +414,16 @@ async function runStory(
     return needsHuman(`its sandbox didn't open: ${opening.reason}`);
   }
   const { sandbox } = opening;
+  const settings = config.steps.implementer;
   let outcome: StoryRunOutcome;
   try {
+    if (config.setup !== undefined) {
+      const run = await sandbox.checks.runSetup(config.setup);
+      onEvent({ kind: "setup-ended", story: heading, run });
+      if (run.outcome.kind === "failed") {
+        return needsHuman(setupFailure(run.outcome.exitCode, run.output));
+      }
+    }
     onEvent({
       kind: "step-started",
       story: heading,
@@ -430,6 +437,7 @@ async function runStory(
             feature: { title: feature.title, description: feature.description },
             story,
             drainedStories,
+            fastChecks: config.checks.fast,
           },
           settings,
         ),
@@ -463,8 +471,18 @@ async function runStory(
       ...(session === undefined ? {} : { session }),
     });
     outcome = afterImplementer(call);
+    if (outcome.kind === "drained") {
+      const loop = await fixLoop(sandbox, {
+        story,
+        fullChecks: config.checks.full,
+        settings: config.steps.fixer,
+        state,
+        onEvent,
+      });
+      if (loop.kind === "needs-human") outcome = needsHuman(loop.reason);
+    }
   } finally {
-    // Also when the implementer throws: the error stops the drain.
+    // Also when a step throws: the error stops the drain.
     await sandbox.close();
   }
   if (outcome.kind !== "drained") return outcome;
@@ -580,14 +598,6 @@ function commitsOf(call: AgentCallOutcome<unknown>): number {
     : 0;
 }
 
-/** A story run's state as it goes, which saves itself whole at each change. */
-type StoryRunState = {
-  /** Saves the story run with this step completed after its others. */
-  readonly completed: (step: CompletedStep) => Promise<void>;
-  /** Saves the story run with how it ended. */
-  readonly ended: (outcome: StoryRunOutcome) => Promise<void>;
-};
-
 /** The state of a story run that has started, saved at each change. */
 function savedAsItGoes(
   storyRuns: StoryRunRepository,
@@ -617,6 +627,28 @@ function notWritten(write: Exclude<StatusWrite, { kind: "written" }>): string {
         `A status write of an unknown kind: ${JSON.stringify(write satisfies never)}`,
       );
   }
+}
+
+/** The most of a failed setup's output that its reason keeps. */
+const SETUP_OUTPUT_LENGTH = 300;
+
+/**
+ * Why a story whose setup failed needs a human: the exit code, and the last
+ * lines of the setup's output, on one line and cut to their last 300
+ * characters.
+ */
+function setupFailure(exitCode: number, output: string): string {
+  const said = output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join(" ");
+  if (said === "") return `its setup failed (exit ${exitCode}), with no output`;
+  const tail =
+    said.length <= SETUP_OUTPUT_LENGTH
+      ? said
+      : `…${said.slice(-(SETUP_OUTPUT_LENGTH - 1))}`;
+  return `its setup failed (exit ${exitCode}): ${tail}`;
 }
 
 function needsHuman(reason: string): StoryRunOutcome {

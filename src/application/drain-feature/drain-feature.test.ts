@@ -1,12 +1,15 @@
 import { expect, test } from "vitest";
 import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
-import { DEFAULT_CONFIG } from "../../domain/config/constants/default-config.ts";
 import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
+import type { Check } from "../../domain/check/check.ts";
+import type { Config } from "../../domain/config/config.ts";
+import { DEFAULT_STEPS } from "../../domain/config/constants/default-steps.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
+import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
@@ -207,9 +210,8 @@ test("runs the implementer's agent call, and each of its result retries, with th
     maxBudgetUsd: 2.5,
     compactAt: 250_000,
   };
-  const config = new FakeConfigSource({
-    kind: "read",
-    config: { steps: { ...DEFAULT_CONFIG.steps, implementer: settings } },
+  const config = configWith({
+    steps: { ...DEFAULT_STEPS, implementer: settings },
   });
   const agentRunner = new FakeAgentRunner({
     ledger: {
@@ -925,6 +927,7 @@ test("tells each implementer its feature, its story, and the summaries of the st
       feature: { title: "Accounting", description: "Keep count." },
       story: stories[0],
       drainedStories: [],
+      fastChecks: [],
     },
     {
       feature: { title: "Accounting", description: "Keep count." },
@@ -932,6 +935,7 @@ test("tells each implementer its feature, its story, and the summaries of the st
       drainedStories: [
         { title: "Story ledger", summary: "Recorded every agent call." },
       ],
+      fastChecks: [],
     },
     {
       feature: { title: "Accounting", description: "Keep count." },
@@ -939,8 +943,30 @@ test("tells each implementer its feature, its story, and the summaries of the st
       drainedStories: [
         { title: "Story ledger", summary: "Recorded every agent call." },
       ],
+      fastChecks: [],
     },
   ]);
+});
+
+test("tells the implementer the config's fast checks, in order", async () => {
+  const fast = [
+    { name: "lint", command: "npm run lint" },
+    { name: "unit-tests", command: "npm test -- --project unit" },
+  ];
+  const agentRunner = ledgerDrains();
+
+  await drain({
+    config: configWith({
+      checks: { fast, full: [{ name: "tests", command: "npm test" }] },
+    }),
+    agentRunner,
+  });
+
+  expect(
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "implemented" ? [call.input.fastChecks] : [],
+    ),
+  ).toEqual([fast]);
 });
 
 test("tells each implementer the summaries of the stories drained in earlier drains, before this drain's", async () => {
@@ -980,7 +1006,528 @@ test("tells each implementer the summaries of the stories drained in earlier dra
   ]);
 });
 
-test("closes a story's sandbox after its implementer", async () => {
+test("runs the config's setup in a story's sandbox once, before its implementer, and reports how it went", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      checks: { setup: { exitCode: 0, output: "added 12 packages\n" } },
+    },
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  await drain(
+    { config: configWith({ setup: "npm ci" }), agentRunner },
+    (event) => events.push(event),
+  );
+
+  expect(
+    agentRunner.calls
+      .map(({ kind }) => kind)
+      .filter((kind) => kind !== "check-ran"),
+  ).toEqual(["opened", "setup-ran", "implemented", "closed"]);
+  expect(agentRunner.calls[1]).toEqual({
+    kind: "setup-ran",
+    story: "ledger",
+    command: "npm ci",
+  });
+  expect(events.filter(({ kind }) => kind === "setup-ended")).toEqual([
+    {
+      kind: "setup-ended",
+      story: { id: "ledger", title: "Story ledger" },
+      run: {
+        command: "npm ci",
+        startedAt: "2026-12-14T10:32:07.000Z",
+        durationMs: 1_000,
+        outcome: { kind: "passed" },
+        output: "added 12 packages\n",
+        log: "ledger/setup.log",
+      },
+    },
+  ]);
+});
+
+test("runs no setup when the config sets none", async () => {
+  const agentRunner = ledgerDrains();
+  const events: DrainFeatureEvent[] = [];
+
+  await drain({ agentRunner }, (event) => events.push(event));
+
+  expect(agentRunner.calls.map(({ kind }) => kind)).not.toContain("setup-ran");
+  expect(events.map(({ kind }) => kind)).not.toContain("setup-ended");
+});
+
+test.each([
+  [
+    "the last lines of its output",
+    "npm ERR! code ENOENT\n\nnpm ERR! syscall open\n  \n",
+    "its setup failed (exit 254): npm ERR! code ENOENT npm ERR! syscall open",
+  ],
+  [
+    "the last 300 characters of its output, cut",
+    `${"a".repeat(400)}\n${"b".repeat(100)}\n`,
+    `its setup failed (exit 254): …${"a".repeat(198)} ${"b".repeat(100)}`,
+  ],
+  ["no output", "", "its setup failed (exit 254), with no output"],
+])(
+  "a story whose setup fails needs a human, who gets its exit code and %s; its implementer never runs, its sandbox closes, and its story run has no step",
+  async (_, output, reason) => {
+    const agentRunner = new FakeAgentRunner({
+      ledger: {
+        ...opens(done("Recorded every agent call.")),
+        checks: { setup: { exitCode: 254, output } },
+      },
+    });
+    const storyRuns = new FakeStoryRunRepository();
+
+    const result = await drain({
+      config: configWith({ setup: "npm ci" }),
+      agentRunner,
+      storyRuns,
+    });
+
+    expect(result).toMatchObject({
+      kind: "finished",
+      storyRuns: [{ outcome: { kind: "needs-human", reason } }],
+    });
+    expect(agentRunner.calls.map(({ kind }) => kind)).toEqual([
+      "opened",
+      "setup-ran",
+      "closed",
+    ]);
+    expect(storyRuns.saves.map(({ steps }) => steps)).toEqual([[], []]);
+  },
+);
+
+test("runs no full check when the implementer isn't done", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: opens(asks("Which file should the ledger go in?")),
+  });
+
+  await drain({ agentRunner });
+
+  expect(agentRunner.calls.map(({ kind }) => kind)).toEqual([
+    "opened",
+    "implemented",
+    "closed",
+  ]);
+});
+
+test("runs every full check, in the config's order, after an implementer that's done, and drains the story without the fixer when they pass", async () => {
+  const agentRunner = ledgerDrains();
+
+  const result = await drain({
+    config: configWith({ checks: { fast: [LINT], full: [TYPES, TESTS] } }),
+    agentRunner,
+  });
+
+  expect(agentRunner.calls).toEqual([
+    { kind: "opened", story: "ledger", branch: "story/accounting/ledger" },
+    expect.objectContaining({ kind: "implemented" }),
+    { kind: "check-ran", story: "ledger", check: TYPES, tier: "full" },
+    { kind: "check-ran", story: "ledger", check: TESTS, tier: "full" },
+    { kind: "closed", story: "ledger" },
+  ]);
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+});
+
+test("runs the fixer with its step settings when a full check fails, telling it the story, the full checks and the failing runs, and drains the story with the fixer's commit once they pass", async () => {
+  const fixer: StepSettings = {
+    model: "claude-sonnet-5-5",
+    effort: "medium",
+    maxTurns: 60,
+    compactAt: 150_000,
+  };
+  const git = new FakeGit();
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      checks: {
+        checks: { tests: [failing(1, "FAIL ledger.test.ts\n"), PASSING] },
+      },
+      fixer: [FIXED],
+    },
+  });
+
+  const result = await drain({
+    config: configWith({
+      checks: { fast: [], full: [TYPES, TESTS] },
+      steps: { ...DEFAULT_STEPS, fixer },
+    }),
+    git,
+    agentRunner,
+  });
+
+  expect(agentRunner.calls.map(callName)).toEqual([
+    "opened",
+    "implemented",
+    "full types",
+    "full tests",
+    "fixed",
+    "full types",
+    "full tests",
+    "closed",
+  ]);
+  expect(agentRunner.calls.find(({ kind }) => kind === "fixed")).toEqual({
+    kind: "fixed",
+    story: "ledger",
+    input: {
+      story: story(1, "ledger", "ready"),
+      fullChecks: [TYPES, TESTS],
+      failing: [
+        {
+          check: TESTS,
+          tier: "full",
+          startedAt: "2026-12-14T10:32:07.000Z",
+          durationMs: 1_000,
+          outcome: { kind: "failed", exitCode: 1 },
+          output: "FAIL ledger.test.ts\n",
+          log: "ledger/3-full-tests.log",
+        },
+      ],
+    },
+    settings: fixer,
+  });
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+  expect(git.tipOf("feature/accounting")).not.toBe(git.tipOf("main"));
+});
+
+test("resumes the previous fixer call's session in each later round, telling it the runs that fail now", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      checks: {
+        checks: {
+          tests: [failing(1, "FAIL one\n"), failing(1, "FAIL two\n"), PASSING],
+        },
+      },
+      fixer: [
+        fixerCall(3, FIXED, "fixer-session-1"),
+        fixerCall(5, FIXED, "fixer-session-2"),
+      ],
+    },
+  });
+
+  await drain({ agentRunner });
+
+  const resumed = agentRunner.calls.flatMap((call) =>
+    call.kind === "fixer-resumed" ? [call.resume] : [],
+  );
+  expect(agentRunner.calls.map(callName)).toEqual([
+    "opened",
+    "implemented",
+    "full tests",
+    "fixed",
+    "full tests",
+    "fixer-resumed",
+    "full tests",
+    "closed",
+  ]);
+  expect(resumed).toEqual([
+    {
+      session: "fixer-session-1",
+      failing: [
+        expect.objectContaining({
+          output: "FAIL two\n",
+          log: "ledger/4-full-tests.log",
+        }),
+      ],
+    },
+  ]);
+});
+
+test("runs a fresh fixer call after one that reported no session", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      checks: {
+        checks: {
+          tests: [failing(1, "FAIL one\n"), failing(1, "FAIL two\n"), PASSING],
+        },
+      },
+      fixer: [fixerCall(3, FIXED), FIXED],
+    },
+  });
+
+  await drain({ agentRunner });
+
+  expect(
+    agentRunner.calls
+      .map(({ kind }) => kind)
+      .filter((kind) => kind === "fixed" || kind === "fixer-resumed"),
+  ).toEqual(["fixed", "fixed"]);
+});
+
+test("a story whose full checks fail the same way after a fixer call needs a human, who learns which checks, and lands nothing", async () => {
+  const git = new FakeGit();
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      checks: {
+        checks: {
+          types: [
+            failing(2, "error TS2304 at 10:32:07\n"),
+            failing(2, "error TS2304 at 10:33:15\n"),
+          ],
+          tests: [failing(1, "FAIL one\n"), failing(1, "FAIL one\n")],
+        },
+      },
+      fixer: [FIXED],
+    },
+  });
+
+  const result = await drain({
+    config: configWith({ checks: { fast: [], full: [TYPES, TESTS] } }),
+    git,
+    agentRunner,
+  });
+
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "the fixer's run 1 left the full checks failing the same way: types and tests",
+        },
+      },
+    ],
+  });
+  expect(agentRunner.calls.map(({ kind }) => kind).at(-1)).toBe("closed");
+  expect(git.tipOf("feature/accounting")).toBe(git.tipOf("main"));
+});
+
+test("a story whose full checks still fail after the fixer's 5 runs needs a human, after 6 rounds of checks", async () => {
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      checks: {
+        checks: {
+          tests: [1, 2, 3, 4, 5, 6].map((n) => failing(1, `FAIL ${n}\n`)),
+        },
+      },
+      fixer: [FIXED, FIXED, FIXED, FIXED, FIXED],
+    },
+  });
+
+  const result = await drain({ agentRunner });
+
+  const kinds = agentRunner.calls.map(({ kind }) => kind);
+  expect({
+    checks: kinds.filter((kind) => kind === "check-ran").length,
+    fixerCalls: kinds.filter(
+      (kind) => kind === "fixed" || kind === "fixer-resumed",
+    ).length,
+  }).toEqual({ checks: 6, fixerCalls: 5 });
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason: "the full checks still fail after the fixer's 5 runs: tests",
+        },
+      },
+    ],
+  });
+});
+
+test.each<[string, AgentCallOutcome<null>, string]>([
+  [
+    "failed",
+    { kind: "failed", reason: "claude-code exited with code 1: Interrupted." },
+    "the fixer's agent call failed: claude-code exited with code 1: Interrupted.",
+  ],
+  [
+    "ended early",
+    { kind: "ended-early", terminalReason: "max_turns" },
+    "the fixer's agent call ended early (max_turns): it reached its maxTurns limit",
+  ],
+  [
+    "ended out of step with the host",
+    { kind: "out-of-step", reason: "the story branch is gone from the host" },
+    "the fixer's work isn't all on the host: the story branch is gone from the host",
+  ],
+])(
+  "a story whose fixer's agent call %s needs a human, who learns why, and no check runs after it",
+  async (_, outcome, reason) => {
+    const git = new FakeGit();
+    const agentRunner = new FakeAgentRunner({
+      ledger: {
+        ...opens(done("Recorded every agent call.")),
+        checks: { checks: { tests: [failing(1, "FAIL one\n")] } },
+        fixer: [outcome],
+      },
+    });
+
+    const result = await drain({ git, agentRunner });
+
+    expect(agentRunner.calls.map(callName)).toEqual([
+      "opened",
+      "implemented",
+      "full tests",
+      "fixed",
+      "closed",
+    ]);
+    expect(result).toMatchObject({
+      kind: "finished",
+      storyRuns: [{ outcome: { kind: "needs-human", reason } }],
+    });
+    expect(git.tipOf("feature/accounting")).toBe(git.tipOf("main"));
+  },
+);
+
+test("reports each check run as it ends, and the fixer's step as it starts and ends, with its run among the fixer's 5", async () => {
+  const events: DrainFeatureEvent[] = [];
+
+  await drain({ agentRunner: fixedInOneRound() }, (event) =>
+    events.push(event),
+  );
+
+  const ledger = { id: "ledger", title: "Story ledger" };
+  expect(
+    events.flatMap((event) => {
+      if (event.kind === "check-run-ended") {
+        return [`${event.kind} ${event.run.check.name}`];
+      }
+      return event.kind === "step-started" ||
+        event.kind === "agent-call-ended" ||
+        event.kind === "step-ended"
+        ? [`${event.kind} ${event.step}`]
+        : [];
+    }),
+  ).toEqual([
+    "step-started implementer",
+    "agent-call-ended implementer",
+    "step-ended implementer",
+    "check-run-ended tests",
+    "step-started fixer",
+    "agent-call-ended fixer",
+    "step-ended fixer",
+    "check-run-ended tests",
+  ]);
+  expect(
+    events.filter(
+      (event) =>
+        (event.kind === "step-started" || event.kind === "step-ended") &&
+        event.step === "fixer",
+    ),
+  ).toEqual([
+    {
+      kind: "step-started",
+      story: ledger,
+      step: "fixer",
+      settings: DEFAULT_STEPS.fixer,
+      run: { number: 1, of: 5 },
+    },
+    { kind: "step-ended", story: ledger, step: "fixer", call: FIXED },
+  ]);
+  expect(events.find(({ kind }) => kind === "check-run-ended")).toEqual({
+    kind: "check-run-ended",
+    story: ledger,
+    run: {
+      check: TESTS,
+      tier: "full",
+      startedAt: "2026-12-14T10:32:07.000Z",
+      durationMs: 1_000,
+      outcome: { kind: "failed", exitCode: 1 },
+      output: "FAIL ledger.test.ts\n  1 failed in 12ms\n",
+      log: "ledger/2-full-tests.log",
+    },
+  });
+});
+
+test("records a line in the ledger for each check run, with that check's failure lines, among the agent calls' lines", async () => {
+  const ledger = new FakeLedger();
+
+  await drain({ agentRunner: fixedInOneRound(), ledger });
+
+  const each = {
+    kind: "check-run",
+    drain: "2026-12-14T103205Z",
+    feature: "accounting",
+    story: "ledger",
+    check: "tests",
+    tier: "full",
+    label: "",
+    startedAt: "2026-12-14T10:32:07.000Z",
+    durationMs: 1_000,
+  } as const;
+  expect(
+    ledger.lines.map((line) =>
+      line.kind === "agent-call" ? `${line.step} ${line.transcript}` : line,
+    ),
+  ).toEqual([
+    "implementer ledger/1-implementer.transcript.jsonl",
+    {
+      ...each,
+      outcome: "failed",
+      exitCode: 1,
+      fingerprint: ["1 failed in <time>", "FAIL ledger.test.ts"],
+      output: "ledger/2-full-tests.log",
+    },
+    "fixer ledger/3-fixer.transcript.jsonl",
+    {
+      ...each,
+      outcome: "passed",
+      exitCode: 0,
+      fingerprint: null,
+      output: "ledger/4-full-tests.log",
+    },
+  ]);
+  expect(ledger.lines[2]).toMatchObject({
+    model: DEFAULT_STEPS.fixer.model,
+    effort: DEFAULT_STEPS.fixer.effort,
+    outcome: "returned",
+  });
+});
+
+test("saves each round of the full checks, with its failure fingerprint, and each fixer call, with its session, as each completes", async () => {
+  const storyRuns = new FakeStoryRunRepository();
+
+  await drain({ agentRunner: fixedInOneRound(), storyRuns });
+
+  const implemented = {
+    step: "implementer",
+    outcome: done("Recorded every agent call."),
+    session: "session-ledger",
+  } as const;
+  const failed: CompletedStep = {
+    step: "full-checks",
+    round: 0,
+    checks: [{ check: "tests", outcome: { kind: "failed", exitCode: 1 } }],
+    fingerprint: [
+      {
+        check: "tests",
+        exitCode: 1,
+        failures: ["1 failed in <time>", "FAIL ledger.test.ts"],
+      },
+    ],
+  };
+  const fixed: CompletedStep = {
+    step: "fixer",
+    round: 1,
+    outcome: FIXED,
+    session: "fixer-session-ledger",
+  };
+  const passed: CompletedStep = { ...TESTS_PASS, round: 1 };
+  expect(storyRuns.saves.map(({ steps }) => steps)).toStrictEqual([
+    [],
+    [implemented],
+    [implemented, failed],
+    [implemented, failed, fixed],
+    [implemented, failed, fixed, passed],
+    [implemented, failed, fixed, passed],
+  ]);
+});
+
+test("closes a story's sandbox after its implementer and its full checks", async () => {
   const agentRunner = ledgerDrains();
 
   await drain({ agentRunner });
@@ -988,6 +1535,7 @@ test("closes a story's sandbox after its implementer", async () => {
   expect(agentRunner.calls.map(({ kind }) => kind)).toEqual([
     "opened",
     "implemented",
+    "check-ran",
     "closed",
   ]);
 });
@@ -1044,13 +1592,14 @@ test("retries an implementer's missing result in its session, and drains the sto
     "opened",
     "implemented",
     "retried",
+    "check-ran",
     "closed",
   ]);
   expect(agentRunner.calls[2]).toEqual({
     kind: "retried",
     story: "ledger",
     retry: { session: SESSION, problem: { kind: "missing" }, retriesLeft: 1 },
-    settings: DEFAULT_CONFIG.steps.implementer,
+    settings: DEFAULT_STEPS.implementer,
   });
   expect(result).toMatchObject({
     storyRuns: [
@@ -1212,7 +1761,7 @@ test("reports each result retry as it starts, and the step's end with the commit
       kind: "step-started",
       story: ledger,
       step: "implementer",
-      settings: DEFAULT_CONFIG.steps.implementer,
+      settings: DEFAULT_STEPS.implementer,
     },
     {
       kind: "result-retry-started",
@@ -1254,8 +1803,12 @@ test("reports each story run and step as it starts and ends, and an earlier stor
 
   const ledger = { id: "ledger", title: "Story ledger" };
   const report = { id: "report", title: "Story report" };
-  // Each agent call's own event has a test of its own.
-  expect(events.filter(({ kind }) => kind !== "agent-call-ended")).toEqual([
+  // Each agent call's and check run's own event has a test of its own.
+  expect(
+    events.filter(
+      ({ kind }) => kind !== "agent-call-ended" && kind !== "check-run-ended",
+    ),
+  ).toEqual([
     {
       kind: "drain-started",
       feature: { slug: "accounting", title: "Accounting" },
@@ -1272,7 +1825,7 @@ test("reports each story run and step as it starts and ends, and an earlier stor
       kind: "step-started",
       story: ledger,
       step: "implementer",
-      settings: DEFAULT_CONFIG.steps.implementer,
+      settings: DEFAULT_STEPS.implementer,
     },
     {
       kind: "step-ended",
@@ -1301,7 +1854,7 @@ test("reports each story run and step as it starts and ends, and an earlier stor
       kind: "step-started",
       story: report,
       step: "implementer",
-      settings: DEFAULT_CONFIG.steps.implementer,
+      settings: DEFAULT_STEPS.implementer,
     },
     {
       kind: "step-ended",
@@ -1387,11 +1940,8 @@ test("records a line in the ledger for every agent call, result retries and fail
   const ledger = new FakeLedger();
 
   await drain({
-    config: new FakeConfigSource({
-      kind: "read",
-      config: {
-        steps: { ...DEFAULT_CONFIG.steps, implementer: IMPLEMENTER },
-      },
+    config: configWith({
+      steps: { ...DEFAULT_STEPS, implementer: IMPLEMENTER },
     }),
     tracker: new FakeTracker([
       feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
@@ -1420,7 +1970,8 @@ test("records a line in the ledger for every agent call, result retries and fail
     label: "",
     costBasis: "list",
   } as const;
-  expect(ledger.lines).toEqual([
+  // Each check run's line has a test of its own.
+  expect(ledger.lines.filter(({ kind }) => kind === "agent-call")).toEqual([
     {
       ...each,
       story: "ledger",
@@ -1483,11 +2034,8 @@ test("reports each agent call as it ends, result retries included, with the step
 
   await drain(
     {
-      config: new FakeConfigSource({
-        kind: "read",
-        config: {
-          steps: { ...DEFAULT_CONFIG.steps, implementer: IMPLEMENTER },
-        },
+      config: configWith({
+        steps: { ...DEFAULT_STEPS, implementer: IMPLEMENTER },
       }),
       agentRunner: new FakeAgentRunner({
         ledger: { kind: "opens", implementer: first, retries: [retried] },
@@ -1500,7 +2048,10 @@ test("reports each agent call as it ends, result retries included, with the step
   expect(
     events
       .filter(
-        ({ kind }) => kind !== "drain-started" && !kind.startsWith("story-run"),
+        ({ kind }) =>
+          kind !== "drain-started" &&
+          kind !== "check-run-ended" &&
+          !kind.startsWith("story-run"),
       )
       .map((event) => event.kind),
   ).toEqual([
@@ -1561,6 +2112,7 @@ test("never waits on the ledger while it runs, and waits for its writes before i
   expect(ledger.lines.map(({ outcome }) => outcome)).toEqual([
     "no-result",
     "returned",
+    "passed",
   ]);
 });
 
@@ -1568,7 +2120,7 @@ test.each([
   ["can't be written", new FakeLedger({ unwritable: "the disk is full" })],
   ["throws", new FakeLedger({ rejects: new Error("the disk is full") })],
 ])(
-  "says, for each agent call, when the ledger %s, and drains the story all the same",
+  "says, for each agent call and check run, when the ledger %s, and drains the story all the same",
   async (_, ledger) => {
     const events: DrainFeatureEvent[] = [];
 
@@ -1589,12 +2141,13 @@ test.each([
     const notWritten = {
       kind: "ledger-not-written",
       story: { id: "ledger", title: "Story ledger" },
-      step: "implementer",
       reason: "the disk is full",
     };
+    const implementer = { kind: "agent-call", step: "implementer" };
     expect(events.filter(({ kind }) => kind === "ledger-not-written")).toEqual([
-      notWritten,
-      notWritten,
+      { ...notWritten, about: implementer },
+      { ...notWritten, about: implementer },
+      { ...notWritten, about: { kind: "check-run", check: "tests" } },
     ]);
     expect(result).toMatchObject({
       kind: "finished",
@@ -1629,6 +2182,13 @@ test("waits for the ledger's writes before it stops on an error, so the lines of
   expect(ledger.lines.map(({ outcome }) => outcome)).toEqual(["no-result"]);
 });
 
+/** The full checks' round after the implementer, as the fake config's `tests` passes. */
+const TESTS_PASS: Extract<CompletedStep, { step: "full-checks" }> = {
+  step: "full-checks",
+  round: 0,
+  checks: [{ check: "tests", outcome: { kind: "passed" } }],
+};
+
 /** The ledger story's first story run, as it starts. */
 const LEDGER_RUN: StoryRun = {
   feature: "accounting",
@@ -1659,9 +2219,10 @@ test("saves a drained story's story run as it starts, after its implementer, and
   expect(storyRuns.saves).toStrictEqual([
     LEDGER_RUN,
     { ...LEDGER_RUN, steps: [step] },
+    { ...LEDGER_RUN, steps: [step, TESTS_PASS] },
     {
       ...LEDGER_RUN,
-      steps: [step],
+      steps: [step, TESTS_PASS],
       outcome: {
         kind: "drained",
         summary: "Recorded every agent call.",
@@ -1700,7 +2261,8 @@ test("saves the implementer's step once, after its result retries, with the comm
   expect(storyRuns.saves.map(({ steps }) => steps)).toStrictEqual([
     [],
     [step],
-    [step],
+    [step, TESTS_PASS],
+    [step, TESTS_PASS],
   ]);
 });
 
@@ -1806,6 +2368,7 @@ test("saves the implementer's step of a story whose work didn't land, and the st
     ...LEDGER_RUN,
     steps: [
       { step: "implementer", outcome: implemented, session: "session-ledger" },
+      TESTS_PASS,
     ],
     outcome: {
       kind: "needs-human",
@@ -1839,10 +2402,16 @@ test.each([
     lines: ["returned"],
   },
   {
-    save: "as it ends",
+    save: "after its full checks",
     from: 3,
-    calls: ["opened", "implemented", "closed"],
-    lines: ["returned"],
+    calls: ["opened", "implemented", "check-ran", "closed"],
+    lines: ["returned", "passed"],
+  },
+  {
+    save: "as it ends",
+    from: 4,
+    calls: ["opened", "implemented", "check-ran", "closed"],
+    lines: ["returned", "passed"],
   },
 ])(
   "stops the drain with the error of a story run's save that fails $save, with its sandbox closed, its story in progress and its ledger lines written",
@@ -1882,6 +2451,8 @@ test.each([
     implementer: asks("Which currency should totals use?"),
     dependencies: ["ledger"],
     whileRunning: (_tracker: FakeTracker, _report: Story) => {},
+    // As it starts, after its implementer, and as it ends.
+    saves: 3,
   },
   {
     name: "had its status changed during the drain",
@@ -1890,6 +2461,8 @@ test.each([
     whileRunning: (tracker: FakeTracker, report: Story) => {
       tracker.setStatus(report.source, "draft");
     },
+    // Its full checks' round besides.
+    saves: 4,
   },
   {
     name: "has a status that can't be written",
@@ -1898,10 +2471,11 @@ test.each([
     whileRunning: (tracker: FakeTracker, report: Story) => {
       tracker.remove(report.source);
     },
+    saves: 4,
   },
 ])(
   "saves no story run for a story that $name, which is skipped",
-  async ({ implementer, dependencies, whileRunning }) => {
+  async ({ implementer, dependencies, whileRunning, saves }) => {
     const report = story(2, "report", "ready", dependencies);
     const tracker = new FakeTracker([
       feature([story(1, "ledger", "ready"), report]),
@@ -1919,11 +2493,9 @@ test.each([
     });
 
     expect(result).toMatchObject({ skipped: [{ story: { id: "report" } }] });
-    expect(storyRuns.saves.map(({ story: id }) => id)).toEqual([
-      "ledger",
-      "ledger",
-      "ledger",
-    ]);
+    expect(storyRuns.saves.map(({ story: id }) => id)).toEqual(
+      Array.from({ length: saves }, () => "ledger"),
+    );
   },
 );
 
@@ -2015,6 +2587,77 @@ async function landEarlier(
   });
 }
 
+const LINT: Check = { name: "lint", command: "npm run lint" };
+const TYPES: Check = { name: "types", command: "npm run typecheck" };
+/** The fake config source's own full check. */
+const TESTS: Check = { name: "tests", command: "npm test" };
+
+/** A check run, as the fake check runner takes it, that passes. */
+const PASSING = { exitCode: 0, output: "" } as const;
+
+/** A check run, as the fake check runner takes it, that fails. */
+function failing(exitCode: number, output: string) {
+  return { exitCode, output } as const;
+}
+
+/** A fixer's agent call that made a commit. */
+const FIXED: AgentCallOutcome<null> = {
+  kind: "returned",
+  result: null,
+  commits: 1,
+};
+
+/**
+ * The fixer's agent call, the sandbox's `n`th run, which came to this
+ * outcome, in this session if it reported one.
+ */
+function fixerCall(
+  n: number,
+  outcome: AgentCallOutcome<null>,
+  session?: string,
+): AgentCall<null> {
+  return {
+    outcome,
+    startedAt: `2026-12-14T10:4${n}:00.000Z`,
+    durationMs: n * 1_000,
+    tokens: { input: n, output: n * 10, cacheRead: n * 100, cacheWrite: 0 },
+    costUsd: n / 4,
+    turns: n * 2,
+    terminalReason: "completed",
+    compactions: 0,
+    transcript: `ledger/${n}-fixer.transcript.jsonl`,
+    ...(session === undefined ? {} : { session }),
+  };
+}
+
+/**
+ * A fake agent runner on which the ledger story's implementer is done, its
+ * full check `tests` fails, the fixer commits a fix, and `tests` passes.
+ */
+function fixedInOneRound(): FakeAgentRunner {
+  return new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call.")),
+      checks: {
+        checks: {
+          tests: [
+            failing(1, "FAIL ledger.test.ts\n  1 failed in 12ms\n"),
+            PASSING,
+          ],
+        },
+      },
+      fixer: [FIXED],
+    },
+  });
+}
+
+/** A fake agent runner's call by its kind, and a check run by its tier and check. */
+function callName(call: FakeAgentRunner["calls"][number]): string {
+  return call.kind === "check-ran"
+    ? `${call.tier} ${call.check.name}`
+    : call.kind;
+}
+
 /** The session every implementer in these tests reports. */
 const SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000001";
 
@@ -2101,6 +2744,22 @@ function drain(
     },
     onEvent,
   );
+}
+
+/**
+ * A config source whose config is the fake's own, with each of these in
+ * place of its default: every step's defaults, no setup, no fast check, and
+ * the full check `tests`.
+ */
+function configWith(config: Partial<Config>): FakeConfigSource {
+  return new FakeConfigSource({
+    kind: "read",
+    config: {
+      checks: { fast: [], full: [{ name: "tests", command: "npm test" }] },
+      steps: DEFAULT_STEPS,
+      ...config,
+    },
+  });
 }
 
 /** The status of each story in the tracker now. */

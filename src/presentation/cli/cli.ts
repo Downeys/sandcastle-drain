@@ -115,10 +115,26 @@ function eventText(event: DrainFeatureEvent): string {
       return lines([
         `${event.story.id}: kept its earlier story branch as ${event.keptAs}`,
       ]);
+    case "setup-ended": {
+      const { outcome, durationMs } = event.run;
+      return lines([
+        `${event.story.id}: setup ${runText(outcome)}, ${durationText(durationMs)}`,
+      ]);
+    }
+    case "check-run-ended": {
+      const { tier, check, outcome, durationMs } = event.run;
+      return lines([
+        `${event.story.id}: ${tier} check ${check.name} ${runText(outcome)}, ${durationText(durationMs)}`,
+      ]);
+    }
     case "step-started": {
       const { model, effort } = event.settings;
+      const run =
+        event.run === undefined
+          ? ""
+          : `, run ${event.run.number} of ${event.run.of}`;
       return lines([
-        `${event.story.id}: ${event.step} started (${model}, effort ${effort})`,
+        `${event.story.id}: ${event.step} started (${model}, effort ${effort})${run}`,
       ]);
     }
     case "result-retry-started":
@@ -129,13 +145,23 @@ function eventText(event: DrainFeatureEvent): string {
       return lines([
         `${event.story.id}: ${event.step}'s agent call: ${tookText(event.call)}`,
       ]);
-    case "ledger-not-written":
+    case "ledger-not-written": {
+      const { about } = event;
+      const line =
+        about.kind === "agent-call"
+          ? `an agent call of the ${about.step}`
+          : `a run of the check ${about.check}`;
       return lines([
-        `${event.story.id}: an agent call of the ${event.step} isn't in the ledger: ${oneLine(event.reason)}`,
+        `${event.story.id}: ${line} isn't in the ledger: ${oneLine(event.reason)}`,
       ]);
+    }
     case "step-ended":
       return lines([
-        `${event.story.id}: ${event.step} ${callText(event.call)}`,
+        `${event.story.id}: ${event.step} ${
+          event.step === "fixer"
+            ? fixerCallText(event.call)
+            : callText(event.call)
+        }`,
       ]);
     case "status-not-written":
       return lines([
@@ -219,19 +245,44 @@ function broughtText({
   }
 }
 
-/** How an agent call ended, after the step's name. */
+/** How a step's last agent call ended. */
+type StepCall = Extract<DrainFeatureEvent, { kind: "step-ended" }>["call"];
+
+/** How the implementer's step ended, after its name. */
 function callText(
-  call: Extract<DrainFeatureEvent, { kind: "step-ended" }>["call"],
+  call: Extract<
+    DrainFeatureEvent,
+    { kind: "step-ended"; step: "implementer" }
+  >["call"],
 ): string {
+  if (call.kind !== "returned") return endText(call);
+  const { outcome } = call.result;
+  const commits = call.commits === 1 ? "1 commit" : `${call.commits} commits`;
+  return outcome.kind === "done" || call.commits > 0
+    ? `returned ${outcome.kind}, with ${commits}`
+    : `returned ${outcome.kind}`;
+}
+
+/** How a fixer's agent call ended, after the step's name. */
+function fixerCallText(
+  call: Extract<
+    DrainFeatureEvent,
+    { kind: "step-ended"; step: "fixer" }
+  >["call"],
+): string {
+  if (call.kind !== "returned") return endText(call);
+  const commits =
+    call.commits === 0
+      ? "no commit"
+      : call.commits === 1
+        ? "1 commit"
+        : `${call.commits} commits`;
+  return `finished, with ${commits}`;
+}
+
+/** How an agent call that returned nothing drain can use ended, after the step's name. */
+function endText(call: Exclude<StepCall, { kind: "returned" }>): string {
   switch (call.kind) {
-    case "returned": {
-      const { outcome } = call.result;
-      const commits =
-        call.commits === 1 ? "1 commit" : `${call.commits} commits`;
-      return outcome.kind === "done" || call.commits > 0
-        ? `returned ${outcome.kind}, with ${commits}`
-        : `returned ${outcome.kind}`;
-    }
     case "failed":
       return "failed";
     case "ended-early":
@@ -245,6 +296,18 @@ function callText(
         `An agent call of an unknown kind: ${JSON.stringify(call satisfies never)}`,
       );
   }
+}
+
+/** How a setup or check run ended: `passed`, or `failed (exit 1)`. */
+function runText(
+  outcome: Extract<
+    DrainFeatureEvent,
+    { kind: "check-run-ended" }
+  >["run"]["outcome"],
+): string {
+  return outcome.kind === "passed"
+    ? "passed"
+    : `failed (exit ${outcome.exitCode})`;
 }
 
 /** Tokens as every machine prints them, such as `18,683`. */

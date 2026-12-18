@@ -170,12 +170,23 @@ function story(
   ].join("\n");
 }
 
-/** A scratch repo with these files in `docs/features/<slug>/`. */
+/** The least config drain starts with: one full check. */
+const CONFIG = "checks:\n  full:\n    - name: tests\n      run: npm test\n";
+
+/**
+ * A scratch repo with these files in `docs/features/<slug>/`, and a config
+ * that names a full check.
+ */
 async function repoWithFeature(
   slug: string,
   files: Record<string, string>,
 ): Promise<ScratchRepo> {
   const repo = await createScratchRepo();
+  await mkdir(path.join(repo.path, ".sandcastle-drain"));
+  await writeFile(
+    path.join(repo.path, ".sandcastle-drain", "config.yaml"),
+    CONFIG,
+  );
   const folder = path.join(repo.path, "docs", "features", slug);
   await mkdir(folder, { recursive: true });
   for (const [name, text] of Object.entries(files)) {

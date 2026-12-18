@@ -76,6 +76,34 @@ const SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000001";
 const BLOCK =
   '{"outcome": "done",\r\n "summary": "Die Zählung \\"läuft\\" – fertig."}\r\n';
 
+/** The session the ledger story's fixer reports. */
+const FIXER_SESSION = "f12e5e55-1ed9-4c4e-8f00-000000000003";
+
+/** The full checks' round after the implementer: the tests fail. */
+const TESTS_FAIL: CompletedStep = {
+  step: "full-checks",
+  round: 0,
+  checks: [
+    { check: "types", outcome: { kind: "passed" } },
+    { check: "tests", outcome: { kind: "failed", exitCode: 1 } },
+  ],
+  fingerprint: [
+    {
+      check: "tests",
+      exitCode: 1,
+      failures: [
+        "AssertionError: expected '' to be 'one line'",
+        "FAIL src/ledger.test.ts > appends a line",
+      ],
+    },
+  ],
+};
+
+/** The fixer's step in round k, with this outcome, in its session. */
+function fixed(round: number, outcome: AgentCallOutcome<null>): CompletedStep {
+  return { step: "fixer", round, outcome, session: FIXER_SESSION };
+}
+
 /** The implementer's step, done with this outcome, in the ledger story's session. */
 function implemented(
   outcome: AgentCallOutcome<ImplementerResult>,
@@ -231,6 +259,95 @@ const roundTrips: readonly {
     name: "implementer left the host out of step",
     steps: [
       implemented({
+        kind: "out-of-step",
+        reason: "the story branch is gone from the host",
+      }),
+    ],
+  },
+  {
+    name: "fixer made the full checks pass in its first round, and it drained",
+    steps: [
+      implemented(DONE),
+      TESTS_FAIL,
+      fixed(1, { kind: "returned", result: null, commits: 1 }),
+      {
+        step: "full-checks",
+        round: 1,
+        checks: [
+          { check: "types", outcome: { kind: "passed" } },
+          { check: "tests", outcome: { kind: "passed" } },
+        ],
+      },
+    ],
+    outcome: DRAINED,
+  },
+  {
+    name: "full checks failed two ways, then the same two ways, and it needs a human",
+    steps: [
+      implemented(DONE),
+      ...[0, 1].flatMap((round): CompletedStep[] => [
+        {
+          step: "full-checks",
+          round,
+          checks: [
+            { check: "types", outcome: { kind: "failed", exitCode: 2 } },
+            { check: "tests", outcome: { kind: "failed", exitCode: 1 } },
+          ],
+          fingerprint: [
+            {
+              check: "types",
+              exitCode: 2,
+              failures: ["src/ledger.ts(3,1): error TS2304"],
+            },
+            { check: "tests", exitCode: 1, failures: [] },
+          ],
+        },
+      ]),
+    ],
+    outcome: {
+      kind: "needs-human",
+      reason:
+        "the fixer's run 1 left the full checks failing the same way: types and tests",
+    },
+  },
+  {
+    name: "fixer committed nothing",
+    steps: [
+      implemented(DONE),
+      TESTS_FAIL,
+      fixed(1, { kind: "returned", result: null, commits: 0 }),
+    ],
+  },
+  {
+    name: "fixer failed, and reported no session",
+    steps: [
+      implemented(DONE),
+      TESTS_FAIL,
+      {
+        step: "fixer",
+        round: 1,
+        outcome: { kind: "failed", reason: "claude-code exited with code 1:" },
+      },
+    ],
+  },
+  {
+    name: "fixer ended early in a later round, with the result event's text",
+    steps: [
+      implemented(DONE),
+      TESTS_FAIL,
+      fixed(3, {
+        kind: "ended-early",
+        terminalReason: "max_turns",
+        detail: "Reached the turn limit.",
+      }),
+    ],
+  },
+  {
+    name: "fixer left the host out of step",
+    steps: [
+      implemented(DONE),
+      TESTS_FAIL,
+      fixed(1, {
         kind: "out-of-step",
         reason: "the story branch is gone from the host",
       }),
@@ -432,6 +549,103 @@ describe("JsonStoryRunRepository, at the edge", () => {
         "        },",
         '        "commits": 1',
         "      }",
+        "    }",
+        "  ],",
+        '  "outcome": null',
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("writes the fix loop's steps with every key in a fixed order, nulls included", async () => {
+    const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+    // The fix loop's steps, each with its keys given in another order.
+    const shuffled: StoryRun = {
+      ...(await storyRuns.start(LEDGER)),
+      steps: [
+        {
+          fingerprint: [
+            {
+              failures: ["FAIL src/ledger.test.ts > appends a line"],
+              exitCode: 1,
+              check: "tests",
+            },
+          ],
+          checks: [
+            { outcome: { exitCode: 1, kind: "failed" }, check: "tests" },
+          ],
+          round: 0,
+          step: "full-checks",
+        },
+        {
+          outcome: { commits: 0, result: null, kind: "returned" },
+          round: 1,
+          step: "fixer",
+        },
+        {
+          checks: [{ outcome: { kind: "passed" }, check: "tests" }],
+          round: 1,
+          step: "full-checks",
+        },
+      ],
+    };
+
+    await storyRuns.save(shuffled);
+
+    const text = await readFile(path.join(storyFolder, "1.json"), "utf8");
+    expect(text).toBe(
+      [
+        "{",
+        '  "feature": "accounting",',
+        '  "story": "ledger",',
+        '  "number": 1,',
+        '  "storyBranch": "story/accounting/ledger",',
+        '  "steps": [',
+        "    {",
+        '      "step": "full-checks",',
+        '      "round": 0,',
+        '      "checks": [',
+        "        {",
+        '          "check": "tests",',
+        '          "outcome": {',
+        '            "kind": "failed",',
+        '            "exitCode": 1',
+        "          }",
+        "        }",
+        "      ],",
+        '      "fingerprint": [',
+        "        {",
+        '          "check": "tests",',
+        '          "exitCode": 1,',
+        '          "failures": [',
+        '            "FAIL src/ledger.test.ts > appends a line"',
+        "          ]",
+        "        }",
+        "      ]",
+        "    },",
+        "    {",
+        '      "step": "fixer",',
+        '      "round": 1,',
+        '      "session": null,',
+        '      "outcome": {',
+        '        "kind": "returned",',
+        '        "result": null,',
+        '        "commits": 0',
+        "      }",
+        "    },",
+        "    {",
+        '      "step": "full-checks",',
+        '      "round": 1,',
+        '      "checks": [',
+        "        {",
+        '          "check": "tests",',
+        '          "outcome": {',
+        '            "kind": "passed"',
+        "          }",
+        "        }",
+        "      ],",
+        '      "fingerprint": null',
         "    }",
         "  ],",
         '  "outcome": null',
