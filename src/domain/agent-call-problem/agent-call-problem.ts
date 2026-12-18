@@ -1,22 +1,29 @@
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { Step } from "../types/step.ts";
+import { stepName } from "../utils/step-name.ts";
 
 /**
  * Why a step's agent call stops its story run, if it failed, ended early or
  * left the host out of step (ADR 0004), in words for a person. A call that
  * returned, or gave no result, is no problem of this kind.
+ *
+ * A lens's work must never reach its story, so a lens out of step is told
+ * apart from an implementer or a fixer whose work didn't all reach the host.
  */
 export function agentCallProblem(
   step: Step,
   outcome: AgentCallOutcome<unknown>,
 ): string | undefined {
+  const name = stepName(step);
   switch (outcome.kind) {
     case "failed":
-      return `the ${step}'s agent call failed: ${outcome.reason}`;
+      return `the ${name}'s agent call failed: ${outcome.reason}`;
     case "ended-early":
-      return `the ${step}'s agent call ended early (${outcome.terminalReason})${whyEndedEarly(outcome)}`;
+      return `the ${name}'s agent call ended early (${outcome.terminalReason})${whyEndedEarly(outcome)}`;
     case "out-of-step":
-      return `the ${step}'s work isn't all on the host: ${outcome.reason}`;
+      return step === "implementer" || step === "fixer"
+        ? `the ${name}'s work isn't all on the host: ${outcome.reason}`
+        : `the ${name} left the story out of step: ${outcome.reason}`;
     case "returned":
     case "no-result":
       return undefined;

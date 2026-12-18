@@ -40,3 +40,32 @@ test.each<[string, AgentCallOutcome<null>]>([
 ])("a fixer's agent call that %s is no problem", (_, outcome) => {
   expect(agentCallProblem("fixer", outcome)).toBe(undefined);
 });
+
+test.each<[string, AgentCallOutcome<null>, string]>([
+  [
+    "failed",
+    { kind: "failed", reason: "claude-code exited with code 1: Interrupted." },
+    "the security lens's agent call failed: claude-code exited with code 1: Interrupted.",
+  ],
+  [
+    "reached its budget",
+    { kind: "ended-early", terminalReason: "budget_exhausted" },
+    "the security lens's agent call ended early (budget_exhausted): it reached its maxBudgetUsd limit",
+  ],
+  [
+    "left the story out of step",
+    { kind: "out-of-step", reason: "its run brought 1 commit to the story" },
+    "the security lens left the story out of step: its run brought 1 commit to the story",
+  ],
+])(
+  "a lens's agent call that %s is a problem, named for the lens",
+  (_, outcome, problem) => {
+    expect(agentCallProblem("security", outcome)).toBe(problem);
+  },
+);
+
+test("names the UI/UX lens by its name in the config", () => {
+  expect(agentCallProblem("ui-ux", { kind: "failed", reason: "exit 1" })).toBe(
+    "the ui-ux lens's agent call failed: exit 1",
+  );
+});
