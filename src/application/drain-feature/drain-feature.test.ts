@@ -4446,6 +4446,48 @@ test.each([
   },
 );
 
+test("routes a feature review's design finding to the polisher when it's in a file the feature changed since main, in this drain or an earlier one, and defers one in any other file or in none", async () => {
+  const git = new FakeGit();
+  await landEarlier(git, "audit", "Kept an audit trail.");
+  const inAudit = finding("completeness", 1, "design", { file: "audit.txt" });
+  const inReadme = finding("completeness", 2, "design", { file: "README.md" });
+  const nowhere: Finding = {
+    id: "completeness-3",
+    lens: "completeness",
+    category: "design",
+    summary: "The completeness lens's finding 3.",
+    evidence: { source: "code", quote: "lines.slice(0, -1)" },
+    suggestedFix: "",
+  };
+  const agentRunner = runnerFor({
+    ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+    [FEATURE_REVIEW_SANDBOX]: {
+      kind: "opens",
+      lenses: { completeness: [found(inAudit, inReadme, nowhere)] },
+      polisher: [polished([declinedIt(inAudit)], 0)],
+    },
+  });
+
+  const result = await drain({
+    git,
+    tracker: new FakeTracker([
+      feature([story(1, "audit", "drained"), story(2, "ledger", "ready")]),
+    ]),
+    agentRunner,
+  });
+
+  expect(
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "polished" && call.story === FEATURE_REVIEW_SANDBOX
+        ? [call.input.findings]
+        : [],
+    ),
+  ).toEqual([[inAudit]]);
+  expect(result).toMatchObject({
+    featureReview: { deferred: [inReadme, nowhere] },
+  });
+});
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
