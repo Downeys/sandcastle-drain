@@ -4651,6 +4651,111 @@ test("lands nothing when the feature review's polisher declines every finding wi
   });
 });
 
+test("keeps a feature review branch that an earlier drain left as an attempt, says so, and cuts its branch afresh from the feature branch", async () => {
+  const git = new FakeGit();
+  const earlier = git.commit("feature-review/accounting", {
+    "earlier.txt": "1\n",
+  });
+  const agentRunner = ledgerDrains();
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain({ git, agentRunner }, (event) =>
+    events.push(event),
+  );
+
+  expect(events.find(({ kind }) => kind === "feature-review-started")).toEqual({
+    kind: "feature-review-started",
+    featureReviewBranch: "feature-review/accounting",
+    keptAs: "feature-review/accounting-attempt-1",
+  });
+  expect(git.tipOf("feature-review/accounting-attempt-1")).toBe(earlier);
+  expect(git.tipOf("feature-review/accounting")).toBe(
+    git.tipOf("feature/accounting"),
+  );
+  expect(result).toMatchObject({
+    featureReview: { outcome: { kind: "nothing-to-land" } },
+  });
+});
+
+test.each<{
+  name: string;
+  before: (git: FakeGit) => void;
+  whileRunning: (git: FakeGit) => void;
+  reason: string;
+}>([
+  {
+    name: "an earlier feature review branch is checked out",
+    before: (git) => {
+      git.commit("feature-review/accounting", { "earlier.txt": "1\n" });
+      git.checkOut("feature-review/accounting", "/work/review");
+    },
+    whileRunning: () => {},
+    reason:
+      "its earlier branch, feature-review/accounting, is checked out in /work/review",
+  },
+  {
+    name: "the feature branch moved while it ran",
+    before: () => {},
+    whileRunning: (git) => {
+      git.commit("feature/accounting", { "hotfix.txt": "1\n" });
+    },
+    reason: "its polish didn't land: feature/accounting moved while it ran",
+  },
+  {
+    name: "the feature branch was checked out while it ran",
+    before: () => {},
+    whileRunning: (git) => {
+      git.checkOut("feature/accounting", "/work/accounting");
+    },
+    reason:
+      "its polish didn't land: feature/accounting is checked out in /work/accounting",
+  },
+])(
+  "a feature review needs a human, and lands nothing, when $name",
+  async ({ before, whileRunning, reason }) => {
+    const git = new FakeGit();
+    before(git);
+    const agentRunner = runnerFor({
+      ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+      [FEATURE_REVIEW_SANDBOX]: {
+        kind: "opens",
+        lenses: { security: [found(DEFECT)] },
+        polisher: [polished([fixedIt(DEFECT)])],
+        whileRunning: () => {
+          git.commit("feature-review/accounting", { "reviewed.txt": "1\n" });
+          whileRunning(git);
+        },
+      },
+    });
+    const events: DrainFeatureEvent[] = [];
+
+    const result = await drain({ git, agentRunner }, (event) =>
+      events.push(event),
+    );
+
+    expect(result).toMatchObject({
+      featureReview: { outcome: { kind: "needs-human", reason } },
+    });
+    expect(
+      events.filter(({ kind }) => kind.startsWith("feature-review")),
+    ).toEqual([
+      {
+        kind: "feature-review-started",
+        featureReviewBranch: "feature-review/accounting",
+      },
+      {
+        kind: "feature-review-ended",
+        featureReviewBranch: "feature-review/accounting",
+        featureBranch: "feature/accounting",
+        outcome: { kind: "needs-human", reason },
+      },
+    ]);
+    expect(
+      git.commitOf(git.tipOf("feature/accounting") ?? "")?.files,
+    ).not.toHaveProperty("reviewed.txt");
+  },
+);
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
