@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { claudeCode, createSandbox, type Sandbox } from "@ai-hero/sandcastle";
 import { expect, onTestFinished, test } from "vitest";
@@ -418,6 +420,61 @@ test(
 );
 
 test(
+  "a sandbox swaps its fresh clone into place while another process briefly holds it",
+  async () => {
+    // On Windows, a virus scan or the indexer may hold sandcastle's fresh
+    // clone for a moment, and a folder that's held can't be renamed.
+    const { provider, sandbox } = await openStorySandbox({ calls: [] });
+    const worktree = storyRepo(provider);
+    const clone = `${worktree}_clone`;
+    await mkdir(clone);
+    await writeFile(path.join(clone, "file.txt"), "cloned\n");
+    // A process whose working folder is the clone holds it, past the moment
+    // the swap removes the old worktree and first tries the rename.
+    const holder = spawn(process.execPath, ["-e", HOLD_UNTIL_GONE, worktree], {
+      cwd: clone,
+      stdio: "ignore",
+    });
+    const held = once(holder, "exit");
+    onTestFinished(async () => {
+      holder.kill();
+      await held;
+    });
+    await once(holder, "spawn");
+
+    const swap = await sandbox.exec(cloneSwap(provider));
+
+    expect({
+      swap,
+      file: existsSync(path.join(worktree, "file.txt")),
+      cloneRemains: existsSync(clone),
+    }).toEqual({
+      swap: { stdout: "", stderr: "", exitCode: 0 },
+      file: true,
+      cloneRemains: false,
+    });
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
+  "opening a sandbox sends the command that swaps its fresh clone into place",
+  async () => {
+    // The provider does that swap itself, so a sandcastle upgrade that words
+    // it otherwise would bring back the flake it fixes.
+    const commands: string[] = [];
+    const { provider } = await openStorySandbox(
+      { calls: [] },
+      { onExec: (command) => commands.push(command) },
+    );
+
+    const swap = cloneSwap(provider);
+    expect(commands.filter((command) => command === swap)).toEqual([swap]);
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
   "every flag claudeCode() builds reaches the stub through the sandbox as it was given",
   async () => {
     const resumed = "2c4e6a8b-0d1f-4a3b-8c5d-7e9f1a3b5c7d";
@@ -470,6 +527,15 @@ test(
 const forwardSlashes = (hostPath: string): string =>
   hostPath.split(path.sep).join("/");
 
+/** A Node script that runs until the folder it's given is gone, and a second more. */
+const HOLD_UNTIL_GONE = `
+const poll = setInterval(() => {
+  if (require("node:fs").existsSync(process.argv[1])) return;
+  clearInterval(poll);
+  setTimeout(() => {}, 1000);
+}, 10);
+`;
+
 const logFile = (provider: TestSandboxProvider) =>
   ({
     type: "file",
@@ -478,6 +544,12 @@ const logFile = (provider: TestSandboxProvider) =>
 
 const storyRepo = (provider: TestSandboxProvider): string =>
   path.join(provider.root, "s", "stub-claude", "repo");
+
+/** The command sandcastle 0.19 sends to swap a story's fresh clone into place. */
+const cloneSwap = (provider: TestSandboxProvider): string => {
+  const worktree = forwardSlashes(storyRepo(provider));
+  return `rm -rf "${worktree}" && mv "${worktree}_clone" "${worktree}"`;
+};
 
 const isInside = (folder: string, target: string | undefined): boolean => {
   if (target === undefined) return false;

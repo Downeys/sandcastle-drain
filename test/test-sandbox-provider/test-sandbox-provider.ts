@@ -3,9 +3,10 @@
 // folder on the host, so sandcastle's real sync runs on Windows, macOS and
 // Linux (docs/features/walking-skeleton/01-stub-claude.md).
 import { execFile, spawn } from "node:child_process";
-import { access, copyFile, cp, mkdir, rm } from "node:fs/promises";
+import { access, copyFile, cp, mkdir, rename, rm } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
   createIsolatedSandboxProvider,
@@ -146,13 +147,17 @@ async function openStory(options: {
     return result.stdout.trim();
   };
 
+  // sandcastle clones the story branch here. Commands default to the story's
+  // folder instead: on Windows, sandcastle's `rm -rf <worktreePath>` fails
+  // from a shell that is inside it.
+  const worktreePath = forwardSlashes(path.join(storyDir, "repo"));
+  const cloneSwap = swapCloneCommand(worktreePath);
+
   return {
-    // sandcastle clones the story branch here. Commands default to the story's
-    // folder instead: on Windows, sandcastle's `rm -rf <worktreePath>` fails
-    // from a shell that is inside it.
-    worktreePath: forwardSlashes(path.join(storyDir, "repo")),
+    worktreePath,
     exec: async (command, execOptions) => {
       onExec?.(command);
+      if (command === cloneSwap) return swapClone(worktreePath);
       const runOptions: RunOptions = {
         ...(execOptions?.cwd === undefined
           ? {}
@@ -186,6 +191,72 @@ async function openStory(options: {
         retryDelay: 100,
       }),
   };
+}
+
+/**
+ * How sandcastle 0.19 swaps the fresh clone it makes when it opens a sandbox
+ * into place, given the sandbox's worktree. On Windows, a virus scan or the
+ * indexer may hold that clone for a moment, and `mv` fails at once on a
+ * folder that another process holds. So the provider does the swap itself,
+ * and retries. A sandcastle upgrade that words it otherwise brings the flake
+ * back, and the guard test fails.
+ */
+const swapCloneCommand = (worktreePath: string): string =>
+  `rm -rf "${worktreePath}" && mv "${worktreePath}_clone" "${worktreePath}"`;
+
+/**
+ * Swaps `<worktreePath>_clone` into place, as `swapCloneCommand` does, and
+ * reports how it went as that command would.
+ */
+async function swapClone(worktreePath: string): Promise<ExecResult> {
+  try {
+    await rm(worktreePath, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+    await renameRetrying(`${worktreePath}_clone`, worktreePath);
+    return { stdout: "", stderr: "", exitCode: 0 };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { stdout: "", stderr: message, exitCode: 1 };
+  }
+}
+
+/**
+ * How many times a rename that finds its folder locked is retried, after
+ * waits that double from the first: about 5 s in all.
+ */
+const RENAME_RETRIES = 9;
+
+/** The wait before a locked rename's first retry, in milliseconds. */
+const FIRST_RETRY_MS = 10;
+
+/** The codes of a file system error for a file that another process holds. */
+const LOCKED = ["EPERM", "EACCES", "EBUSY"];
+
+/** Renames a folder, and retries while another process holds it. */
+async function renameRetrying(from: string, to: string): Promise<void> {
+  for (let retry = 0; ; retry += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      if (retry === RENAME_RETRIES || !isLocked(error)) throw error;
+      await sleep(FIRST_RETRY_MS * 2 ** retry);
+    }
+  }
+}
+
+/** Whether a file system error says another process holds the file. */
+function isLocked(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    LOCKED.includes(error.code)
+  );
 }
 
 /**
