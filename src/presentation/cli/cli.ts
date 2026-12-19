@@ -379,8 +379,8 @@ function listText(names: readonly string[]): string {
 }
 
 /**
- * The lenses that don't review a story in a round, and why, after the ones
- * that do.
+ * The lenses that don't review a story in a round, or the feature in the
+ * feature review, and why, after the ones that do.
  */
 function notApplicableText(lenses: readonly NotApplicableLens[]): string {
   if (lenses.length === 0) return "";
@@ -392,6 +392,8 @@ function notApplicableText(lenses: readonly NotApplicableLens[]): string {
         return `${lens} doesn't apply: no changed file matches ui`;
       case "nothing-routed":
         return `${lens} doesn't re-run: none of its findings went to the polisher`;
+      case "not-in-feature-review":
+        return `${lens} isn't part of the feature review`;
       default:
         throw new Error(
           `A lens that doesn't apply for an unknown reason: ${JSON.stringify(because satisfies never)}`,

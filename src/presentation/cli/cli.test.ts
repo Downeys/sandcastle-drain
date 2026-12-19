@@ -459,6 +459,17 @@ test.each<[string, DrainFeatureEvent, string]>([
     "ledger: review round 1: security (ui-ux doesn't apply: ui isn't set)",
   ],
   [
+    "the feature review's round, as it starts, without UI/UX",
+    {
+      kind: "review-round-started",
+      story: LEDGER,
+      round: 1,
+      lenses: ["completeness", "conventions", "security"],
+      notApplicable: [{ lens: "ui-ux", because: "not-in-feature-review" }],
+    },
+    "ledger: review round 1: completeness, conventions and security (ui-ux isn't part of the feature review)",
+  ],
+  [
     "a review round, as it starts, with every lens",
     {
       kind: "review-round-started",
