@@ -1,13 +1,19 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { parseDocument, type YAMLError } from "yaml";
+import {
+  type Document,
+  LineCounter,
+  parseDocument,
+  visit,
+  type YAMLError,
+} from "yaml";
 import type * as z from "zod";
 import type { ConfigSource } from "../../application/contracts/config-source/config-source.ts";
 import type { ConfigRead } from "../../application/contracts/config-source/types/config-read.ts";
 import type { Check } from "../../domain/check/check.ts";
 import type { Config } from "../../domain/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/config/constants/default-steps.ts";
-import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
+import { LENSES } from "../../domain/lens/constants/lenses.ts";
 import { isMissing } from "../utils/is-missing.ts";
 import { CONFIG_FILE } from "./constants/config-file.ts";
 import { CONFIG_FILE_SCHEMA } from "./constants/config-file-schema.ts";
@@ -41,12 +47,15 @@ export class YamlConfigSource implements ConfigSource {
       };
     }
     // YAML 1.2's core schema, so `model: no` stays text.
-    const doc = parseDocument(text, { schema: "core" });
+    const lines = new LineCounter();
+    const doc = parseDocument(text, { schema: "core", lineCounter: lines });
     const [error] = doc.errors;
-    if (error !== undefined) {
+    const problem =
+      error === undefined ? aliasProblem(doc, lines) : yamlProblem(error);
+    if (problem !== undefined) {
       return {
         kind: "unreadable",
-        problems: [{ source: CONFIG_FILE, reason: yamlProblem(error) }],
+        problems: [{ source: CONFIG_FILE, reason: problem }],
       };
     }
     const parsed = CONFIG_FILE_SCHEMA.safeParse(doc.toJS());
@@ -89,8 +98,29 @@ function yamlProblem(error: YAMLError): string {
 }
 
 /**
- * The file's setup and checks, and each step's defaults with each setting
- * the file sets in place of its default.
+ * The problem of the first alias that no anchor sets, such as a glob that
+ * starts with `*` and isn't quoted, which yaml parses but can't turn into a
+ * value.
+ */
+function aliasProblem(doc: Document, lines: LineCounter): string | undefined {
+  let problem: string | undefined;
+  visit(doc, {
+    Alias(_, alias) {
+      if (alias.resolve(doc) !== undefined) return undefined;
+      const at = alias.range?.[0];
+      const where =
+        at === undefined ? "" : ` at line ${lines.linePos(at).line}`;
+      problem = `isn't valid YAML${where}: *${alias.source} is an alias with no anchor. Quote a value that starts with *`;
+      return visit.BREAK;
+    },
+  });
+  return problem;
+}
+
+/**
+ * The file's setup and checks, its lenses or else every lens, its UI globs or
+ * else none, and each step's defaults with each setting the file sets in
+ * place of its default.
  */
 function configFrom(file: ConfigFile): Config {
   const set = file.steps ?? {};
@@ -99,24 +129,28 @@ function configFrom(file: ConfigFile): Config {
   if (first === undefined) {
     throw new Error("The config file's schema let through no full check.");
   }
+  const [lens, ...more] = file.lenses ?? LENSES;
+  if (lens === undefined) {
+    throw new Error("The config file's schema let through no lens.");
+  }
   return {
     ...(file.setup === undefined ? {} : { setup: file.setup }),
     checks: {
       fast: (file.checks.fast ?? []).map(checkFrom),
       full: [first, ...rest],
     },
+    lenses: [lens, ...more],
+    uiFiles: file.ui ?? [],
     steps: {
       implementer: { ...implementer, ...set["implementer"] },
       fixer: { ...fixer, ...set["fixer"] },
       polisher: { ...polisher, ...set["polisher"] },
-      lenses: Object.fromEntries(
-        Object.entries(lenses).map(
-          ([lens, settings]): [string, StepSettings] => [
-            lens,
-            { ...settings, ...set[lens] },
-          ],
-        ),
-      ),
+      lenses: {
+        completeness: { ...lenses.completeness, ...set["completeness"] },
+        conventions: { ...lenses.conventions, ...set["conventions"] },
+        security: { ...lenses.security, ...set["security"] },
+        "ui-ux": { ...lenses["ui-ux"], ...set["ui-ux"] },
+      },
     },
   };
 }

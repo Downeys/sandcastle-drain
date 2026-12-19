@@ -1,7 +1,4 @@
 import { afterImplementer } from "../../domain/after-implementer/after-implementer.ts";
-import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
-import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
-import type { ResultProblem } from "../../domain/agent-call-outcome/types/result-problem.ts";
 import type { DrainEvent } from "../../domain/drain-event/drain-event.ts";
 import type { SkipReason } from "../../domain/drain-event/types/skip-reason.ts";
 import { drainNote } from "../../domain/drain-note/drain-note.ts";
@@ -18,7 +15,6 @@ import type { Config } from "../../domain/config/config.ts";
 import type { StoryHeading } from "../../domain/drain-event/types/story-heading.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
-import type { ResultRetry } from "../contracts/agent-runner/types/result-retry.ts";
 import type { ConfigSource } from "../contracts/config-source/config-source.ts";
 import type { Git } from "../contracts/git/git.ts";
 import type { Ledger } from "../contracts/ledger/ledger.ts";
@@ -28,12 +24,12 @@ import type { StatusWrite } from "../contracts/tracker/types/status-write.ts";
 import type { Problem } from "../types/problem.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
+import { RESULT_RETRIES } from "./constants/result-retries.ts";
 import type { StoryRunState } from "./types/story-run-state.ts";
 import { fixLoop } from "./utils/fix-loop.ts";
 import { ledgerSubscriber } from "./utils/ledger-subscriber.ts";
-
-/** How many result retries a step's agent call gets (ADR 0004). */
-const RESULT_RETRIES = 2;
+import { reviewRound } from "./utils/review-round.ts";
+import { withResultRetries } from "./utils/with-result-retries.ts";
 
 /**
  * Drains a feature (GLOSSARY.md): checks the config and the feature, cuts the
@@ -479,7 +475,19 @@ async function runStory(
         state,
         onEvent,
       });
-      if (loop.kind === "needs-human") outcome = needsHuman(loop.reason);
+      if (loop.kind === "needs-human") {
+        outcome = needsHuman(loop.reason);
+      } else {
+        const review = await reviewRound(sandbox, {
+          story,
+          changes: await git.changes(storyBranch, featureBranch),
+          latest: loop.latest,
+          config,
+          state,
+          onEvent,
+        });
+        if (review.kind === "needs-human") outcome = needsHuman(review.reason);
+      }
     }
   } finally {
     // Also when a step throws: the error stops the drain.
@@ -539,63 +547,6 @@ async function keepEarlierAttempt(
         );
     }
   }
-}
-
-/**
- * Runs an agent call that ends with a structured result, then a result retry
- * (GLOSSARY.md) for each result that's missing or invalid, up to
- * `RESULT_RETRIES` of them (ADR 0004). `onCall` hears of each call as it
- * ends. Each retry resumes the session of the call before it, and `onRetry`
- * hears of it first. Returns the last call's outcome, with the commits of
- * all the calls, and the last call's session.
- */
-async function withResultRetries<R>(
-  first: () => Promise<AgentCall<R>>,
-  retry: (retry: ResultRetry) => Promise<AgentCall<R>>,
-  {
-    onCall,
-    onRetry,
-  }: {
-    readonly onCall: (call: AgentCall<R>) => void;
-    readonly onRetry: (retry: number, problem: ResultProblem) => void;
-  },
-): Promise<{
-  readonly outcome: AgentCallOutcome<R>;
-  readonly session?: string;
-}> {
-  let last = await first();
-  onCall(last);
-  let call = last.outcome;
-  let commits = commitsOf(call);
-  for (
-    let number = 1;
-    call.kind === "no-result" && number <= RESULT_RETRIES;
-    number += 1
-  ) {
-    onRetry(number, call.problem);
-    last = await retry({
-      session: call.session,
-      problem: call.problem,
-      retriesLeft: RESULT_RETRIES - number,
-    });
-    onCall(last);
-    call = last.outcome;
-    commits += commitsOf(call);
-  }
-  return {
-    outcome:
-      call.kind === "returned" || call.kind === "no-result"
-        ? { ...call, commits }
-        : call,
-    ...(last.session === undefined ? {} : { session: last.session }),
-  };
-}
-
-/** The commits of an agent call that reached the story branch on the host. */
-function commitsOf(call: AgentCallOutcome<unknown>): number {
-  return call.kind === "returned" || call.kind === "no-result"
-    ? call.commits
-    : 0;
 }
 
 /** The state of a story run that has started, saved at each change. */

@@ -8,19 +8,24 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
 
 ## Decision
 
-- **Lenses** are a configured list. The defaults are:
+- **Lenses** are a configured list, `lenses` in `.sandcastle-drain/config.yaml`. Left out, it's these four, in this order:
   - completeness, against the acceptance criteria
   - conventions
   - security
-  - UI/UX, which applies only when the changed files match the repo's UI globs
+  - UI/UX (`ui-ux`), which applies only when the changed files match the repo's UI globs
 
-  Each lens has its own prompt (which can be overridden), model and effort.
+  Each lens has its own prompt (which can be overridden), model and effort. The list has at least one lens, each named once, from these four. A custom lens waits for prompt overrides.
+
+- **The UI globs** are `ui` in the config, a list of globs. They have no default, so UI/UX applies only when `ui` is set and one of the story's changed files matches one of its globs.
+  - A glob is matched against a file's whole path from the repo root, with `/` between folders. It supports `**`, `*`, `?` and `{a,b}` without nesting. So `*.css` matches only at the root, and `**/*.css` matches anywhere.
+  - The config refuses anything else: `[`, `]`, a leading `!` or `/`, `\`, nested braces, or a blank glob.
+  - The domain matches globs itself, because it can't import `node:path`.
 
 - **Lenses are read-only.**
   - drain denies them the editing tools with `--disallowedTools`. sandcastle's `claudeCode()` refuses `permissions` in its settings, so the flag replaces the setting.
   - Bash can still write, so each lens works in its own lens copy, and nothing it writes reaches the story ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
 - **Lenses don't run the checks.** drain gives every lens the output of the full checks from the latest fix loop, which a finding can cite as evidence. So a review round never builds anything.
-- **Every finding cites evidence:** quoted code with its file and lines, check output, or the acceptance criterion it fails. A finding without evidence is dropped.
+- **Every finding cites evidence:** quoted code with its file and lines, check output, or the acceptance criterion it fails. A finding without evidence, or whose quote is blank, is dropped, with no result retry to ask for it.
 - **Triage routes each finding by its category.** Triage is code, not an agent.
 
   | Route                                                             | Categories                                             |
@@ -29,6 +34,8 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   | To the polisher if inside the story's changes, otherwise deferred | design                                                 |
   | Deferred to a person                                              | accessibility, performance                             |
   | Dropped                                                           | suggestion                                             |
+
+  A design finding is inside the story's changes when its file is one of the files the story changed. A design finding with no file is deferred.
 
 - **The polisher:**
   - starts fresh
@@ -40,6 +47,9 @@ Results are structured:
 
 - A finding is `{id, lens, category, summary, file, lines, evidence: {source, quote}, suggestedFix}`.
 - A lens returns `{findings, previous: [{id, resolved}]}`.
+  - drain gives each finding its `id`, `<lens>-<n>` numbered from 1 in the lens's order, and its `lens`, the lens that ran. A lens isn't asked for either, and drain ignores them if it sends them. So ids are unique in a story run, and the polisher's dispositions can name them.
+  - A finding's `file`, `lines` and `evidence` may be missing or `null`, its `suggestedFix` is `""` when missing, and a missing `previous` is `[]`. So a finding that lacks evidence is dropped by triage, not by the schema.
+  - drain makes a finding's `file` a path from the repo's root, with `/` between folders, even when the lens gives its lens copy's absolute path.
 - The polisher returns `{dispositions: [{findingId, outcome, reason}], subject}`. The `subject` is optional, and only the feature review uses it, as the subject of its squash commit ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 
 ## Considered options

@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run each ready story's setup and implementer with its step settings, through sandcastle with a stub `claude`, run the full checks and the fixer until they pass, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, and record every agent call and check run in the drain's [ledger](#the-ledger). This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run each ready story's setup and implementer with its step settings, through sandcastle with a stub `claude`, run the full checks and the fixer until they pass, review each green story with its lenses in parallel and triage their findings, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, and record every agent call and check run in the drain's [ledger](#the-ledger). Until the polisher arrives, a story whose lenses route a finding to it needs a human. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -11,7 +11,7 @@ You describe a feature as stories, each with its acceptance criteria. `drain run
 
 1. **Implement.** The implementer builds the story test-first and commits after every green slice.
 2. **Fix loop.** Your repo's checks run. While they fail, the fixer fixes, until the checks pass, the same failure repeats, or the fixer has tried five times.
-3. **Review.** Lenses review the story's changes in parallel: completeness against the acceptance criteria, conventions, security, and UI/UX when UI files changed. Triage routes each finding by its category, in code: to the polisher, to a person, or nowhere.
+3. **Review.** Lenses review the story's changes in parallel: completeness against the acceptance criteria, conventions, security, and UI/UX when UI files changed. Each lens reads its own copy of the story's code, and nothing it writes there reaches the story. Triage routes each finding by its category, in code: to the polisher, to a person, or nowhere. A lens that fails, or returns no valid findings, leaves its story needing a human.
 4. **Polish.** The polisher fixes each finding routed to it, or declines it with a reason, and the checks run again. Up to two re-reviews follow, each covering only what changed.
 5. **Drain.** The story lands on the feature branch as one commit.
 
@@ -49,7 +49,7 @@ drain keeps what it needs in `.sandcastle-drain/`:
 
 | Path                | What it holds                                                                                                                                                                      |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config.yaml`       | Your [checks and setup command](#checks), the delivery mode, and [each step's settings](#step-settings). A published JSON Schema validates it.                                     |
+| `config.yaml`       | Your [checks and setup command](#checks), the delivery mode, [the lenses](#lenses) and [each step's settings](#step-settings). A published JSON Schema validates it.               |
 | `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                                                               |
 | `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                                                                   |
 | `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                                                              |
@@ -158,6 +158,22 @@ checks:
 - A check's `name` is letters, digits, `.`, `_` and `-`, starting with a letter or digit, and unique in its tier. Its `run` is a shell command, which passes when it exits 0.
 - Checks that need Docker or outside services belong in your pull-request CI, since the sandbox has neither.
 
+### Lenses
+
+After a story's checks pass, its lenses review its changes. Name them in `.sandcastle-drain/config.yaml`, beside the globs of your repo's UI files:
+
+```yaml
+lenses: [completeness, conventions, security, ui-ux]
+ui:
+  - src/components/**
+  - "**/*.css"
+```
+
+- `lenses` lists the lenses that review each story, each once, in the order drain reports them. Leave it out to use all four: `completeness`, `conventions`, `security` and `ui-ux`.
+- `ui` lists the globs of your repo's UI files. The `ui-ux` lens reviews only a story that changed a file one of them matches, so without `ui` it reviews none.
+- A glob matches a file's whole path from the repo's root. `*` matches within one folder's or file's name, `**/` any folders, `?` one character, and `{a,b}` either choice. So `*.css` matches only at the root, and `**/*.css` in any folder. drain refuses any other glob, such as one with `[`, `\`, a leading `!` or `/`, or nested braces.
+- Quote a glob that starts with `*`, which YAML would read as an alias.
+
 ### Step settings
 
 Every agent call runs with its step's settings. The steps are `implementer`, `fixer` and `polisher`, and each lens by its name: `completeness`, `conventions`, `security` and `ui-ux`. Set what you want to change in `.sandcastle-drain/config.yaml`, under `steps`:
@@ -211,7 +227,8 @@ Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and
   "compactions": 0,
   "outcome": "returned",
   "terminalReason": "completed",
-  "transcript": "ledger/1-implementer.transcript.jsonl"
+  "transcript": "ledger/1-implementer.transcript.jsonl",
+  "leftovers": "ledger/1-implementer.uncommitted.patch"
 }
 ```
 
@@ -219,6 +236,7 @@ Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and
 - `outcome` is what drain made of the agent call: `returned`, `no-result`, `failed`, `ended-early` or `out-of-step`. `terminalReason` is the reason Claude Code gave for stopping.
 - A figure drain couldn't read, such as the tokens of an agent call that was cut off, is `null`.
 - `transcript` is the path, in the drain's folder, of the agent call's raw stream.
+- `leftovers` is the path, in the drain's folder, of a patch of what the agent call left behind, or `null` if it left nothing: the files the implementer or the fixer didn't commit, or all that a lens changed in its lens copy.
 - `label` is the drain's experiment label, from `drain run --label <name>`, which `drain report` compares drains by.
 
 A check run's line, spread out the same way:

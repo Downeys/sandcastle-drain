@@ -12,6 +12,12 @@ type StoryStatus = Extract<
   DrainFeatureEvent,
   { kind: "status-not-written" }
 >["status"];
+type Step = Extract<DrainFeatureEvent, { kind: "step-started" }>["step"];
+type StepEnded = Extract<DrainFeatureEvent, { kind: "step-ended" }>;
+type NotApplicableLens = Extract<
+  DrainFeatureEvent,
+  { kind: "review-round-started" }
+>["notApplicable"][number];
 
 /** Runs drain's command line and returns its exit code. */
 export async function runCli(
@@ -134,22 +140,22 @@ function eventText(event: DrainFeatureEvent): string {
           ? ""
           : `, run ${event.run.number} of ${event.run.of}`;
       return lines([
-        `${event.story.id}: ${event.step} started (${model}, effort ${effort})${run}`,
+        `${event.story.id}: ${stepText(event.step)} started (${model}, effort ${effort})${run}`,
       ]);
     }
     case "result-retry-started":
       return lines([
-        `${event.story.id}: ${event.step} returned no valid result, retry ${event.retry} of ${event.retries}`,
+        `${event.story.id}: ${stepText(event.step)} returned no valid result, retry ${event.retry} of ${event.retries}`,
       ]);
     case "agent-call-ended":
       return lines([
-        `${event.story.id}: ${event.step}'s agent call: ${tookText(event.call)}`,
+        `${event.story.id}: ${stepText(event.step)}'s agent call: ${tookText(event.call)}`,
       ]);
     case "ledger-not-written": {
       const { about } = event;
       const line =
         about.kind === "agent-call"
-          ? `an agent call of the ${about.step}`
+          ? `an agent call of the ${stepText(about.step)}`
           : `a run of the check ${about.check}`;
       return lines([
         `${event.story.id}: ${line} isn't in the ledger: ${oneLine(event.reason)}`,
@@ -157,12 +163,20 @@ function eventText(event: DrainFeatureEvent): string {
     }
     case "step-ended":
       return lines([
-        `${event.story.id}: ${event.step} ${
-          event.step === "fixer"
-            ? fixerCallText(event.call)
-            : callText(event.call)
-        }`,
+        `${event.story.id}: ${stepText(event.step)} ${stepEndText(event)}`,
       ]);
+    case "review-round-started":
+      return lines([
+        `${event.story.id}: review round ${event.round}: ${listText(event.lenses)}${notApplicableText(event.notApplicable)}`,
+      ]);
+    case "review-round-ended": {
+      const { polisher, deferred, dropped } = event.triage;
+      const findings =
+        polisher.length === 1 ? "1 finding" : `${polisher.length} findings`;
+      return lines([
+        `${event.story.id}: review round ${event.round}: ${findings} for the polisher, ${deferred.length} deferred, ${dropped.length} dropped`,
+      ]);
+    }
     case "status-not-written":
       return lines([
         `${event.story.id}: its status wasn't set to ${event.status}: ${oneLine(event.reason)}`,
@@ -245,8 +259,45 @@ function broughtText({
   }
 }
 
+/** A step by its name in a line, such as `implementer` or `security lens`. */
+function stepText(step: Step): string {
+  switch (step) {
+    case "implementer":
+    case "fixer":
+      return step;
+    case "completeness":
+    case "conventions":
+    case "security":
+    case "ui-ux":
+      return `${step} lens`;
+    default:
+      throw new Error(
+        `A step of an unknown kind: ${JSON.stringify(step satisfies never)}`,
+      );
+  }
+}
+
+/** How a step ended, after its name. */
+function stepEndText(event: StepEnded): string {
+  switch (event.step) {
+    case "implementer":
+      return callText(event.call);
+    case "fixer":
+      return fixerCallText(event.call);
+    case "completeness":
+    case "conventions":
+    case "security":
+    case "ui-ux":
+      return lensCallText(event.call);
+    default:
+      throw new Error(
+        `A step of an unknown kind: ${JSON.stringify(event satisfies never)}`,
+      );
+  }
+}
+
 /** How a step's last agent call ended. */
-type StepCall = Extract<DrainFeatureEvent, { kind: "step-ended" }>["call"];
+type StepCall = StepEnded["call"];
 
 /** How the implementer's step ended, after its name. */
 function callText(
@@ -278,6 +329,42 @@ function fixerCallText(
         ? "1 commit"
         : `${call.commits} commits`;
   return `finished, with ${commits}`;
+}
+
+/** How a lens's step ended, after its name. */
+function lensCallText(
+  call: Exclude<StepEnded, { step: "implementer" | "fixer" }>["call"],
+): string {
+  if (call.kind === "out-of-step") return "left the story out of step";
+  if (call.kind !== "returned") return endText(call);
+  const { length } = call.result.findings;
+  if (length === 0) return "returned no findings";
+  return length === 1 ? "returned 1 finding" : `returned ${length} findings`;
+}
+
+/** Names as a list in a sentence, such as `a, b and c`. */
+function listText(names: readonly string[]): string {
+  const each = [...names];
+  const last = each.pop() ?? "";
+  return each.length === 0 ? last : `${each.join(", ")} and ${last}`;
+}
+
+/** The lenses that don't apply to a story, and why, after the ones that do. */
+function notApplicableText(lenses: readonly NotApplicableLens[]): string {
+  if (lenses.length === 0) return "";
+  const each = lenses.map(({ lens, because }) => {
+    switch (because) {
+      case "no-ui-globs":
+        return `${lens} doesn't apply: ui isn't set`;
+      case "no-ui-file-changed":
+        return `${lens} doesn't apply: no changed file matches ui`;
+      default:
+        throw new Error(
+          `A lens that doesn't apply for an unknown reason: ${JSON.stringify(because satisfies never)}`,
+        );
+    }
+  });
+  return ` (${each.join("; ")})`;
 }
 
 /** How an agent call that returned nothing drain can use ended, after the step's name. */

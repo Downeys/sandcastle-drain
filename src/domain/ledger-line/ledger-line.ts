@@ -42,6 +42,11 @@ export type LedgerLine =
       readonly terminalReason: string | null;
       /** The call's transcript (GLOSSARY.md), as a POSIX path from the drain's folder. */
       readonly transcript: string;
+      /**
+       * The patch of what the call left behind, as a POSIX path from the
+       * drain's folder, or `null` if it left nothing.
+       */
+      readonly leftovers: string | null;
     }
   | {
       readonly kind: "check-run";

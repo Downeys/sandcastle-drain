@@ -3,10 +3,14 @@ import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.
 import type { CheckRun } from "../check-run/check-run.ts";
 import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
+import type { Lens } from "../lens/lens.ts";
+import type { LensResult } from "../lens-result/lens-result.ts";
+import type { NotApplicableLens } from "../lenses-that-apply/types/not-applicable-lens.ts";
 import type { SetupRun } from "../setup-run/setup-run.ts";
 import type { StepSettings } from "../step-settings/step-settings.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../story/types/story-status.ts";
+import type { Triage } from "../triage/types/triage.ts";
 import type { SkipReason } from "./types/skip-reason.ts";
 import type { Step } from "../types/step.ts";
 import type { StoryHeading } from "./types/story-heading.ts";
@@ -113,6 +117,14 @@ export type DrainEvent =
       readonly call: AgentCall<null>;
     }
   | {
+      /** As the implementer's, for one of a lens's agent calls. */
+      readonly kind: "agent-call-ended";
+      readonly story: StoryHeading;
+      readonly step: Lens;
+      readonly settings: StepSettings;
+      readonly call: AgentCall<LensResult>;
+    }
+  | {
       /** The ledger didn't take a line, and the drain carries on. */
       readonly kind: "ledger-not-written";
       readonly story: StoryHeading;
@@ -135,6 +147,34 @@ export type DrainEvent =
       readonly story: StoryHeading;
       readonly step: "fixer";
       readonly call: AgentCallOutcome<null>;
+    }
+  | {
+      /** As the implementer's, for a lens's step, after its result retries. */
+      readonly kind: "step-ended";
+      readonly story: StoryHeading;
+      readonly step: Lens;
+      readonly call: AgentCallOutcome<LensResult>;
+    }
+  | {
+      /**
+       * A review round (GLOSSARY.md) starts, with the lenses that review the
+       * story, about to start together.
+       */
+      readonly kind: "review-round-started";
+      readonly story: StoryHeading;
+      /** Which round this is, counting from 1. */
+      readonly round: number;
+      /** The lenses that review the story, in the config's order. */
+      readonly lenses: readonly Lens[];
+      /** The config's other lenses, and why they don't. */
+      readonly notApplicable: readonly NotApplicableLens[];
+    }
+  | {
+      /** Every lens of the review round settled, and triage routed their findings. */
+      readonly kind: "review-round-ended";
+      readonly story: StoryHeading;
+      readonly round: number;
+      readonly triage: Triage;
     }
   | {
       /**

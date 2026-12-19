@@ -1,6 +1,8 @@
 import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
+import type { Lens } from "../../../../domain/lens/lens.ts";
+import type { LensResult } from "../../../../domain/lens-result/lens-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
 import type { Check } from "../../../../domain/check/check.ts";
 import type { CheckTier } from "../../../../domain/types/check-tier.ts";
@@ -10,6 +12,9 @@ import type { AgentRunner } from "../agent-runner.ts";
 import type { FixerInput } from "../types/fixer-input.ts";
 import type { FixerResume } from "../types/fixer-resume.ts";
 import type { ImplementerInput } from "../types/implementer-input.ts";
+import type { LensCopies } from "../types/lens-copies.ts";
+import type { LensCopiesAddition } from "../types/lens-copies-addition.ts";
+import type { LensInput } from "../types/lens-input.ts";
 import type { ResultRetry } from "../types/result-retry.ts";
 import type { SandboxOpening } from "../types/sandbox-opening.ts";
 
@@ -21,6 +26,24 @@ import type { SandboxOpening } from "../types/sandbox-opening.ts";
  * implementer and `fixer-session-<story id>` for the fixer.
  */
 type ScriptedCall<R> = AgentCall<R> | AgentCallOutcome<R> | Error;
+
+/**
+ * A lens's agent call, which may wait to end until `until` settles, so a
+ * test can say in which order parallel lenses end.
+ */
+type ScriptedLensCall =
+  | ScriptedCall<LensResult>
+  | {
+      readonly call: ScriptedCall<LensResult>;
+      readonly until: Promise<void>;
+    };
+
+/** What an unscripted lens's agent call comes to: no findings. */
+const NO_FINDINGS: AgentCallOutcome<LensResult> = {
+  kind: "returned",
+  result: { findings: [], previous: [] },
+  commits: 0,
+};
 
 /**
  * What happens to one story: its sandbox doesn't open, or it opens and its
@@ -38,6 +61,13 @@ type ScriptedStory =
        * that resumes it. Defaults to none.
        */
       readonly fixer?: readonly ScriptedCall<null>[];
+      /**
+       * Each lens's agent calls, in order: its first, then each result
+       * retry. A lens with none scripted finds nothing.
+       */
+      readonly lenses?: Partial<Record<Lens, readonly ScriptedLensCall[]>>;
+      /** Adding the lens copies fails, for this reason. */
+      readonly lensCopies?: { readonly fails: string };
       /**
        * Runs while each agent call works, before it ends, as a person's work
        * on the host might.
@@ -77,6 +107,26 @@ type FakeAgentRunnerCall =
       readonly settings: StepSettings;
     }
   | {
+      readonly kind: "lens-copies-added";
+      readonly story: string;
+      readonly lenses: readonly Lens[];
+    }
+  | {
+      readonly kind: "lens-ran";
+      readonly story: string;
+      readonly lens: Lens;
+      readonly input: LensInput;
+      readonly settings: StepSettings;
+    }
+  | {
+      readonly kind: "lens-retried";
+      readonly story: string;
+      readonly lens: Lens;
+      readonly retry: ResultRetry;
+      readonly settings: StepSettings;
+    }
+  | { readonly kind: "lens-copies-removed"; readonly story: string }
+  | {
       readonly kind: "setup-ran";
       readonly story: string;
       readonly command: string;
@@ -99,8 +149,8 @@ export class FakeAgentRunner implements AgentRunner {
   }
 
   /**
-   * Every sandbox opened, agent call run, setup and check run, and sandbox
-   * closed, in order.
+   * Every sandbox opened, agent call run, setup and check run, lens copies
+   * added and removed, and sandbox closed, in order.
    */
   get calls(): readonly FakeAgentRunnerCall[] {
     return this.#calls;
@@ -176,6 +226,8 @@ export class FakeAgentRunner implements AgentRunner {
           }
           return replay(next, "implementer", retry.session);
         },
+        addLensCopies: async (lenses) =>
+          this.#addLensCopies(story.id, scripted, lenses, numbered),
         runFixer: async (input, settings) => {
           this.#calls.push({ kind: "fixed", story: story.id, input, settings });
           return replay(nextFix(), "fixer", `fixer-session-${story.id}`);
@@ -201,6 +253,81 @@ export class FakeAgentRunner implements AgentRunner {
       },
     };
   };
+
+  /**
+   * A story's lens copies, whose agent calls replay each lens's script, and
+   * are numbered as they start, in the sandbox's sequence.
+   */
+  #addLensCopies(
+    story: string,
+    scripted: Extract<ScriptedStory, { kind: "opens" }>,
+    lenses: readonly Lens[],
+    numbered: () => number,
+  ): LensCopiesAddition {
+    if (scripted.lensCopies !== undefined) {
+      return { kind: "failed", reason: scripted.lensCopies.fails };
+    }
+    this.#calls.push({ kind: "lens-copies-added", story, lenses });
+    const queues = new Map(
+      lenses.map((lens) => [lens, [...(scripted.lenses?.[lens] ?? [])]]),
+    );
+    const replay = async (
+      lens: Lens,
+      scriptedCall: ScriptedLensCall,
+      session: string,
+    ): Promise<AgentCall<LensResult>> => {
+      const number = numbered();
+      const { call, until } =
+        scriptedCall instanceof Error || !("until" in scriptedCall)
+          ? { call: scriptedCall, until: undefined }
+          : scriptedCall;
+      await until;
+      if (call instanceof Error) throw call;
+      return "kind" in call
+        ? withDefaultFigures(call, `${story}/${number}-${lens}`, session)
+        : call;
+    };
+    const queueOf = (lens: Lens): ScriptedLensCall[] => {
+      const queue = queues.get(lens);
+      if (queue === undefined) {
+        throw new Error(`The fake agent runner has no lens copy for ${lens}.`);
+      }
+      return queue;
+    };
+    const copies: LensCopies = {
+      sandboxHead: `sandbox-head-${story}`,
+      runLens: async (lens, input, settings) => {
+        const queue = queueOf(lens);
+        this.#calls.push({ kind: "lens-ran", story, lens, input, settings });
+        return replay(
+          lens,
+          queue.shift() ?? NO_FINDINGS,
+          `lens-session-${story}-${lens}`,
+        );
+      },
+      retryLens: async (lens, retry, settings) => {
+        const queue = queueOf(lens);
+        this.#calls.push({
+          kind: "lens-retried",
+          story,
+          lens,
+          retry,
+          settings,
+        });
+        const next = queue.shift();
+        if (next === undefined) {
+          throw new Error(
+            `The fake agent runner has no retry scripted for ${story}'s ${lens} lens.`,
+          );
+        }
+        return replay(lens, next, retry.session);
+      },
+      remove: async () => {
+        this.#calls.push({ kind: "lens-copies-removed", story });
+      },
+    };
+    return { kind: "added", copies };
+  }
 }
 
 /**

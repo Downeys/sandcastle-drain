@@ -1,12 +1,13 @@
 // The Git contract's suite (.claude/rules/testing.md): every git cuts
 // branches the same way.
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, test } from "vitest";
 import { FakeGit } from "../../../src/application/contracts/git/fakes/fake-git.ts";
 import type { Git } from "../../../src/application/contracts/git/git.ts";
+import type { ChangedFile } from "../../../src/domain/changes/types/changed-file.ts";
 import { HostGit } from "../../../src/infrastructure/host-git/host-git.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
@@ -17,12 +18,12 @@ type Arranged = {
   readonly git: Git;
   /**
    * Commits these files, by their paths with `/`, on top of a branch, after
-   * cutting the branch from the base branch if it's missing. Returns the
-   * commit.
+   * cutting the branch from the base branch if it's missing, and deletes each
+   * file given as null. Returns the commit.
    */
   readonly commit: (
     branch: string,
-    files: Readonly<Record<string, string>>,
+    files: Readonly<Record<string, string | null>>,
   ) => Promise<string>;
   /**
    * Checks a branch out in a worktree of its own, as a person might, and
@@ -427,6 +428,117 @@ describe.each(implementations)(
 
       expect(await git.landedStories("feature/accounting", "main")).toEqual([]);
     });
+
+    test("gives the files a branch added, changed and deleted since it left its base, by path, with their line counts and diffs", async () => {
+      const { git, commit, tipOf } = await arrange();
+      await commit("main", {
+        "ledger.ts": "one\ntwo\nthree\nfour\n",
+        "old.txt": "gone\n",
+      });
+      await git.createBranch("story/accounting/ledger", "main");
+      await commit("story/accounting/ledger", {
+        "ledger.ts": "one\nTWO\nTHREE\nfour\n",
+        "old.txt": null,
+        "src/ledger/new.ts": "first\nsecond\n",
+      });
+
+      const changes = await git.changes("story/accounting/ledger", "main");
+
+      expect(changes).toEqual({
+        base: await tipOf("main"),
+        head: await tipOf("story/accounting/ledger"),
+        files: [
+          textChange("ledger.ts", { added: 2, deleted: 2 }),
+          textChange("old.txt", { added: 0, deleted: 1 }),
+          textChange("src/ledger/new.ts", { added: 2, deleted: 0 }),
+        ],
+      });
+      expect(changes.files.map(shapeOf)).toEqual([
+        [
+          "diff --git a/ledger.ts b/ledger.ts",
+          "--- a/ledger.ts",
+          "+++ b/ledger.ts",
+          "-two",
+          "-three",
+          "+TWO",
+          "+THREE",
+        ],
+        [
+          "diff --git a/old.txt b/old.txt",
+          "--- a/old.txt",
+          "+++ /dev/null",
+          "-gone",
+        ],
+        [
+          "diff --git a/src/ledger/new.ts b/src/ledger/new.ts",
+          "--- /dev/null",
+          "+++ b/src/ledger/new.ts",
+          "+first",
+          "+second",
+        ],
+      ]);
+    });
+
+    test("leaves out a change the branch made and then took back", async () => {
+      const { git, commit } = await arrange();
+      await git.createBranch("story/accounting/ledger", "main");
+      await commit("story/accounting/ledger", {
+        "README.md": "# Accounting\n",
+        "ledger.txt": "1\n",
+      });
+      await commit("story/accounting/ledger", {
+        "README.md": "# Scratch repo\n",
+      });
+
+      const changes = await git.changes("story/accounting/ledger", "main");
+
+      expect(changes.files).toEqual([
+        textChange("ledger.txt", { added: 1, deleted: 0 }),
+      ]);
+    });
+
+    test("leaves out what the base gained after the branch left it, and gives the commit where it left as the base", async () => {
+      const { git, commit, tipOf } = await arrange();
+      const left = await tipOf("main");
+      await git.createBranch("story/accounting/ledger", "main");
+      await commit("main", { "setup.txt": "1\n" });
+      await commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+
+      const changes = await git.changes("story/accounting/ledger", "main");
+
+      expect(changes.base).toBe(left);
+      expect(changes.files).toEqual([
+        textChange("ledger.txt", { added: 1, deleted: 0 }),
+      ]);
+    });
+
+    test("counts from the base's tip once the branch has merged the base in", async () => {
+      const { git, commit, tipOf } = await arrange();
+      await git.createBranch("story/accounting/ledger", "main");
+      await commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+      await commit("main", { "setup.txt": "1\n" });
+      await git.mergeBranch("main", "story/accounting/ledger");
+
+      const changes = await git.changes("story/accounting/ledger", "main");
+
+      expect(changes).toEqual({
+        base: await tipOf("main"),
+        head: await tipOf("story/accounting/ledger"),
+        files: [textChange("ledger.txt", { added: 1, deleted: 0 })],
+      });
+    });
+
+    test("gives no files for a branch with no changes of its own", async () => {
+      const { git, tipOf } = await arrange();
+      await git.createBranch("story/accounting/ledger", "main");
+      const main = await tipOf("main");
+
+      expect(await git.changes("story/accounting/ledger", "main")).toEqual({
+        base: main,
+        head: main,
+        files: [],
+      });
+    });
   },
   GIT_TIMEOUT,
 );
@@ -664,19 +776,137 @@ describe(
       expect(creation).toEqual({ kind: "missing-base" });
       expect(await branchTip(repo, "feature/accounting")).toBeUndefined();
     });
+
+    test("gives a binary file as binary, with a diff that says it differs", async () => {
+      const repo = await createScratchRepo();
+      await commitFiles(repo, "main", "story/accounting/ledger", {
+        "logo.png": "\u0089PNG\r\n\u001a\n\u0000\u0000",
+      });
+
+      const changes = await new HostGit({ root: repo.path }).changes(
+        "story/accounting/ledger",
+        "main",
+      );
+
+      const differs: unknown = expect.stringMatching(
+        /^diff --git a\/logo\.png b\/logo\.png\n(?:.*\n)*Binary files \/dev\/null and b\/logo\.png differ\n$/u,
+      );
+      expect(changes.files).toEqual([
+        { kind: "binary", path: "logo.png", diff: differs },
+      ]);
+    });
+
+    test("gives paths with spaces and letters outside ASCII as they are, each with its own diff", async () => {
+      const repo = await createScratchRepo();
+      await commitFiles(repo, "main", "story/accounting/ledger", {
+        "docs/my notes.md": "notes\n",
+        "docs/café.md": "menu\n",
+      });
+
+      const changes = await new HostGit({ root: repo.path }).changes(
+        "story/accounting/ledger",
+        "main",
+      );
+
+      // git ends a --- or +++ line with a tab when its path holds a space,
+      // so a patch tool can tell where the path ends.
+      expect(changes.files.map((file) => [file.path, shapeOf(file)])).toEqual([
+        [
+          "docs/café.md",
+          [
+            "diff --git a/docs/café.md b/docs/café.md",
+            "--- /dev/null",
+            "+++ b/docs/café.md",
+            "+menu",
+          ],
+        ],
+        [
+          "docs/my notes.md",
+          [
+            "diff --git a/docs/my notes.md b/docs/my notes.md",
+            "--- /dev/null",
+            "+++ b/docs/my notes.md\t",
+            "+notes",
+          ],
+        ],
+      ]);
+    });
+
+    test("gives the same changes whatever the repo's diff settings: no prefix or mnemonic ones, colour, renames or an external diff", async () => {
+      const repo = await createScratchRepo();
+      await commitFiles(repo, "main", "story/accounting/ledger", {
+        "README.md": null,
+        "docs/README.md": "# Scratch repo\n",
+      });
+      await repo.git("config", "diff.noprefix", "true");
+      await repo.git("config", "diff.mnemonicPrefix", "true");
+      await repo.git("config", "color.diff", "always");
+      await repo.git("config", "diff.renames", "copies");
+      await repo.git("config", "diff.external", "drain-no-such-diff");
+
+      const changes = await new HostGit({ root: repo.path }).changes(
+        "story/accounting/ledger",
+        "main",
+      );
+
+      expect(
+        changes.files.map((file) => [file.kind, file.path, shapeOf(file)]),
+      ).toEqual([
+        [
+          "text",
+          "README.md",
+          [
+            "diff --git a/README.md b/README.md",
+            "--- a/README.md",
+            "+++ /dev/null",
+            "-# Scratch repo",
+          ],
+        ],
+        [
+          "text",
+          "docs/README.md",
+          [
+            "diff --git a/docs/README.md b/docs/README.md",
+            "--- /dev/null",
+            "+++ b/docs/README.md",
+            "+# Scratch repo",
+          ],
+        ],
+      ]);
+      expect(changes.files.map(({ diff }) => diff).join("")).not.toContain(
+        "\u001b",
+      );
+    });
   },
   GIT_TIMEOUT,
 );
 
+/** A text file a branch changed, with any diff. */
+function textChange(
+  file: string,
+  { added, deleted }: { readonly added: number; readonly deleted: number },
+): unknown {
+  const anyDiff: unknown = expect.any(String);
+  return { kind: "text", path: file, added, deleted, diff: anyDiff };
+}
+
 /**
- * Commits files on a branch through the scratch repo's working tree, then
- * checks the base branch out again.
+ * A diff's `diff --git` line, its `---` and `+++` lines and its `-` and `+`
+ * lines: what every git's diff of a file holds.
+ */
+function shapeOf({ diff }: ChangedFile): readonly string[] {
+  return diff.split("\n").filter((line) => /^(?:diff --git |[-+])/u.test(line));
+}
+
+/**
+ * Commits files on a branch through the scratch repo's working tree, deleting
+ * each file given as null, then checks the base branch out again.
  */
 async function commitFiles(
   repo: ScratchRepo,
   base: string,
   branch: string,
-  files: Readonly<Record<string, string>>,
+  files: Readonly<Record<string, string | null>>,
 ): Promise<string> {
   const exists = (await branchTip(repo, branch)) !== undefined;
   await repo.git(
@@ -686,6 +916,10 @@ async function commitFiles(
   );
   for (const [file, text] of Object.entries(files)) {
     const target = path.join(repo.path, ...file.split("/"));
+    if (text === null) {
+      await rm(target);
+      continue;
+    }
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, text);
   }

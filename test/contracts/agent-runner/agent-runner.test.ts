@@ -10,12 +10,18 @@ import type { AgentRunner } from "../../../src/application/contracts/agent-runne
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
 import type { FixerInput } from "../../../src/application/contracts/agent-runner/types/fixer-input.ts";
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
+import type { LensCopies } from "../../../src/application/contracts/agent-runner/types/lens-copies.ts";
+import type { LensInput } from "../../../src/application/contracts/agent-runner/types/lens-input.ts";
 import type { StorySandbox } from "../../../src/application/contracts/agent-runner/types/story-sandbox.ts";
 import type { AgentCall } from "../../../src/domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
 import type { Check } from "../../../src/domain/check/check.ts";
 import type { CheckRun } from "../../../src/domain/check-run/check-run.ts";
+import type { ReportedFinding } from "../../../src/domain/finding/types/reported-finding.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
+import { LENSES } from "../../../src/domain/lens/constants/lenses.ts";
+import type { Lens } from "../../../src/domain/lens/lens.ts";
+import type { LensResult } from "../../../src/domain/lens-result/lens-result.ts";
 import type { StepSettings } from "../../../src/domain/step-settings/step-settings.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import { COMPACT_INSTRUCTIONS } from "../../../src/infrastructure/sandcastle-agent-runner/constants/compact-instructions.ts";
@@ -121,6 +127,26 @@ type FixerScenario = {
   readonly expected?: unknown;
 };
 
+/**
+ * The security lens's agent calls, as a test arranges them: its first, then
+ * its result retry, if it has one.
+ */
+type LensScenario = {
+  readonly name: string;
+  /** What each call does, for a runner that runs lenses. */
+  readonly replies: readonly {
+    /** The text its reply ends with. */
+    readonly reply: string;
+    readonly exitCode?: number;
+    /** Its `result` event's fields, over the stub's defaults. */
+    readonly result?: ResultFields;
+  }[];
+  /** What a runner that runs no lens gives for each call. */
+  readonly outcomes: readonly AgentCallOutcome<LensResult>[];
+  /** The last call's outcome every runner gives, where it may differ in its details. */
+  readonly expected?: unknown;
+};
+
 type Implementation = {
   readonly name: string;
   /**
@@ -143,6 +169,8 @@ type Implementation = {
     scenario: FixerScenario,
     resumes?: number,
   ) => Promise<AgentRunner>;
+  /** An agent runner on which the ledger story's security lens does what the scenario says. */
+  readonly arrangeLens: (scenario: LensScenario) => Promise<AgentRunner>;
 };
 
 const STORY_BRANCH = "story/accounting/ledger";
@@ -193,6 +221,14 @@ const implementations: readonly Implementation[] = [
             outcome,
             ...Array.from({ length: resumes }, () => FIXED_NOTHING),
           ],
+        },
+      }),
+    arrangeLens: async ({ outcomes }) =>
+      new FakeAgentRunner({
+        ledger: {
+          kind: "opens",
+          implementer: new Error("The lenses' tests run no implementer."),
+          lenses: { security: outcomes },
         },
       }),
   },
@@ -272,8 +308,27 @@ const implementations: readonly Implementation[] = [
         ? withHostChange(runner, repo, "untracked")
         : runner;
     },
+    arrangeLens: async ({ replies }) =>
+      (
+        await sandcastleRunner(
+          replies.map(({ reply, exitCode, result }, index) => ({
+            ...(index === 0
+              ? { promptContains: SECURITY_TEXT, sessionId: LENS_SESSION }
+              : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
+            stream: [{ text: reply }],
+            ...(exitCode === undefined ? {} : { exitCode }),
+            ...(result === undefined ? {} : { result }),
+          })),
+        )
+      ).runner,
   },
 ];
+
+/** Text that the security lens's prompt holds, and no other's. */
+const SECURITY_TEXT = "You are drain's security lens.";
+
+/** The session the ledger story's security lens reports. */
+const LENS_SESSION = "1e45e55a-1ed9-4c4e-8f00-000000000004";
 
 /** Text that the fixer's first prompt holds, and no other's. */
 const FIXER_TEXT = "You are the fixer";
@@ -926,6 +981,197 @@ const fixerScenarios: readonly FixerScenario[] = [
   },
 ];
 
+/** A finding as the security lens reports it, which drain gives an id. */
+const injection: ReportedFinding = {
+  category: "security",
+  summary: "The ledger's path comes from the story's id unchecked.",
+  file: "src/ledger.ts",
+  lines: "12-18",
+  evidence: { source: "code", quote: "path.join(root, story.id)" },
+  suggestedFix: "Check the id against the story id pattern.",
+};
+
+/** A lens's result with no findings. */
+const NOTHING_FOUND = { findings: [], previous: [] };
+
+const lensScenarios: readonly LensScenario[] = [
+  {
+    name: "returns findings, which drain numbers and names for the lens",
+    replies: [
+      {
+        reply: taggedLens({
+          findings: [
+            // An id and a lens of the agent's own, which drain replaces.
+            { ...injection, id: "S1", lens: "conventions" },
+            {
+              category: "test gap",
+              summary: "Nothing tests a story id with a slash.",
+              evidence: null,
+            },
+          ],
+          previous: [],
+        }),
+      },
+    ],
+    outcomes: [
+      {
+        kind: "returned",
+        result: {
+          findings: [
+            { ...injection, id: "security-1", lens: "security" },
+            {
+              id: "security-2",
+              lens: "security",
+              category: "test gap",
+              summary: "Nothing tests a story id with a slash.",
+              suggestedFix: "",
+            },
+          ],
+          previous: [],
+        },
+        commits: 0,
+      },
+    ],
+    expected: {
+      kind: "returned",
+      result: {
+        findings: [
+          {
+            id: "security-1",
+            lens: "security",
+            category: "security",
+            summary: "The ledger's path comes from the story's id unchecked.",
+            file: "src/ledger.ts",
+            lines: "12-18",
+            evidence: { source: "code", quote: "path.join(root, story.id)" },
+            suggestedFix: "Check the id against the story id pattern.",
+          },
+          {
+            id: "security-2",
+            lens: "security",
+            category: "test gap",
+            summary: "Nothing tests a story id with a slash.",
+            suggestedFix: "",
+          },
+        ],
+        previous: [],
+      },
+      commits: 0,
+    },
+  },
+  {
+    name: "finds nothing",
+    replies: [{ reply: taggedLens({ findings: [] }) }],
+    outcomes: [
+      {
+        kind: "returned",
+        result: { findings: [], previous: [] },
+        commits: 0,
+      },
+    ],
+  },
+  {
+    name: "gives no result",
+    replies: [{ reply: "The story looks fine." }],
+    outcomes: [
+      {
+        kind: "no-result",
+        problem: { kind: "missing" },
+        commits: 0,
+        session: LENS_SESSION,
+      },
+    ],
+  },
+  {
+    name: "gives a result that isn't JSON",
+    replies: [
+      { reply: "Reviewed.\n\n<lens-result>\n{findings: []}\n</lens-result>" },
+    ],
+    outcomes: [
+      {
+        kind: "no-result",
+        problem: {
+          kind: "invalid-json",
+          detail: "Expected property name or '}' in JSON at position 1",
+          block: "\n{findings: []}\n",
+        },
+        commits: 0,
+        session: LENS_SESSION,
+      },
+    ],
+    expected: {
+      kind: "no-result",
+      problem: { kind: "invalid-json", detail: anyText, block: anyText },
+      commits: 0,
+      session: LENS_SESSION,
+    },
+  },
+  {
+    name: "gives a finding of a category drain doesn't know",
+    replies: [
+      {
+        reply: taggedLens({
+          findings: [{ ...injection, category: "nit" }],
+        }),
+      },
+    ],
+    outcomes: [
+      {
+        kind: "no-result",
+        problem: {
+          kind: "fails-schema",
+          detail: "✖ Invalid option\n  → at findings[0].category",
+          block: "",
+        },
+        commits: 0,
+        session: LENS_SESSION,
+      },
+    ],
+    expected: {
+      kind: "no-result",
+      problem: { kind: "fails-schema", detail: anyText, block: anyText },
+      commits: 0,
+      session: LENS_SESSION,
+    },
+  },
+  {
+    name: "exits 1",
+    replies: [{ reply: "Interrupted.", exitCode: 1 }],
+    outcomes: [
+      {
+        kind: "failed",
+        reason: "claude-code exited with code 1: Interrupted.",
+      },
+    ],
+    expected: { kind: "failed", reason: textContaining("exited with code 1") },
+  },
+  {
+    name: "reaches its turn limit",
+    replies: [{ reply: "Still reviewing.", result: TURN_LIMIT }],
+    outcomes: [{ kind: "ended-early", terminalReason: "max_turns" }],
+  },
+  {
+    name: "gives no result, then gives one on its result retry",
+    replies: [
+      { reply: "The story looks fine." },
+      { reply: taggedLens({ findings: [], previous: [] }) },
+    ],
+    outcomes: [
+      {
+        kind: "no-result",
+        problem: { kind: "missing" },
+        commits: 0,
+        session: LENS_SESSION,
+      },
+      {
+        kind: "returned",
+        result: { findings: [], previous: [] },
+        commits: 0,
+      },
+    ],
+  },
+];
+
 const retryScenarios: readonly RetryScenario[] = [
   {
     name: "returns a valid result",
@@ -963,7 +1209,73 @@ const retryScenarios: readonly RetryScenario[] = [
 
 describe.each(implementations)(
   "$name",
-  ({ arrange, arrangeRetry, arrangeFigures, arrangeFixer }) => {
+  ({ arrange, arrangeRetry, arrangeFigures, arrangeFixer, arrangeLens }) => {
+    test.each(lensScenarios)(
+      "a lens that $name",
+      async (scenario) => {
+        const runner = await arrangeLens(scenario);
+
+        const calls = await review(runner, scenario.replies.length);
+
+        expect(calls.at(-1)?.outcome).toEqual(
+          scenario.expected ?? scenario.outcomes.at(-1),
+        );
+      },
+      SANDBOX_TIMEOUT,
+    );
+
+    test(
+      "numbers a lens's agent calls in the sandbox's sequence by the lens's name, and its result retry resumes its session",
+      async () => {
+        const retried = lensScenarios.at(-1);
+        if (retried === undefined) throw new Error("No scenario to arrange.");
+        const runner = await arrangeLens(retried);
+
+        const [first, retry] = await review(runner, 2);
+
+        expect({
+          transcripts: [first?.transcript, retry?.transcript],
+          sessions: [first?.session, retry?.session],
+        }).toEqual({
+          transcripts: [
+            "ledger/1-security.transcript.jsonl",
+            "ledger/2-security.transcript.jsonl",
+          ],
+          sessions: [LENS_SESSION, LENS_SESSION],
+        });
+      },
+      SANDBOX_TIMEOUT,
+    );
+
+    test(
+      "refuses to run a lens it added no copy for",
+      async () => {
+        const runner = await arrangeLens({
+          name: "finds nothing",
+          replies: [],
+          outcomes: [],
+        });
+        const opening = await runner.openSandbox({
+          id: "ledger",
+          branch: STORY_BRANCH,
+        });
+        if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+        let running: Promise<unknown>;
+        try {
+          const added = await opening.sandbox.addLensCopies(["security"]);
+          if (added.kind !== "added") throw new Error(JSON.stringify(added));
+          running = added.copies.runLens("conventions", lensInput, SETTINGS);
+          await running.catch(() => undefined);
+          await added.copies.remove();
+        } finally {
+          await opening.sandbox.close();
+        }
+
+        await expect(running).rejects.toThrow(/conventions/u);
+      },
+      SANDBOX_TIMEOUT,
+    );
+
     test.each(fixerScenarios)(
       "a fixer that $name",
       async (scenario) => {
@@ -1347,7 +1659,7 @@ describe("SandcastleAgentRunner, on a result retry", () => {
         { onExec: (command) => commands.push(command) },
       );
 
-      const { retry } = await implementAndRetry(runner, 1);
+      const { retry, leftovers } = await implementAndRetry(runner, 1);
 
       const patch = await readFile(
         path.join(logs, "ledger", "2-implementer.uncommitted.patch"),
@@ -1359,7 +1671,13 @@ describe("SandcastleAgentRunner, on a result retry", () => {
         firstLeftNothing: existsSync(
           path.join(logs, "ledger", "1-implementer.uncommitted.patch"),
         ),
-      }).toEqual({ retry: "returned", agentCalls: 2, firstLeftNothing: false });
+        leftovers,
+      }).toEqual({
+        retry: "returned",
+        agentCalls: 2,
+        firstLeftNothing: false,
+        leftovers: [undefined, "ledger/2-implementer.uncommitted.patch"],
+      });
       expect(patch).toContain("+Left by the retry.");
     },
     SANDBOX_TIMEOUT,
@@ -2150,6 +2468,272 @@ describe("SandcastleAgentRunner, with a step's settings", () => {
   );
 });
 
+describe("SandcastleAgentRunner, in a lens copy", () => {
+  test(
+    "runs a lens in a copy of its own beside the story's clone, with Edit, Write and NotebookEdit disallowed, and its command enters the copy right after drain's marker",
+    async () => {
+      const commands: string[] = [];
+      const { runner, stub, sandboxProvider } = await sandcastleRunner(
+        [
+          {
+            promptContains: SECURITY_TEXT,
+            stream: [{ text: taggedLens(NOTHING_FOUND) }],
+          },
+        ],
+        { onExec: (command) => commands.push(command) },
+      );
+
+      await review(runner, 1);
+
+      const [invocation] = await stub.invocations();
+      const [marker, entry] = (commands.find(isAgentCall) ?? "").split("\n");
+      const enters: unknown = expect.stringMatching(
+        /^cd '[^']*\/s\/ledger\/lenses\/security' \|\| \{/u,
+      );
+      expect({
+        cwd: invocation?.cwd,
+        disallowed: flagValue(invocation?.args ?? [], "--disallowedTools"),
+        marker,
+        entry,
+      }).toEqual({
+        cwd: path.join(
+          sandboxProvider.root,
+          "s",
+          "ledger",
+          "lenses",
+          "security",
+        ),
+        disallowed: "Edit,Write,NotebookEdit",
+        marker: AGENT_CALL_MARKER,
+        entry: enters,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a lens's prompt holds the story with its criteria, the lens's focus, the story's changes, and each full check's command and output",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          stream: [{ text: taggedLens(NOTHING_FOUND) }],
+        },
+      ]);
+
+      await review(runner, 1);
+
+      const prompt = await onlyPrompt(stub);
+      for (const text of [
+        LEDGER_STORY,
+        "Every agent call's time and tokens go in the ledger.",
+        "- Each agent call appends one line to the ledger.",
+        "Look for security problems in the changes",
+        `since its base commit, ${lensInput.changes.base}:\n\n- \`ledger.txt\`: +1 -0`,
+        "<diff>\ndiff --git a/ledger.txt b/ledger.txt\n--- /dev/null\n+++ b/ledger.txt\n+one line\n</diff>",
+        '<check name="tests">',
+        "<command>\nnpm test\n</command>",
+        "It passed. Its output:\n\n<output>\n1 passed\n</output>",
+      ]) {
+        expect(prompt).toContain(text);
+      }
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "runs every lens at once in one sandbox, numbered in the order they started",
+    async () => {
+      const { runner } = await sandcastleRunner(
+        LENSES.map((lens) => ({
+          promptContains: `You are drain's ${lens} lens.`,
+          stream: [{ text: taggedLens(NOTHING_FOUND) }],
+        })),
+      );
+
+      const calls = await withLensCopies(runner, LENSES, async (copies) =>
+        Promise.all(
+          LENSES.map(async (lens) => copies.runLens(lens, lensInput, SETTINGS)),
+        ),
+      );
+
+      expect(
+        calls.map(({ outcome, transcript }) => [outcome.kind, transcript]),
+      ).toEqual(
+        LENSES.map((lens, index) => [
+          "returned",
+          `ledger/${index + 1}-${lens}.transcript.jsonl`,
+        ]),
+      );
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "saves what a lens commits and writes in its copy as one patch, resets the copy to its base, and leaves the story as it was",
+    async () => {
+      const { runner, repo, sandboxProvider, logs } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          commits: [PROBE_COMMIT],
+          uncommitted: { "README.md": "# Probed\n" },
+          stream: [{ text: taggedLens(NOTHING_FOUND) }],
+        },
+      ]);
+      const storyTip = await repo.git("rev-parse", STORY_BRANCH);
+      const folder = path.join(sandboxProvider.root, "s", "ledger");
+
+      const seen = await withLensCopies(
+        runner,
+        ["security"],
+        async (copies) => {
+          const { outcome, leftovers } = await copies.runLens(
+            "security",
+            lensInput,
+            SETTINGS,
+          );
+          return {
+            outcome: outcome.kind,
+            leftovers,
+            base: copies.sandboxHead,
+            copy: await stateOf(repo, path.join(folder, "lenses", "security")),
+            clone: await stateOf(repo, path.join(folder, "repo")),
+          };
+        },
+      );
+
+      const tree = path.join(await tempFolder("drain-apply-"), "tree");
+      await repo.git(
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        tree,
+        STORY_BRANCH,
+      );
+      await repo.git(
+        "-C",
+        tree,
+        "apply",
+        path.join(logs, "ledger", "1-security.leftovers.patch"),
+      );
+      expect({
+        ...seen,
+        storyTip: await repo.git("rev-parse", STORY_BRANCH),
+        applied: await base64Files(tree, ["probe.txt", "README.md"]),
+      }).toEqual({
+        outcome: "returned",
+        leftovers: "ledger/1-security.leftovers.patch",
+        base: storyTip,
+        copy: { head: storyTip, status: "" },
+        clone: { head: storyTip, status: "" },
+        storyTip,
+        applied: {
+          "probe.txt": Buffer.from("probing\n").toString("base64"),
+          "README.md": Buffer.from("# Probed\n").toString("base64"),
+        },
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test.each([
+    {
+      name: "writes into the story's clone",
+      call: { uncommitted: { "../../repo/sneaky.txt": "sneaky\n" } },
+      reason: textContaining("sneaky.txt"),
+    },
+    {
+      name: "moves the story branch",
+      call: {
+        commits: [PROBE_COMMIT],
+        git: [["update-ref", `refs/heads/${STORY_BRANCH}`, "HEAD"]],
+      },
+      // sandcastle brings the commit to the host.
+      reason: textContaining("sandcastle brought a commit from its run"),
+    },
+  ])(
+    "a lens that $name leaves the story out of step",
+    async ({ call, reason }) => {
+      const { runner } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          ...call,
+          stream: [{ text: taggedLens(NOTHING_FOUND) }],
+        },
+      ]);
+
+      const [made] = await review(runner, 1);
+
+      expect(made?.outcome).toEqual({ kind: "out-of-step", reason });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "adds no copy if one can't be added, such as when a file sits at its path, and says why",
+    async () => {
+      const { runner, repo, sandboxProvider } = await sandcastleRunner([]);
+      const folder = path.join(sandboxProvider.root, "s", "ledger");
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let seen: unknown;
+      try {
+        await mkdir(path.join(folder, "lenses"), { recursive: true });
+        await writeFile(path.join(folder, "lenses", "conventions"), "Mine.\n");
+        seen = {
+          added: await opening.sandbox.addLensCopies([
+            "completeness",
+            "conventions",
+            "security",
+          ]),
+          worktrees: await worktreeNames(repo, path.join(folder, "repo")),
+        };
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect(seen).toEqual({
+        added: { kind: "failed", reason: textContaining("already exists") },
+        worktrees: ["repo"],
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "removes every copy, which leaves the story's clone its only worktree",
+    async () => {
+      const { runner, repo, sandboxProvider } = await sandcastleRunner([]);
+      const clone = path.join(sandboxProvider.root, "s", "ledger", "repo");
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let worktrees: unknown;
+      try {
+        const added = await opening.sandbox.addLensCopies(LENSES);
+        if (added.kind !== "added") throw new Error(JSON.stringify(added));
+        const before = await worktreeNames(repo, clone);
+        await added.copies.remove();
+        worktrees = { before, after: await worktreeNames(repo, clone) };
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect(worktrees).toEqual({
+        before: ["repo", ...LENSES],
+        after: ["repo"],
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 describe("drain's agent-call wrapper, through sandcastle", () => {
   test(
     "an agent call's variables reach the agent as they were given",
@@ -2211,6 +2795,12 @@ const LEDGER_COMMIT = {
   files: { "ledger.txt": "one line per agent call\n" },
 };
 
+/** A commit a lens makes in its copy, which must never reach the story. */
+const PROBE_COMMIT = {
+  message: "test: probe the ledger",
+  files: { "probe.txt": "probing\n" },
+};
+
 /** The first commit the shared suite's implementer makes. */
 const STEP_1 = {
   message: "feat(ledger): step 1",
@@ -2267,6 +2857,38 @@ const fixerInput: FixerInput = {
       1,
       "FAIL src/ledger.test.ts > appends a line\nAssertionError: expected '' to be 'one line'\n",
     ),
+  ],
+};
+
+/**
+ * What the ledger story's lenses are told: the story added `ledger.txt`, and
+ * its tests pass.
+ */
+const lensInput: LensInput = {
+  story: input.story,
+  changes: {
+    base: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    head: "9d1c2e7f5b3a4c6d8e0f1a2b3c4d5e6f7a8b9c0d",
+    files: [
+      {
+        kind: "text",
+        path: "ledger.txt",
+        added: 1,
+        deleted: 0,
+        diff: "diff --git a/ledger.txt b/ledger.txt\n--- /dev/null\n+++ b/ledger.txt\n+one line\n",
+      },
+    ],
+  },
+  fullChecks: [
+    {
+      check: { name: "tests", command: "npm test" },
+      tier: "full",
+      startedAt: CLOCK_START,
+      durationMs: 1_500,
+      outcome: { kind: "passed" },
+      output: "1 passed\n",
+      log: "ledger/2-full-tests.log",
+    },
   ],
 };
 
@@ -2386,6 +3008,8 @@ async function implementAndRetry(
   retry: AgentCallOutcome<ImplementerResult>;
   /** The session the retry reported, if any. */
   retrySession: string | undefined;
+  /** The patch of what each call left behind, if it left anything. */
+  leftovers: readonly (string | undefined)[];
 }> {
   const opening = await runner.openSandbox({
     id: "ledger",
@@ -2393,14 +3017,19 @@ async function implementAndRetry(
   });
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
-    const first = (await opening.sandbox.runImplementer(input, settings))
-      .outcome;
+    const call = await opening.sandbox.runImplementer(input, settings);
+    const first = call.outcome;
     if (first.kind !== "no-result") throw new Error(JSON.stringify(first));
     const retry = await opening.sandbox.retryImplementer(
       { session: first.session, problem: first.problem, retriesLeft },
       settings,
     );
-    return { first, retry: retry.outcome, retrySession: retry.session };
+    return {
+      first,
+      retry: retry.outcome,
+      retrySession: retry.session,
+      leftovers: [call.leftovers, retry.leftovers],
+    };
   } finally {
     await opening.sandbox.close();
   }
@@ -2569,6 +3198,28 @@ async function excludeFile(repo: ScratchRepo): Promise<string> {
   return file;
 }
 
+/** A worktree's commit at `HEAD`, and its status, as git prints them. */
+async function stateOf(
+  repo: ScratchRepo,
+  worktree: string,
+): Promise<{ readonly head: string; readonly status: string }> {
+  return {
+    head: await repo.git("-C", worktree, "rev-parse", "HEAD"),
+    status: await repo.git("-C", worktree, "status", "--porcelain"),
+  };
+}
+
+/** The folder name of each worktree that git lists in this one. */
+async function worktreeNames(
+  repo: ScratchRepo,
+  worktree: string,
+): Promise<string[]> {
+  return (await repo.git("-C", worktree, "worktree", "list", "--porcelain"))
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => path.posix.basename(line.slice("worktree ".length)));
+}
+
 /** Each file's bytes in base64, by its POSIX path in the folder. */
 async function base64Files(
   folder: string,
@@ -2599,6 +3250,70 @@ function runsClaude(command: string): boolean {
 /** Whether a sandbox command starts with drain's agent-call marker line. */
 function isAgentCall(command: string): boolean {
   return command.startsWith(`${AGENT_CALL_MARKER}\n`);
+}
+
+/** A lens's reply that ends with this result. */
+function taggedLens(json: unknown): string {
+  return `Reviewed the story.\n\n<lens-result>\n${JSON.stringify(json)}\n</lens-result>`;
+}
+
+/**
+ * Opens the ledger story's sandbox, adds a copy for its security lens, runs
+ * the lens and each of its result retries, up to `calls` agent calls in all,
+ * for as long as each gives no result, then removes the copy and closes the
+ * sandbox.
+ */
+async function review(
+  runner: AgentRunner,
+  calls: number,
+  lenses: readonly Lens[] = ["security"],
+): Promise<readonly AgentCall<LensResult>[]> {
+  return withLensCopies(runner, lenses, async (copies) => {
+    const made = [await copies.runLens("security", lensInput, SETTINGS)];
+    for (let left = calls - 1; left > 0; left -= 1) {
+      const last = made.at(-1)?.outcome;
+      if (last?.kind !== "no-result") break;
+      made.push(
+        await copies.retryLens(
+          "security",
+          {
+            session: last.session,
+            problem: last.problem,
+            retriesLeft: left - 1,
+          },
+          SETTINGS,
+        ),
+      );
+    }
+    return made;
+  });
+}
+
+/**
+ * Opens the ledger story's sandbox, adds a copy for each lens, and hands the
+ * copies to `use`, then removes them and closes the sandbox.
+ */
+async function withLensCopies<T>(
+  runner: AgentRunner,
+  lenses: readonly Lens[],
+  use: (copies: LensCopies) => Promise<T>,
+): Promise<T> {
+  const opening = await runner.openSandbox({
+    id: "ledger",
+    branch: STORY_BRANCH,
+  });
+  if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+  try {
+    const added = await opening.sandbox.addLensCopies(lenses);
+    if (added.kind !== "added") throw new Error(JSON.stringify(added));
+    try {
+      return await use(added.copies);
+    } finally {
+      await added.copies.remove();
+    }
+  } finally {
+    await opening.sandbox.close();
+  }
 }
 
 /** An implementer's reply that ends with this result. */

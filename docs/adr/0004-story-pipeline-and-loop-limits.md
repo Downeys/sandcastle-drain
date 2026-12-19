@@ -74,6 +74,7 @@ After the last story, the **feature review** runs once over the whole feature (`
 - A story run's state is saved after every step. After an interrupted drain, the next drain skips drained stories and resumes the interrupted story run at its last completed step.
   - The state holds the story, its story run's number, its story branch, each completed step with its outcome and the session of its last agent call, and how the story run ended. It's in `.sandcastle-drain/runs/story-runs/<feature>/<story>/<n>.json`, a file for each story run, numbered from 1 for each story. It's kept outside any drain's folder, since a story run can outlast its drain.
     - Each round of the fix loop's full checks is a step of its own. It holds its round, each check's outcome and the round's failure fingerprint, so a resumed fix loop can tell a repeat of the last round. Each fixer step holds the round its agent call starts, its outcome and its session, which the next round's fixer call resumes.
+    - Each review round is one step, saved once after every lens has settled, since a step can't be saved while another is being saved. It holds its round, the story's `head` on the host that the lenses reviewed, the `sandboxHead` their lens copies started from, each lens's last agent call with its outcome and session, and where triage routed the findings: to the polisher, deferred, or dropped with the reason. A resumed review round runs again from the start.
   - drain saves it three times:
     - when the story run starts, before its story branch is cut, with no steps, so a story that needs a human before any step still has a state
     - after each step
@@ -103,10 +104,29 @@ After the last story, the **feature review** runs once over the whole feature (`
 Spike 5 ran a review round's four lenses at once on one story's sandbox.
 
 - **Each lens works in its own lens copy.**
-  - Before a review round, drain adds a detached `git worktree` of the story's HEAD for each lens. The copies go in the story's folder, outside its clone. drain adds them one at a time, because `git worktree add` writes into the clone's `.git`.
+  - Before a review round, drain adds a detached `git worktree` of the story's HEAD for each lens. The copies go in the story's folder, outside its clone, as `lenses/<lens>` beside it. drain adds them one at a time, because `git worktree add` writes into the clone's `.git`. If one can't be added, drain removes those it added.
   - A lens's agent call still goes through the story's `Sandbox.run()`. drain's wrapper changes into the lens copy, after the agent-call marker ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
-  - After the agent call, drain saves anything the lens left in its copy (a moved HEAD or changed files) as a patch in the story run's logs, and records it in the ledger. The lens's findings still count, because nothing it wrote can reach the story.
+  - A lens's agent calls take their numbers in the sandbox's one sequence when they start, so lenses that start together are numbered in the order they started. A result retry starts when the call before it ends, so the retries' numbers follow the order the lenses finish in. Their logs are named for the lens, such as `6-security.transcript.jsonl`.
+  - After the agent call, drain saves anything the lens left in its copy (a moved HEAD or changed files) as one patch from the copy's base, `<n>-<lens>.leftovers.patch` in the story run's logs, and records it in the ledger. Then it resets the copy to its base, so a result retry starts from the story's code. The lens's findings still count, because nothing it wrote can reach the story.
   - drain removes the copies after the round. Lenses get no clean-tree wrapper.
+- **The story checks.** Lenses get no bring-back run, since none of their commits may reach the story. Instead, after each lens's call, drain checks the story:
+  1. sandcastle brought no commit from the call's run to the story branch.
+  2. The tree check passes ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
+  3. The story's clone has no changes.
+
+  A story check that fails ends the call out of step, and drain saves the sandbox's commits, as after any other agent call. That catches a lens that writes into the clone through Bash, or moves the story branch from its copy.
+
+- **A round waits for every lens.**
+  - drain waits until every lens's agent calls have settled before it removes the copies, so it never removes a copy under a running agent.
+  - A lens has a problem when its agent call fails, ends early or ends out of step, or when it has no valid structured result after its 2 result retries. Any problem means the story needs a human, and the reason names each lens that had one.
+  - If an agent call throws, drain still removes the copies, then rethrows the first error.
+  - Each lens's step starts, in the config's order, before any lens runs, and ends, in the same order, once all of them settle. Their agent calls, and so their ledger lines, end in the order the lenses finish.
+  - A story with no applicable lens has no review round. Nothing is saved, and the story goes on to drain.
+
+- **What a lens is told.** Its prompt holds the story with its acceptance criteria, the lens's focus, the story's changes, and the latest run of each full check, with its output cut to its last 20,000 characters, as the fixer's is.
+  - The changes give the story's base commit and every changed file with its counts. Then they give each file's whole diff, in the changes' order, while it fits in what is left of 100,000 characters. A diff that doesn't fit is skipped, never cut, and the next file is tried. Each skipped file is listed with the `git diff <base> HEAD -- '<file>'` command that prints it.
+  - The whole diff was rejected, because a lockfile can flood it, and so was a lens that runs git itself, which is less exact and easy to skim.
+  - The base is the merge-base from before the sandbox opened, so it has the same id on the host and in the sandbox. The story's own commits come back to the host through `git am`, so their ids differ.
 - **Why copies.** In spike 5, four lenses in the story's own clone collided:
   - When the first lens finished, its clean-tree wrapper discarded the other lenses' files (9 of 12, over three rounds) and saved them in its own patch.
   - A lens that committed through Bash put its commit on the story branch. The lenses' sync-backs overlapped on the host, and sandcastle reported "Patch application failed" two or three times a round.

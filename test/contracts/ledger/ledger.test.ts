@@ -60,7 +60,10 @@ const implementations: readonly Implementation[] = [
   },
 ];
 
-/** The implementer's agent call, which returned no valid result. */
+/**
+ * The implementer's agent call, which returned no valid result and left a
+ * file uncommitted.
+ */
 const implemented: LedgerLine = {
   kind: "agent-call",
   drain: "2026-12-14T103205Z",
@@ -85,6 +88,7 @@ const implemented: LedgerLine = {
   outcome: "no-result",
   terminalReason: "completed",
   transcript: "ledger/1-implementer.transcript.jsonl",
+  leftovers: "ledger/1-implementer.uncommitted.patch",
 };
 
 /** Its result retry, cut off before its `result` event. */
@@ -99,6 +103,7 @@ const retried: LedgerLine = {
   outcome: "failed",
   terminalReason: null,
   transcript: "ledger/2-implementer.transcript.jsonl",
+  leftovers: null,
 };
 
 /** The next story's implementer, which ended early. */
@@ -202,8 +207,9 @@ describe("JsonLinesLedger, at the edge", () => {
   test("writes each line as one JSON object ending in LF, with every key in a fixed order, nulls included", async () => {
     const { ledger, text } = await jsonLinesLedger();
     // The same line, its keys and its tokens' keys given in another order.
-    const { transcript, kind, tokens, ...rest } = implemented;
+    const { leftovers, transcript, kind, tokens, ...rest } = implemented;
     const shuffled: LedgerLine = {
+      leftovers,
       transcript,
       ...rest,
       tokens:
@@ -223,8 +229,8 @@ describe("JsonLinesLedger, at the edge", () => {
 
     expect(await text()).toBe(
       [
-        '{"kind":"agent-call","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","step":"implementer","model":"claude-opus-5-5","effort":"xhigh","label":"","startedAt":"2026-12-14T10:32:07.250Z","durationMs":251400,"tokens":{"input":1204,"output":18311,"cacheRead":402118,"cacheWrite":61870},"costUsd":2.4637,"costBasis":"list","turns":41,"compactions":1,"outcome":"no-result","terminalReason":"completed","transcript":"ledger/1-implementer.transcript.jsonl"}\n',
-        '{"kind":"agent-call","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","step":"implementer","model":"claude-opus-5-5","effort":"xhigh","label":"","startedAt":"2026-12-14T10:36:19.000Z","durationMs":3750,"tokens":null,"costUsd":null,"costBasis":"list","turns":null,"compactions":0,"outcome":"failed","terminalReason":null,"transcript":"ledger/2-implementer.transcript.jsonl"}\n',
+        '{"kind":"agent-call","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","step":"implementer","model":"claude-opus-5-5","effort":"xhigh","label":"","startedAt":"2026-12-14T10:32:07.250Z","durationMs":251400,"tokens":{"input":1204,"output":18311,"cacheRead":402118,"cacheWrite":61870},"costUsd":2.4637,"costBasis":"list","turns":41,"compactions":1,"outcome":"no-result","terminalReason":"completed","transcript":"ledger/1-implementer.transcript.jsonl","leftovers":"ledger/1-implementer.uncommitted.patch"}\n',
+        '{"kind":"agent-call","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","step":"implementer","model":"claude-opus-5-5","effort":"xhigh","label":"","startedAt":"2026-12-14T10:36:19.000Z","durationMs":3750,"tokens":null,"costUsd":null,"costBasis":"list","turns":null,"compactions":0,"outcome":"failed","terminalReason":null,"transcript":"ledger/2-implementer.transcript.jsonl","leftovers":null}\n',
       ].join(""),
     );
   });

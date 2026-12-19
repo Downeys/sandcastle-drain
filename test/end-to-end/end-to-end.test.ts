@@ -6,6 +6,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expect, test } from "vitest";
+import { AGENT_CALL_MARKER } from "../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import { PRE_COMPACT_HOOK } from "../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
 import { installStubClaude } from "../stub-claude/stub-claude.ts";
 import type { ModelUsage } from "../stub-claude/types/model-usage.ts";
@@ -19,9 +20,12 @@ const DRAIN_CLI = path.join(import.meta.dirname, "drain-cli.ts");
 
 // Each story opens a sandbox, whose commands Windows runs through Git for
 // Windows' sh, which is slow to start.
-const DRAIN_TIMEOUT = 120_000;
+const DRAIN_TIMEOUT = 180_000;
 
-/** Text of each story's own, which its implementer's prompt holds and no other's does. */
+/**
+ * Text of each story's own, which the prompts of its own agent calls hold and
+ * no other story's do. A scripted call matches it with its step's role line.
+ */
 const LEDGER_TEXT = "Every agent call appends a line to ledger.txt.";
 const REPORT_TEXT = "The report sums up the ledger's lines per story.";
 const TOTAL_TEXT = "The total adds up each story's tokens.";
@@ -83,8 +87,83 @@ const CHECKS = [
 const RETRY_TEXT =
   "Your previous response did not produce valid structured output.";
 
+/** Text that every implementer's prompt holds. */
+const IMPLEMENTER_TEXT = "You are the implementer";
+
 /** Text that the fixer's first prompt holds. */
 const FIXER_TEXT = "You are the fixer";
+
+/** The lenses that review the ledger: every lens but UI/UX. */
+const REVIEWING = ["completeness", "conventions", "security"] as const;
+
+/** The first line of a lens's prompt, which its scripted call matches. */
+function lensText(lens: string): string {
+  return `You are drain's ${lens} lens.`;
+}
+
+/** The session each of the ledger's lenses reports. */
+const LENS_SESSIONS = {
+  completeness: "1e45e55a-5e55-4c4e-8f00-000000000007",
+  conventions: "1e45e55a-5e55-4c4e-8f00-000000000008",
+  security: "1e45e55a-5e55-4c4e-8f00-000000000009",
+} as const;
+
+/** What each of the ledger's lenses took. */
+const LENS_USAGE: ModelUsage = {
+  inputTokens: 512,
+  outputTokens: 4_096,
+  cacheReadInputTokens: 96_000,
+  cacheCreationInputTokens: 8_192,
+  costUSD: 0.5,
+};
+
+/**
+ * What the ledger's lenses report, as each lens's agent prints it: findings
+ * that triage only defers or drops, so the story still drains.
+ */
+const LENS_FINDINGS = {
+  completeness: [
+    {
+      // About a file the story didn't change, so deferred.
+      category: "design",
+      summary: "The README doesn't say where the ledger is.",
+      file: "README.md",
+      lines: "1",
+      evidence: { source: "code", quote: "# Scratch repo" },
+      suggestedFix: "Name ledger.txt in the README.",
+    },
+    {
+      category: "suggestion",
+      summary: "ledger.txt could hold JSON lines.",
+      file: "ledger.txt",
+      evidence: { source: "code", quote: "one line per agent call" },
+    },
+  ],
+  conventions: [
+    {
+      category: "performance",
+      summary: "totals.csv is written whole for each story.",
+      file: "totals.csv",
+      evidence: { source: "code", quote: "ledger,120" },
+      suggestedFix: "Append a row instead.",
+    },
+    {
+      // No evidence, so dropped.
+      category: "convention",
+      summary: "notes.txt has CRLF line ends.",
+      file: "notes.txt",
+      evidence: null,
+    },
+  ],
+  security: [
+    {
+      category: "accessibility",
+      summary: "The ledger has no header row for a screen reader.",
+      file: "ledger.txt",
+      evidence: { source: "code", quote: "one line per agent call" },
+    },
+  ],
+} as const;
 
 /** The session the ledger's fixer reports. */
 const FIXER_SESSION = "f12e5e55-1ed9-4c4e-8f00-000000000006";
@@ -120,6 +199,9 @@ test(
       // The checks, and the implementer's settings over its defaults.
       ".sandcastle-drain/config.yaml": [
         CHECKS,
+        // So UI/UX is listed, but doesn't apply to the ledger.
+        "ui:",
+        '  - "src/ui/**"',
         "steps:",
         "  implementer:",
         "    maxTurns: 150",
@@ -137,7 +219,7 @@ test(
     const stub = await installStubClaude({
       calls: [
         {
-          promptContains: LEDGER_TEXT,
+          promptContains: [IMPLEMENTER_TEXT, LEDGER_TEXT],
           commits: [
             {
               message: "feat(ledger): record every agent call",
@@ -210,8 +292,34 @@ test(
             model_usage_since_last_result: { [MODEL]: FIXER_USAGE },
           },
         },
+        ...REVIEWING.map((lens) => ({
+          promptContains: lensText(lens),
+          sessionId: LENS_SESSIONS[lens],
+          // The conventions lens works in its copy, which drain discards.
+          ...(lens === "conventions"
+            ? {
+                commits: [
+                  {
+                    message: "test: try the ledger",
+                    files: { "lens-commit.txt": "Committed by a lens.\n" },
+                  },
+                ],
+                uncommitted: { "lens-scratch.txt": "Left by a lens.\n" },
+              }
+            : {}),
+          stream: [
+            {
+              text: `Reviewed.\n\n<lens-result>\n${JSON.stringify({ findings: LENS_FINDINGS[lens], previous: [] })}\n</lens-result>`,
+            },
+          ],
+          result: {
+            num_turns: 4,
+            modelUsage: { [MODEL]: LENS_USAGE },
+            model_usage_since_last_result: { [MODEL]: LENS_USAGE },
+          },
+        })),
         {
-          promptContains: REPORT_TEXT,
+          promptContains: [IMPLEMENTER_TEXT, REPORT_TEXT],
           stream: [
             {
               text: result({
@@ -243,33 +351,47 @@ test(
       exitCode: 0,
       stderr: "",
     });
-    expect(drainLines(run.stdout)).toEqual([
-      "Accounting: 3 ready stories, in drain order, on feature/accounting, cut from main",
-      "  ledger  Record every agent call",
-      "  report  Sum up a drain",
-      "  total   Total each story's tokens",
-      "ledger: started on story/accounting/ledger",
-      "ledger: setup passed, <time>",
-      "ledger: implementer started (claude-opus-5-5, effort xhigh)",
-      "ledger: implementer's agent call: <time>, 483,503 tokens, ~$2.50",
-      "ledger: implementer returned no valid result, retry 1 of 2",
-      "ledger: implementer's agent call: <time>, 57,660 tokens, ~$0.25",
-      "ledger: implementer returned done, with 1 commit",
-      "ledger: full check fixed failed (exit 1), <time>",
-      "ledger: fixer started (claude-opus-5-5, effort high), run 1 of 5",
-      "ledger: fixer's agent call: <time>, 142,580 tokens, ~$0.90",
-      "ledger: fixer finished, with 1 commit",
-      "ledger: full check fixed passed, <time>",
-      "ledger: drained",
-      "report: started on story/accounting/report",
-      "report: setup passed, <time>",
-      "report: implementer started (claude-opus-5-5, effort xhigh)",
-      "report: implementer's agent call: <time>, 251,984 tokens, ~$1.75",
-      "report: implementer returned needs-human",
-      "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
-      "total: skipped: it depends on report, which needs a human",
-      "Accounting: 1 drained, 1 needs a human, 1 skipped, on feature/accounting",
-    ]);
+    // The lenses' agent calls end in any order.
+    expect(sortedRuns(drainLines(run.stdout), / lens's agent call: /u)).toEqual(
+      [
+        "Accounting: 3 ready stories, in drain order, on feature/accounting, cut from main",
+        "  ledger  Record every agent call",
+        "  report  Sum up a drain",
+        "  total   Total each story's tokens",
+        "ledger: started on story/accounting/ledger",
+        "ledger: setup passed, <time>",
+        "ledger: implementer started (claude-opus-5-5, effort xhigh)",
+        "ledger: implementer's agent call: <time>, 483,503 tokens, ~$2.50",
+        "ledger: implementer returned no valid result, retry 1 of 2",
+        "ledger: implementer's agent call: <time>, 57,660 tokens, ~$0.25",
+        "ledger: implementer returned done, with 1 commit",
+        "ledger: full check fixed failed (exit 1), <time>",
+        "ledger: fixer started (claude-opus-5-5, effort high), run 1 of 5",
+        "ledger: fixer's agent call: <time>, 142,580 tokens, ~$0.90",
+        "ledger: fixer finished, with 1 commit",
+        "ledger: full check fixed passed, <time>",
+        "ledger: review round 1: completeness, conventions and security (ui-ux doesn't apply: no changed file matches ui)",
+        "ledger: completeness lens started (claude-opus-5-5, effort high)",
+        "ledger: conventions lens started (claude-opus-5-5, effort high)",
+        "ledger: security lens started (claude-opus-5-5, effort max)",
+        "ledger: completeness lens's agent call: <time>, 108,800 tokens, ~$0.50",
+        "ledger: conventions lens's agent call: <time>, 108,800 tokens, ~$0.50",
+        "ledger: security lens's agent call: <time>, 108,800 tokens, ~$0.50",
+        "ledger: completeness lens returned 2 findings",
+        "ledger: conventions lens returned 2 findings",
+        "ledger: security lens returned 1 finding",
+        "ledger: review round 1: 0 findings for the polisher, 3 deferred, 2 dropped",
+        "ledger: drained",
+        "report: started on story/accounting/report",
+        "report: setup passed, <time>",
+        "report: implementer started (claude-opus-5-5, effort xhigh)",
+        "report: implementer's agent call: <time>, 251,984 tokens, ~$1.75",
+        "report: implementer returned needs-human",
+        "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
+        "total: skipped: it depends on report, which needs a human",
+        "Accounting: 1 drained, 1 needs a human, 1 skipped, on feature/accounting",
+      ],
+    );
     // The drained story landed on the feature branch as one squash commit on
     // main, with the tree of its story branch, the implementer's subject and
     // summary, and a trailer that names the story.
@@ -295,6 +417,16 @@ test(
     expect(await repo.git("show", "feature/accounting:fixed.txt")).toBe(
       "Fixed.",
     );
+    // No lens's commit or file reached the story or the feature.
+    expect(
+      await repo.git(
+        "ls-tree",
+        "--name-only",
+        "feature/accounting",
+        "lens-commit.txt",
+        "lens-scratch.txt",
+      ),
+    ).toBe("");
     // The story branch has the implementer's commit, then the fixer's.
     expect(
       await repo.git("log", "--format=%s", "main..story/accounting/ledger"),
@@ -309,20 +441,51 @@ test(
     // The next story started from the story drained before it.
     expect(await repo.git("rev-parse", "story/accounting/report")).toBe(landed);
 
+    // The lenses run at once, so each invocation is found by its prompt.
     const invocations = await stub.invocations();
-    const promptWith = (text: string) =>
-      invocations.find(({ prompt }) => prompt.includes(text))?.prompt;
+    expect(invocations).toHaveLength(7);
+    const invocationWith = (...texts: string[]) => {
+      const found = invocations.find(({ prompt }) =>
+        texts.every((text) => prompt.includes(text)),
+      );
+      if (found === undefined) {
+        throw new Error(`No prompt holds ${texts.join(", ")}.`);
+      }
+      return found;
+    };
     // The implementer's prompt lists the fast checks, and the fixer's holds
     // the full check's failing run.
-    expect(promptWith(LEDGER_TEXT)).toContain(
+    expect(invocationWith(IMPLEMENTER_TEXT, LEDGER_TEXT).prompt).toContain(
       "- `ledger`: `test -f ledger.txt`",
     );
-    expect(promptWith(FIXER_TEXT)).toContain("FAIL fixed.txt is missing");
-    expect(promptWith(REPORT_TEXT)).toContain(LEDGER_SUMMARY);
+    expect(invocationWith(FIXER_TEXT).prompt).toContain(
+      "FAIL fixed.txt is missing",
+    );
+    expect(invocationWith(IMPLEMENTER_TEXT, REPORT_TEXT).prompt).toContain(
+      LEDGER_SUMMARY,
+    );
     // The result retry resumed the session of the ledger's first agent call.
-    const retryArgs =
-      invocations.find(({ prompt }) => prompt.includes(RETRY_TEXT))?.args ?? [];
-    expect(flagValue(retryArgs, "--resume")).toBe(LEDGER_SESSION);
+    expect(flagValue(invocationWith(RETRY_TEXT).args, "--resume")).toBe(
+      LEDGER_SESSION,
+    );
+    // Each lens ran in its lens copy, with the editing tools taken away, and
+    // its prompt held the story, its changes and the full check's run.
+    for (const lens of REVIEWING) {
+      const { cwd, args, prompt } = invocationWith(lensText(lens));
+      expect({
+        cwd,
+        disallowed: flagValue(args, "--disallowedTools"),
+        criterion: prompt.includes("- It works."),
+        change: prompt.includes("+one line per agent call"),
+        check: prompt.includes('<check name="fixed">'),
+      }).toEqual({
+        cwd: path.join(root, "s", "ledger", "lenses", lens),
+        disallowed: "Edit,Write,NotebookEdit",
+        criterion: true,
+        change: true,
+        check: true,
+      });
+    }
     // Every implementer's agent call, the result retry's included, ran with
     // the implementer's settings: config.yaml's over the defaults. The fixer
     // ran with its defaults.
@@ -343,12 +506,26 @@ test(
       maxBudgetUsd: undefined,
       settings: { autoCompactWindow: 200_000, hooks },
     };
-    expect(invocations.map(({ args }) => stepFlags(args))).toEqual([
-      implementerSettings,
-      implementerSettings,
-      fixerSettings,
-      implementerSettings,
-    ]);
+    const lensSettings = (effort: string) => ({ ...fixerSettings, effort });
+    expect({
+      implementer: stepFlags(
+        invocationWith(IMPLEMENTER_TEXT, LEDGER_TEXT).args,
+      ),
+      retry: stepFlags(invocationWith(RETRY_TEXT).args),
+      fixer: stepFlags(invocationWith(FIXER_TEXT).args),
+      completeness: stepFlags(invocationWith(lensText("completeness")).args),
+      conventions: stepFlags(invocationWith(lensText("conventions")).args),
+      security: stepFlags(invocationWith(lensText("security")).args),
+      report: stepFlags(invocationWith(IMPLEMENTER_TEXT, REPORT_TEXT).args),
+    }).toEqual({
+      implementer: implementerSettings,
+      retry: implementerSettings,
+      fixer: fixerSettings,
+      completeness: lensSettings("high"),
+      conventions: lensSettings("high"),
+      security: lensSettings("max"),
+      report: implementerSettings,
+    });
 
     // The story run's logs hold what the implementer left uncommitted, in
     // the drain's folder, named for the time it started. Beside it is the
@@ -374,11 +551,26 @@ test(
       "diff --git a/scratch.txt b/scratch.txt",
     ]);
     expect(leftovers).toContain("+Scratch work.");
+    // The conventions lens's commit and file are in its patch.
+    const lensLeftovers = await readFile(
+      path.join(
+        runs,
+        drains[0] ?? "",
+        "ledger",
+        "7-conventions.leftovers.patch",
+      ),
+      "utf8",
+    );
+    expect(lensLeftovers.match(/^diff --git .*$/gmu)).toEqual([
+      "diff --git a/lens-commit.txt b/lens-commit.txt",
+      "diff --git a/lens-scratch.txt b/lens-scratch.txt",
+    ]);
 
     // The drain's ledger holds a line for each agent call the stub answered,
-    // with the stub's tokens, and each line points to its call's transcript.
-    // Between them are a line for each run of the full check, which points
-    // to its output.
+    // with the stub's tokens, and each line points to its call's transcript,
+    // and to the patch of what it left behind, if it left anything. Between
+    // them are a line for each run of the full check, which points to its
+    // output.
     const anyTime: unknown = expect.stringMatching(
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
     );
@@ -396,6 +588,7 @@ test(
       costBasis: "list",
       compactions: 0,
       terminalReason: "completed",
+      leftovers: null,
     };
     const checkRun = {
       kind: "check-run",
@@ -408,8 +601,31 @@ test(
       startedAt: anyTime,
       durationMs: anyDuration,
     };
+    const lensLine = {
+      ...each,
+      story: "ledger",
+      effort: "high",
+      tokens: {
+        input: 512,
+        output: 4_096,
+        cacheRead: 96_000,
+        cacheWrite: 8_192,
+      },
+      costUsd: 0.5,
+      turns: 4,
+      outcome: "returned",
+    };
     const lines = await ledgerLines(runs);
-    expect(lines).toEqual([
+    // The lenses' lines come in the order their agent calls ended.
+    expect([
+      ...lines.slice(0, 5),
+      ...lines
+        .slice(5, 8)
+        .toSorted((a, b) =>
+          pathOf(a, "transcript").localeCompare(pathOf(b, "transcript")),
+        ),
+      ...lines.slice(8),
+    ]).toEqual([
       {
         ...each,
         story: "ledger",
@@ -423,6 +639,7 @@ test(
         turns: 9,
         outcome: "no-result",
         transcript: "ledger/1-implementer.transcript.jsonl",
+        leftovers: "ledger/1-implementer.uncommitted.patch",
       },
       {
         ...each,
@@ -469,6 +686,23 @@ test(
         output: "ledger/5-full-fixed.log",
       },
       {
+        ...lensLine,
+        step: "completeness",
+        transcript: "ledger/6-completeness.transcript.jsonl",
+      },
+      {
+        ...lensLine,
+        step: "conventions",
+        transcript: "ledger/7-conventions.transcript.jsonl",
+        leftovers: "ledger/7-conventions.leftovers.patch",
+      },
+      {
+        ...lensLine,
+        step: "security",
+        effort: "max",
+        transcript: "ledger/8-security.transcript.jsonl",
+      },
+      {
         ...each,
         story: "report",
         tokens: {
@@ -489,7 +723,10 @@ test(
       [lines[0], 9],
       [lines[1], 2],
       [lines[3], 3],
-      [lines[5], 5],
+      [lines[5], 4],
+      [lines[6], 4],
+      [lines[7], 4],
+      [lines[8], 5],
     ] as const) {
       const transcript = await drainFile(pathOf(line, "transcript"));
       const last: unknown = JSON.parse(
@@ -530,6 +767,19 @@ test(
       summary: LEDGER_SUMMARY,
       subject: LEDGER_SUBJECT,
     };
+    // Each finding as the story run's state holds it, with drain's id.
+    const savedOf = (lens: (typeof REVIEWING)[number]): unknown[] =>
+      LENS_FINDINGS[lens].map((finding, index) => ({
+        id: `${lens}-${index + 1}`,
+        lens,
+        category: finding.category,
+        summary: finding.summary,
+        file: finding.file,
+        lines: "lines" in finding ? finding.lines : null,
+        evidence: finding.evidence,
+        suggestedFix: "suggestedFix" in finding ? finding.suggestedFix : "",
+      }));
+    const anyCommit: unknown = expect.stringMatching(/^[0-9a-f]{40}$/u);
     expect(JSON.parse(states["accounting/ledger/1.json"] ?? "")).toEqual({
       feature: "accounting",
       story: "ledger",
@@ -568,6 +818,33 @@ test(
           checks: [{ check: "fixed", outcome: { kind: "passed" } }],
           fingerprint: null,
         },
+        {
+          step: "review-round",
+          round: 1,
+          head: await repo.git("rev-parse", "story/accounting/ledger"),
+          // The clone's ids differ from the host's, since sandcastle brings
+          // commits home with git am.
+          sandboxHead: anyCommit,
+          lenses: REVIEWING.map((lens) => ({
+            lens,
+            session: LENS_SESSIONS[lens],
+            outcome: {
+              kind: "returned",
+              result: { findings: savedOf(lens), previous: [] },
+              commits: 0,
+            },
+          })),
+          polisher: [],
+          deferred: [
+            savedOf("completeness")[0],
+            savedOf("conventions")[0],
+            savedOf("security")[0],
+          ],
+          dropped: [
+            { finding: savedOf("completeness")[1], because: "suggestion" },
+            { finding: savedOf("conventions")[1], because: "no-evidence" },
+          ],
+        },
       ],
       outcome: {
         kind: "drained",
@@ -605,6 +882,27 @@ test(
         reason: "the implementer asks: Which currency should totals use?",
       },
     });
+
+    // drain added the lens copies before any lens ran, and removed them once
+    // every lens had ended.
+    const commands = (await readFile(path.join(root, "exec.log"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line): unknown => JSON.parse(line))
+      .map(String);
+    expect(
+      commands.flatMap((command) => {
+        if (command.startsWith("git worktree add ")) return ["add"];
+        if (command.startsWith(`${AGENT_CALL_MARKER}\ncd `)) return ["lens"];
+        if (command.startsWith("git worktree remove ")) return ["remove"];
+        return command === "git worktree prune" ? ["prune"] : [];
+      }),
+    ).toEqual([
+      ...REVIEWING.map(() => "add"),
+      ...REVIEWING.map(() => "lens"),
+      ...REVIEWING.map(() => "remove"),
+      "prune",
+    ]);
 
     expect(await excluded(repo)).toContain(".sandcastle/");
     expect(await excluded(repo)).toContain(".sandcastle-drain/runs/");
@@ -883,7 +1181,7 @@ function drainLines(stdout: string): string[] {
     .filter(
       (line) =>
         line !== "" &&
-        !/^\[(?:implementer|fixer)\] Started on branch /u.test(line) &&
+        !/^\[[a-z-]+\] Started on branch /u.test(line) &&
         !/^\s+tail -f /.test(line),
     )
     .map((line) =>
@@ -891,6 +1189,25 @@ function drainLines(stdout: string): string[] {
         .replace(/(agent call: )[^,]+,/u, "$1<time>,")
         .replace(/((?:passed|failed \(exit \d+\)), ).+$/u, "$1<time>"),
     );
+}
+
+/**
+ * Lines with each run of lines that match `pattern` sorted, for lines whose
+ * order varies from run to run, such as those of agent calls that end in any
+ * order.
+ */
+function sortedRuns(lines: readonly string[], pattern: RegExp): string[] {
+  const sorted: string[] = [];
+  let run: string[] = [];
+  for (const line of lines) {
+    if (pattern.test(line)) {
+      run.push(line);
+    } else {
+      sorted.push(...run.toSorted(), line);
+      run = [];
+    }
+  }
+  return [...sorted, ...run.toSorted()];
 }
 
 /** The lines of every drain's ledger in the runs folder, oldest drain first. */

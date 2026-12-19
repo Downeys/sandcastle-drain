@@ -7,10 +7,13 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { FakeStoryRunRepository } from "../../../src/application/contracts/story-run-repository/fakes/fake-story-run-repository.ts";
 import type { StoryRunRepository } from "../../../src/application/contracts/story-run-repository/story-run-repository.ts";
 import type { AgentCallOutcome } from "../../../src/domain/agent-call-outcome/agent-call-outcome.ts";
+import type { Finding } from "../../../src/domain/finding/finding.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
+import type { LensResult } from "../../../src/domain/lens-result/lens-result.ts";
 import type { StoryRun } from "../../../src/domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../../src/domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../../src/domain/story-run-outcome/story-run-outcome.ts";
+import type { Triage } from "../../../src/domain/triage/types/triage.ts";
 import { JsonStoryRunRepository } from "../../../src/infrastructure/json-story-run-repository/json-story-run-repository.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
 
@@ -98,6 +101,80 @@ const TESTS_FAIL: CompletedStep = {
     },
   ],
 };
+
+/** The tip of the ledger story's branch on the host when its lenses reviewed it. */
+const HEAD = "3f1c9a7e5b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a";
+
+/** The commit the ledger story's lens copies started from. */
+const SANDBOX_HEAD = "9d2b4f6a8c0e1b3d5f7a9c2e4b6d8f0a3f1c9a7e";
+
+/** The session a lens reports. */
+const LENS_SESSION = "1e45e55a-1ed9-4c4e-8f00-000000000004";
+
+/** A security finding with all a finding can have, for the polisher. */
+const INJECTION: Finding = {
+  id: "security-1",
+  lens: "security",
+  category: "security",
+  summary: "The ledger's path comes from the story's id unchecked.",
+  file: "src/ledger.ts",
+  lines: "12-18",
+  evidence: { source: "code", quote: "path.join(root, story.id)" },
+  suggestedFix: "Check the id against the story id pattern.",
+};
+
+/** A design finding on a file the story didn't change, which is deferred. */
+const OUTSIDE: Finding = {
+  id: "completeness-1",
+  lens: "completeness",
+  category: "design",
+  summary: "The README still calls the ledger planned.",
+  file: "README.md",
+  evidence: { source: "acceptance criterion", quote: CRITERION },
+  suggestedFix: "",
+};
+
+/** A convention finding with no file, lines or evidence, which is dropped. */
+const UNPROVEN: Finding = {
+  id: "conventions-1",
+  lens: "conventions",
+  category: "convention",
+  summary: "The ledger's names don't follow the repo's style.",
+  suggestedFix: "",
+};
+
+/** A suggestion, which is dropped. */
+const SUGGESTION: Finding = {
+  id: "conventions-2",
+  lens: "conventions",
+  category: "suggestion",
+  summary: "The ledger could batch its writes.",
+  evidence: { source: "check output", quote: "1 passed in 2.1 s" },
+  suggestedFix: "Write the lines in one call.",
+};
+
+/** A lens's call that returned these findings. */
+function returned(
+  findings: readonly Finding[],
+  previous: LensResult["previous"] = [],
+): AgentCallOutcome<LensResult> {
+  return { kind: "returned", result: { findings, previous }, commits: 0 };
+}
+
+/** The first review round, its lenses ended so, its findings routed so. */
+function reviewRound(
+  lenses: Extract<CompletedStep, { step: "review-round" }>["lenses"],
+  triage: Triage = { polisher: [], deferred: [], dropped: [] },
+): CompletedStep {
+  return {
+    step: "review-round",
+    round: 1,
+    head: HEAD,
+    sandboxHead: SANDBOX_HEAD,
+    lenses,
+    ...triage,
+  };
+}
 
 /** The fixer's step in round k, with this outcome, in its session. */
 function fixed(round: number, outcome: AgentCallOutcome<null>): CompletedStep {
@@ -352,6 +429,88 @@ const roundTrips: readonly {
         reason: "the story branch is gone from the host",
       }),
     ],
+  },
+  {
+    name: "lenses found what triage routed to the polisher, deferred and dropped",
+    steps: [
+      implemented(DONE),
+      reviewRound(
+        [
+          {
+            lens: "completeness",
+            outcome: returned([OUTSIDE]),
+            session: LENS_SESSION,
+          },
+          {
+            lens: "conventions",
+            outcome: returned(
+              [UNPROVEN, SUGGESTION],
+              [{ id: "conventions-1", resolved: false }],
+            ),
+            session: LENS_SESSION,
+          },
+          {
+            lens: "security",
+            outcome: returned([INJECTION]),
+            session: LENS_SESSION,
+          },
+        ],
+        {
+          polisher: [INJECTION],
+          deferred: [OUTSIDE],
+          dropped: [
+            { finding: UNPROVEN, because: "no-evidence" },
+            { finding: SUGGESTION, because: "suggestion" },
+          ],
+        },
+      ),
+    ],
+  },
+  {
+    name: "lenses each had a problem, and it needs a human",
+    steps: [
+      implemented(DONE),
+      reviewRound([
+        {
+          lens: "completeness",
+          outcome: {
+            kind: "no-result",
+            problem: {
+              kind: "fails-schema",
+              detail: "✖ Invalid input\n  → at findings[0].category",
+              block: BLOCK,
+            },
+            commits: 0,
+            session: LENS_SESSION,
+          },
+          session: LENS_SESSION,
+        },
+        {
+          lens: "conventions",
+          outcome: {
+            kind: "failed",
+            reason: "claude-code exited with code 1:",
+          },
+        },
+        {
+          lens: "security",
+          outcome: { kind: "ended-early", terminalReason: "max_turns" },
+          session: LENS_SESSION,
+        },
+        {
+          lens: "ui-ux",
+          outcome: {
+            kind: "out-of-step",
+            reason: "it committed in the clone, not its lens copy",
+          },
+          session: LENS_SESSION,
+        },
+      ]),
+    ],
+    outcome: {
+      kind: "needs-human",
+      reason: "the security lens's agent call reached its maxTurns limit",
+    },
   },
   {
     name: "implementer's agent call reported no session",
@@ -646,6 +805,131 @@ describe("JsonStoryRunRepository, at the edge", () => {
         "        }",
         "      ],",
         '      "fingerprint": null',
+        "    }",
+        "  ],",
+        '  "outcome": null',
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("writes a review round with every key in a fixed order, nulls included", async () => {
+    const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+    // A review round, its keys and its findings' given in another order.
+    const { suggestedFix, summary, category, lens, id, ...more } = UNPROVEN;
+    const unproven: Finding = {
+      ...more,
+      suggestedFix,
+      summary,
+      category,
+      lens,
+      id,
+    };
+    const { evidence, ...rest } = INJECTION;
+    const injection: Finding = {
+      ...(evidence === undefined
+        ? {}
+        : { evidence: { quote: evidence.quote, source: evidence.source } }),
+      ...rest,
+    };
+    const shuffled: StoryRun = {
+      ...(await storyRuns.start(LEDGER)),
+      steps: [
+        {
+          dropped: [{ because: "no-evidence", finding: unproven }],
+          deferred: [],
+          polisher: [injection],
+          lenses: [
+            {
+              outcome: {
+                commits: 0,
+                result: { previous: [], findings: [unproven] },
+                kind: "returned",
+              },
+              lens: "conventions",
+            },
+          ],
+          sandboxHead: SANDBOX_HEAD,
+          head: HEAD,
+          round: 1,
+          step: "review-round",
+        },
+      ],
+    };
+
+    await storyRuns.save(shuffled);
+
+    const text = await readFile(path.join(storyFolder, "1.json"), "utf8");
+    expect(text).toBe(
+      [
+        "{",
+        '  "feature": "accounting",',
+        '  "story": "ledger",',
+        '  "number": 1,',
+        '  "storyBranch": "story/accounting/ledger",',
+        '  "steps": [',
+        "    {",
+        '      "step": "review-round",',
+        '      "round": 1,',
+        `      "head": "${HEAD}",`,
+        `      "sandboxHead": "${SANDBOX_HEAD}",`,
+        '      "lenses": [',
+        "        {",
+        '          "lens": "conventions",',
+        '          "session": null,',
+        '          "outcome": {',
+        '            "kind": "returned",',
+        '            "result": {',
+        '              "findings": [',
+        "                {",
+        '                  "id": "conventions-1",',
+        '                  "lens": "conventions",',
+        '                  "category": "convention",',
+        '                  "summary": "The ledger\'s names don\'t follow the repo\'s style.",',
+        '                  "file": null,',
+        '                  "lines": null,',
+        '                  "evidence": null,',
+        '                  "suggestedFix": ""',
+        "                }",
+        "              ],",
+        '              "previous": []',
+        "            },",
+        '            "commits": 0',
+        "          }",
+        "        }",
+        "      ],",
+        '      "polisher": [',
+        "        {",
+        '          "id": "security-1",',
+        '          "lens": "security",',
+        '          "category": "security",',
+        '          "summary": "The ledger\'s path comes from the story\'s id unchecked.",',
+        '          "file": "src/ledger.ts",',
+        '          "lines": "12-18",',
+        '          "evidence": {',
+        '            "source": "code",',
+        '            "quote": "path.join(root, story.id)"',
+        "          },",
+        '          "suggestedFix": "Check the id against the story id pattern."',
+        "        }",
+        "      ],",
+        '      "deferred": [],',
+        '      "dropped": [',
+        "        {",
+        '          "finding": {',
+        '            "id": "conventions-1",',
+        '            "lens": "conventions",',
+        '            "category": "convention",',
+        '            "summary": "The ledger\'s names don\'t follow the repo\'s style.",',
+        '            "file": null,',
+        '            "lines": null,',
+        '            "evidence": null,',
+        '            "suggestedFix": ""',
+        "          },",
+        '          "because": "no-evidence"',
+        "        }",
+        "      ]",
         "    }",
         "  ],",
         '  "outcome": null',

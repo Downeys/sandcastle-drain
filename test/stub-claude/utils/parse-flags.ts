@@ -22,6 +22,8 @@ const OPTIONS: ReadonlySet<string> = new Set([
   "--max-budget-usd",
   "--resume",
   "--settings",
+  // drain denies a lens the editing tools (ADR 0004).
+  "--disallowedTools",
 ]);
 
 /**

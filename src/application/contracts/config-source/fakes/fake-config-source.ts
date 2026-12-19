@@ -1,11 +1,12 @@
 import { DEFAULT_STEPS } from "../../../../domain/config/constants/default-steps.ts";
+import { LENSES } from "../../../../domain/lens/constants/lenses.ts";
 import type { ConfigSource } from "../config-source.ts";
 import type { ConfigRead } from "../types/config-read.ts";
 
 /**
  * A config source that gives back what it was made with: unless told
- * otherwise, every step's defaults, no setup and no fast check, and one full
- * check, `tests`, which runs `npm test`.
+ * otherwise, every step's defaults, no setup and no fast check, one full
+ * check, `tests`, which runs `npm test`, every lens and no UI globs.
  */
 export class FakeConfigSource implements ConfigSource {
   readonly #read: ConfigRead;
@@ -18,6 +19,8 @@ export class FakeConfigSource implements ConfigSource {
           fast: [],
           full: [{ name: "tests", command: "npm test" }],
         },
+        lenses: LENSES,
+        uiFiles: [],
         steps: DEFAULT_STEPS,
       },
     },

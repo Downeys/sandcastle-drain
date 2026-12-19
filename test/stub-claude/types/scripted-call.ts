@@ -4,17 +4,21 @@ import type { StreamStep } from "./stream-step.ts";
 
 /**
  * One agent call the stub answers. A call is answered by the one scripted call
- * whose text its prompt contains, and whose `matchesBefore` is the number of
- * earlier calls whose prompts contain that text too. A call that none, or
- * several, answer fails.
+ * whose texts its prompt contains, every one of them, and whose
+ * `matchesBefore` is the number of earlier calls whose prompts contain every
+ * one of those texts too. A call that none, or several, answer fails.
  *
  * Calls that run in parallel must differ by text. Otherwise which of them
  * comes first depends on timing.
  */
 export type ScriptedCall = {
-  /** Text that the prompt of the call this answers contains. */
-  readonly promptContains: string;
-  /** How many earlier calls' prompts contain the same text. Defaults to 0. */
+  /**
+   * Text that the prompt of the call this answers contains, or several
+   * texts, each of which it contains, such as a step's role line and a
+   * story's text.
+   */
+  readonly promptContains: string | readonly string[];
+  /** How many earlier calls' prompts contain the same texts. Defaults to 0. */
   readonly matchesBefore?: number;
   /** The session id the call reports. Defaults to a new id, and `--resume` wins over both. */
   readonly sessionId?: string;
@@ -29,6 +33,11 @@ export type ScriptedCall = {
   readonly uncommitted?: Readonly<
     Record<string, string | { readonly base64: string }>
   >;
+  /**
+   * The git commands the call runs in its working folder after its files, in
+   * order, each as git's arguments, such as one that moves a branch.
+   */
+  readonly git?: readonly (readonly string[])[];
   /**
    * The events between `system/init` and the `result`, in order. Defaults to
    * one assistant text, the result's.
