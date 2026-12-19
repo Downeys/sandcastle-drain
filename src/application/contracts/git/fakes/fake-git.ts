@@ -141,19 +141,13 @@ export class FakeGit implements Git {
 
   readonly changes = async (branch: string, base: string): Promise<Changes> => {
     const head = this.#tipOf(branch);
-    const from = this.#mergeBase(head, this.#tipOf(base));
-    const was = this.#commitOf(from).files;
-    const now = this.#commitOf(head).files;
-    const paths = new Set([...Object.keys(was), ...Object.keys(now)]);
-    return {
-      base: from,
-      head,
-      files: [...paths]
-        .toSorted()
-        .filter((file) => was[file] !== now[file])
-        .map((file) => changedFile(file, was[file], now[file])),
-    };
+    return this.#between(this.#mergeBase(head, this.#tipOf(base)), head);
   };
+
+  readonly changesSince = async (
+    branch: string,
+    commit: string,
+  ): Promise<Changes> => this.#between(commit, this.#tipOf(branch));
 
   /**
    * Commits these files on top of a branch, after cutting the branch from the
@@ -209,6 +203,21 @@ export class FakeGit implements Git {
       throw new Error(`${ours} and ${theirs} have no history in common.`);
     }
     return best;
+  }
+
+  /** The changes from the commit `from` to the commit `head`. */
+  #between(from: string, head: string): Changes {
+    const was = this.#commitOf(from).files;
+    const now = this.#commitOf(head).files;
+    const paths = new Set([...Object.keys(was), ...Object.keys(now)]);
+    return {
+      base: from,
+      head,
+      files: [...paths]
+        .toSorted()
+        .filter((file) => was[file] !== now[file])
+        .map((file) => changedFile(file, was[file], now[file])),
+    };
   }
 
   /** A commit and every commit it descends from. */

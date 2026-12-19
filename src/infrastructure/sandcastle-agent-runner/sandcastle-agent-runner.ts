@@ -15,6 +15,7 @@ import type { FixerInput } from "../../application/contracts/agent-runner/types/
 import type { FixerResume } from "../../application/contracts/agent-runner/types/fixer-resume.ts";
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
 import type { LensCopiesAddition } from "../../application/contracts/agent-runner/types/lens-copies-addition.ts";
+import type { LensInput } from "../../application/contracts/agent-runner/types/lens-input.ts";
 import type { PolisherInput } from "../../application/contracts/agent-runner/types/polisher-input.ts";
 import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
@@ -34,7 +35,6 @@ import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
 import { LENS_DISALLOWED_TOOLS } from "./constants/lens-disallowed-tools.ts";
-import { LENS_RESULT_SCHEMA } from "./constants/lens-result-schema.ts";
 import { PRE_COMPACT_HOOK } from "./constants/pre-compact-hook.ts";
 import type { ModelUsage } from "./types/model-usage.ts";
 import type { ResultEvent } from "./types/result-event.ts";
@@ -46,6 +46,7 @@ import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { inLensCopy } from "./utils/in-lens-copy.ts";
 import { lensPrompt } from "./utils/lens-prompt.ts";
 import { lensResultFrom } from "./utils/lens-result-from.ts";
+import { lensResultSchemaFor } from "./utils/lens-result-schema-for.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
 import { polisherPrompt } from "./utils/polisher-prompt.ts";
 import { polisherResultSchemaFor } from "./utils/polisher-result-schema-for.ts";
@@ -725,12 +726,12 @@ async function addLensCopies(
     copies: {
       sandboxHead: base,
       runLens: async (lens, input, settings) =>
-        lensCall(open, added, lens, {
+        lensCall(open, added, lens, input, {
           agent: agentFor(settings, LENS_DISALLOWED_TOOLS),
           prompt: async () => lensPrompt(lens, input),
         }),
-      retryLens: async (lens, retry, settings) =>
-        lensCall(open, added, lens, {
+      retryLens: async (lens, input, retry, settings) =>
+        lensCall(open, added, lens, input, {
           agent: agentFor(settings, [
             "--resume",
             retry.session,
@@ -763,8 +764,11 @@ async function removeLensCopies(
 
 /**
  * Runs a lens's agent call in its copy, and reads its structured result
- * (ADR 0005). It claims its number in the sandbox's sequence before anything
- * else, so lenses started together are numbered in the order they started.
+ * (ADR 0005) against what the lens was told: its `previous` must answer each
+ * of its earlier findings once, and its findings are numbered on from its
+ * first number in the round. It claims its number in the sandbox's sequence
+ * before anything else, so lenses started together are numbered in the
+ * order they started.
  *
  * Lenses get no bring-back run, since none of their commits may reach the
  * story. Instead, after each call, `afterLensCall` saves what the lens left
@@ -774,6 +778,7 @@ async function lensCall(
   open: OpenSandbox,
   { base, copies }: OpenCopies,
   lens: Lens,
+  input: LensInput,
   {
     agent,
     prompt,
@@ -797,9 +802,18 @@ async function lensCall(
     after: (end) => afterLensCall(open, { call, copy, base }, end),
   });
   return withFigures(open, ran, (end) => {
-    const outcome = outcomeOf(end, LENS_TAG, LENS_RESULT_SCHEMA);
+    const outcome = outcomeOf(
+      end,
+      LENS_TAG,
+      lensResultSchemaFor(input.earlier),
+    );
     return outcome.kind === "returned"
-      ? { ...outcome, result: lensResultFrom(lens, outcome.result, copy) }
+      ? {
+          ...outcome,
+          result: lensResultFrom(lens, outcome.result, copy, {
+            from: input.numberFrom,
+          }),
+        }
       : outcome;
   });
 }

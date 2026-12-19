@@ -261,6 +261,7 @@ function stepFile(step: CompletedStep): StoryRunFile["steps"][number] {
           finding: findingFile(finding),
           because,
         })),
+        reopened: step.reopened.map(findingFile),
       };
     case "polisher":
       return {

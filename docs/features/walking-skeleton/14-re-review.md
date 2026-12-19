@@ -1,6 +1,6 @@
 ---
 title: Re-review what the polish changed
-status: ready
+status: drained
 dependencies: [polish]
 ---
 

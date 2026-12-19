@@ -222,6 +222,7 @@ function reviewRound(
     sandboxHead: SANDBOX_HEAD,
     lenses,
     ...triage,
+    reopened: [],
   };
 }
 
@@ -513,6 +514,55 @@ const roundTrips: readonly {
           ],
         },
       ),
+    ],
+  },
+  {
+    name: "re-review reopened a finding the polisher said it fixed, but not one it declined",
+    steps: [
+      implemented(DONE),
+      reviewRound(
+        [
+          {
+            lens: "conventions",
+            outcome: returned([NAMING]),
+            session: LENS_SESSION,
+          },
+          {
+            lens: "security",
+            outcome: returned([INJECTION]),
+            session: LENS_SESSION,
+          },
+        ],
+        { polisher: [NAMING, INJECTION], deferred: [], dropped: [] },
+      ),
+      polished(1),
+      {
+        step: "full-checks",
+        round: 0,
+        checks: [{ check: "tests", outcome: { kind: "passed" } }],
+      },
+      {
+        step: "review-round",
+        round: 2,
+        head: "7a9c2e4b6d8f0a3f1c9a7e5b2d4f6a8c0e1b3d5f",
+        sandboxHead: "5f7a9c2e4b6d8f0a3f1c9a7e5b2d4f6a8c0e1b3d",
+        lenses: [
+          {
+            lens: "conventions",
+            outcome: returned([], [{ id: "conventions-3", resolved: false }]),
+            session: LENS_SESSION,
+          },
+          {
+            lens: "security",
+            outcome: returned([], [{ id: "security-1", resolved: false }]),
+            session: LENS_SESSION,
+          },
+        ],
+        polisher: [],
+        deferred: [],
+        dropped: [],
+        reopened: [INJECTION],
+      },
     ],
   },
   {
@@ -923,7 +973,7 @@ describe("JsonStoryRunRepository, at the edge", () => {
 
   test("writes a review round with every key in a fixed order, nulls included", async () => {
     const { storyRuns, storyFolder } = await jsonStoryRunRepository();
-    // A review round, its keys and its findings' given in another order.
+    // A re-review, its keys and its findings' given in another order.
     const { suggestedFix, summary, category, lens, id, ...more } = UNPROVEN;
     const unproven: Finding = {
       ...more,
@@ -959,8 +1009,9 @@ describe("JsonStoryRunRepository, at the edge", () => {
           ],
           sandboxHead: SANDBOX_HEAD,
           head: HEAD,
-          round: 1,
+          round: 2,
           step: "review-round",
+          reopened: [unproven],
         },
       ],
     };
@@ -978,7 +1029,7 @@ describe("JsonStoryRunRepository, at the edge", () => {
         '  "steps": [',
         "    {",
         '      "step": "review-round",',
-        '      "round": 1,',
+        '      "round": 2,',
         `      "head": "${HEAD}",`,
         `      "sandboxHead": "${SANDBOX_HEAD}",`,
         '      "lenses": [',
@@ -1035,6 +1086,18 @@ describe("JsonStoryRunRepository, at the edge", () => {
         '            "suggestedFix": ""',
         "          },",
         '          "because": "no-evidence"',
+        "        }",
+        "      ],",
+        '      "reopened": [',
+        "        {",
+        '          "id": "conventions-1",',
+        '          "lens": "conventions",',
+        '          "category": "convention",',
+        '          "summary": "The ledger\'s names don\'t follow the repo\'s style.",',
+        '          "file": null,',
+        '          "lines": null,',
+        '          "evidence": null,',
+        '          "suggestedFix": ""',
         "        }",
         "      ]",
         "    }",

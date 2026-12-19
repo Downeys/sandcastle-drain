@@ -20,6 +20,7 @@ import type { Check } from "../../../src/domain/check/check.ts";
 import type { CheckRun } from "../../../src/domain/check-run/check-run.ts";
 import type { Finding } from "../../../src/domain/finding/finding.ts";
 import type { ReportedFinding } from "../../../src/domain/finding/types/reported-finding.ts";
+import type { EarlierFinding } from "../../../src/domain/types/earlier-finding.ts";
 import type { ImplementerResult } from "../../../src/domain/implementer-result/implementer-result.ts";
 import { LENSES } from "../../../src/domain/lens/constants/lenses.ts";
 import type { Lens } from "../../../src/domain/lens/lens.ts";
@@ -146,6 +147,11 @@ type LensScenario = {
   }[];
   /** What a runner that runs no lens gives for each call. */
   readonly outcomes: readonly AgentCallOutcome<LensResult>[];
+  /**
+   * How the round the lens reviews differs from a story's first, which
+   * `lensInput` tells it, where it does.
+   */
+  readonly told?: Partial<Pick<LensInput, "round" | "numberFrom" | "earlier">>;
   /** The last call's outcome every runner gives, where it may differ in its details. */
   readonly expected?: unknown;
 };
@@ -1051,6 +1057,42 @@ const injection: ReportedFinding = {
 /** A lens's result with no findings. */
 const NOTHING_FOUND = { findings: [], previous: [] };
 
+/**
+ * The security lens's findings that the ledger story's first review round
+ * sent to the polisher: one it fixed and one it declined.
+ */
+const EARLIER: readonly EarlierFinding[] = [
+  {
+    finding: { ...injection, id: "security-1", lens: "security" },
+    disposition: {
+      findingId: "security-1",
+      outcome: "fixed",
+      reason: "The id is checked against the story id pattern.",
+    },
+  },
+  {
+    finding: {
+      id: "security-2",
+      lens: "security",
+      category: "test gap",
+      summary: "Nothing tests a story id with a slash.",
+      suggestedFix: "",
+    },
+    disposition: {
+      findingId: "security-2",
+      outcome: "declined",
+      reason: "The story's ids have no slashes.",
+    },
+  },
+];
+
+/**
+ * How the security lens's round differs from a story's first in the ledger
+ * story's first re-review: its two findings from round 1, which the polisher
+ * fixed and declined, and its next finding is its third.
+ */
+const RE_REVIEW = { round: 2, numberFrom: 3, earlier: EARLIER } as const;
+
 const lensScenarios: readonly LensScenario[] = [
   {
     name: "returns findings, which drain numbers and names for the lens",
@@ -1208,6 +1250,125 @@ const lensScenarios: readonly LensScenario[] = [
     outcomes: [{ kind: "ended-early", terminalReason: "max_turns" }],
   },
   {
+    name: "numbers its findings on from those it returned in earlier rounds",
+    told: { numberFrom: 3 },
+    replies: [{ reply: taggedLens({ findings: [injection], previous: [] }) }],
+    outcomes: [
+      {
+        kind: "returned",
+        result: {
+          findings: [{ ...injection, id: "security-3", lens: "security" }],
+          previous: [],
+        },
+        commits: 0,
+      },
+    ],
+  },
+  {
+    name: "answers in previous for each of its earlier findings once",
+    told: RE_REVIEW,
+    replies: [
+      {
+        reply: taggedLens({
+          findings: [],
+          previous: [
+            { id: "security-2", resolved: false },
+            { id: "security-1", resolved: true },
+          ],
+        }),
+      },
+    ],
+    outcomes: [
+      {
+        kind: "returned",
+        result: {
+          findings: [],
+          previous: [
+            { id: "security-2", resolved: false },
+            { id: "security-1", resolved: true },
+          ],
+        },
+        commits: 0,
+      },
+    ],
+  },
+  previousFailsSchema(
+    "misses one of its earlier findings in previous",
+    RE_REVIEW,
+    [{ id: "security-1", resolved: true }],
+    "✖ no answer for security-2\n  → at previous",
+  ),
+  previousFailsSchema(
+    "answers in previous for a finding that isn't one of its earlier ones",
+    RE_REVIEW,
+    [
+      { id: "security-1", resolved: true },
+      { id: "security-2", resolved: true },
+      { id: "security-9", resolved: false },
+    ],
+    "✖ security-9 isn't one of its earlier findings\n  → at previous",
+  ),
+  previousFailsSchema(
+    "answers one of its earlier findings twice",
+    RE_REVIEW,
+    [
+      { id: "security-1", resolved: true },
+      { id: "security-2", resolved: false },
+      { id: "security-1", resolved: false },
+    ],
+    "✖ security-1 is answered 2 times\n  → at previous",
+  ),
+  previousFailsSchema(
+    "answers in previous in a story's first round, which has no earlier findings",
+    {},
+    [{ id: "security-1", resolved: true }],
+    "✖ security-1 isn't one of its earlier findings\n  → at previous",
+  ),
+  {
+    name: "misses an earlier finding, then answers each on its result retry, its findings numbered on from earlier rounds",
+    told: RE_REVIEW,
+    replies: [
+      {
+        reply: taggedLens({
+          findings: [injection],
+          previous: [{ id: "security-1", resolved: true }],
+        }),
+      },
+      {
+        reply: taggedLens({
+          findings: [injection],
+          previous: [
+            { id: "security-1", resolved: true },
+            { id: "security-2", resolved: true },
+          ],
+        }),
+      },
+    ],
+    outcomes: [
+      {
+        kind: "no-result",
+        problem: {
+          kind: "fails-schema",
+          detail: "✖ no answer for security-2\n  → at previous",
+          block: "",
+        },
+        commits: 0,
+        session: LENS_SESSION,
+      },
+      {
+        kind: "returned",
+        result: {
+          findings: [{ ...injection, id: "security-3", lens: "security" }],
+          previous: [
+            { id: "security-1", resolved: true },
+            { id: "security-2", resolved: true },
+          ],
+        },
+        commits: 0,
+      },
+    ],
+  },
+  {
     name: "gives no result, then gives one on its result retry",
     replies: [
       { reply: "The story looks fine." },
@@ -1228,6 +1389,33 @@ const lensScenarios: readonly LensScenario[] = [
     ],
   },
 ];
+
+/**
+ * A lens scenario whose `previous` doesn't cover the lens's earlier findings,
+ * which fails the lens's result schema.
+ */
+function previousFailsSchema(
+  name: string,
+  told: LensScenario["told"],
+  previous: LensResult["previous"],
+  detail: string,
+): LensScenario {
+  const problem = { kind: "fails-schema", detail, block: "" } as const;
+  const outcome: AgentCallOutcome<LensResult> = {
+    kind: "no-result",
+    problem,
+    commits: 0,
+    session: LENS_SESSION,
+  };
+  return {
+    name,
+    ...(told === undefined ? {} : { told }),
+    replies: [{ reply: taggedLens({ findings: [], previous }) }],
+    outcomes: [outcome],
+    // The block is the reply's, which a runner that runs no lens hasn't.
+    expected: { ...outcome, problem: { ...problem, block: anyText } },
+  };
+}
 
 /** The findings that triage routes to the ledger story's polisher. */
 const ROUTED: readonly Finding[] = [
@@ -1434,7 +1622,10 @@ describe.each(implementations)(
       async (scenario) => {
         const runner = await arrangeLens(scenario);
 
-        const calls = await review(runner, scenario.replies.length);
+        const calls = await review(runner, scenario.replies.length, {
+          ...lensInput,
+          ...scenario.told,
+        });
 
         expect(calls.at(-1)?.outcome).toEqual(
           scenario.expected ?? scenario.outcomes.at(-1),
@@ -2937,6 +3128,117 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
   );
 
   test(
+    "a re-review lens's prompt holds the changes since the commit the previous round reviewed, and each of its earlier findings with the polisher's disposition",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          stream: [
+            {
+              text: taggedLens({
+                findings: [],
+                previous: [
+                  { id: "security-1", resolved: true },
+                  { id: "security-2", resolved: true },
+                ],
+              }),
+            },
+          ],
+        },
+      ]);
+
+      await review(runner, 1, { ...lensInput, ...RE_REVIEW });
+
+      const prompt = await onlyPrompt(stub);
+      for (const text of [
+        `Since the previous review round, which reviewed commit \`${lensInput.changes.base}\`, the story changed these files:\n\n- \`ledger.txt\`: +1 -0`,
+        "Report only problems in the changes above, each once.",
+        "Answer each exactly once in `previous`, by its id",
+        "<finding id=\"security-1\">\nThe security lens found a security problem: The ledger's path comes from the story's id unchecked.",
+        "</finding>\n\nThe polisher fixed it: The id is checked against the story id pattern.",
+        '<finding id="security-2">\nThe security lens found a test gap: Nothing tests a story id with a slash.\n</finding>\n\nThe polisher declined it: The story\'s ids have no slashes.',
+      ]) {
+        expect(prompt).toContain(text);
+      }
+      expect(prompt).not.toContain("`previous` stays empty.");
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a lens's prompt in a story's first round says previous stays empty",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          stream: [{ text: taggedLens(NOTHING_FOUND) }],
+        },
+      ]);
+
+      await review(runner, 1);
+
+      const prompt = await onlyPrompt(stub);
+      expect({
+        empty: prompt.includes("`previous` stays empty."),
+        earlier: prompt.includes("<finding id="),
+        sincePrevious: prompt.includes("the previous review round"),
+      }).toEqual({ empty: true, earlier: false, sincePrevious: false });
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
+    "a result retry of a lens's resumes its session, and says which earlier finding its previous misses",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          sessionId: LENS_SESSION,
+          stream: [
+            {
+              text: taggedLens({
+                findings: [],
+                previous: [{ id: "security-1", resolved: true }],
+              }),
+            },
+          ],
+        },
+        {
+          promptContains: RETRY_TEXT,
+          stream: [
+            {
+              text: taggedLens({
+                findings: [],
+                previous: [
+                  { id: "security-1", resolved: true },
+                  { id: "security-2", resolved: false },
+                ],
+              }),
+            },
+          ],
+        },
+      ]);
+
+      const [, retry] = await review(runner, 2, {
+        ...lensInput,
+        ...RE_REVIEW,
+      });
+
+      const [, invocation] = await stub.invocations();
+      expect(retry?.outcome.kind).toBe("returned");
+      expect(flagValue(invocation?.args ?? [], "--resume")).toBe(LENS_SESSION);
+      for (const text of [
+        "Structured output tag <lens-result> failed schema validation",
+        "✖ no answer for security-2\n  → at previous",
+        "Emit only a corrected <lens-result> block.",
+      ]) {
+        expect(invocation?.prompt).toContain(text);
+      }
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
     "runs every lens at once in one sandbox, numbered in the order they started",
     async () => {
       const { runner } = await sandcastleRunner(
@@ -3127,6 +3429,77 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
     },
     SANDBOX_TIMEOUT,
   );
+
+  test(
+    "adds the copies again for a re-review, from the sandbox's commit after the polish, and the polish's changes in a copy since the first copies' commit are those on the host since the story's tip then",
+    async () => {
+      const { runner, repo, sandboxProvider } = await sandcastleRunner([
+        {
+          promptContains: POLISHER_TEXT,
+          commits: [
+            {
+              message: "fix(ledger): check the story's id",
+              files: { "polished.txt": "polished\n" },
+            },
+          ],
+          stream: [{ text: taggedPolisher(COVERING) }],
+        },
+      ]);
+      const copy = path.join(
+        sandboxProvider.root,
+        "s",
+        "ledger",
+        "lenses",
+        "security",
+      );
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let seen: unknown;
+      try {
+        const { sandbox } = opening;
+        const first = await sandbox.addLensCopies(["security"]);
+        if (first.kind !== "added") throw new Error(JSON.stringify(first));
+        const reviewed = await repo.git("rev-parse", STORY_BRANCH);
+        await first.copies.remove();
+        await sandbox.runPolisher(polisherInput, SETTINGS);
+        const second = await sandbox.addLensCopies(["security"]);
+        if (second.kind !== "added") throw new Error(JSON.stringify(second));
+        try {
+          seen = {
+            moved: second.copies.sandboxHead !== first.copies.sandboxHead,
+            inCopy: await repo.git(
+              "-C",
+              copy,
+              "diff",
+              "--name-only",
+              first.copies.sandboxHead,
+              "HEAD",
+            ),
+            onHost: await repo.git(
+              "diff",
+              "--name-only",
+              reviewed,
+              STORY_BRANCH,
+            ),
+          };
+        } finally {
+          await second.copies.remove();
+        }
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect(seen).toEqual({
+        moved: true,
+        inCopy: "polished.txt",
+        onHost: "polished.txt",
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
 });
 
 describe("drain's agent-call wrapper, through sandcastle", () => {
@@ -3261,6 +3634,9 @@ const fixerInput: FixerInput = {
  */
 const lensInput: LensInput = {
   story: input.story,
+  round: 1,
+  numberFrom: 1,
+  earlier: [],
   changes: {
     base: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
     head: "9d1c2e7f5b3a4c6d8e0f1a2b3c4d5e6f7a8b9c0d",
@@ -3705,22 +4081,23 @@ function taggedLens(json: unknown): string {
 /**
  * Opens the ledger story's sandbox, adds a copy for its security lens, runs
  * the lens and each of its result retries, up to `calls` agent calls in all,
- * for as long as each gives no result, then removes the copy and closes the
- * sandbox.
+ * for as long as each gives no result, each told `told`, then removes the
+ * copy and closes the sandbox.
  */
 async function review(
   runner: AgentRunner,
   calls: number,
-  lenses: readonly Lens[] = ["security"],
+  told: LensInput = lensInput,
 ): Promise<readonly AgentCall<LensResult>[]> {
-  return withLensCopies(runner, lenses, async (copies) => {
-    const made = [await copies.runLens("security", lensInput, SETTINGS)];
+  return withLensCopies(runner, ["security"], async (copies) => {
+    const made = [await copies.runLens("security", told, SETTINGS)];
     for (let left = calls - 1; left > 0; left -= 1) {
       const last = made.at(-1)?.outcome;
       if (last?.kind !== "no-result") break;
       made.push(
         await copies.retryLens(
           "security",
+          told,
           {
             session: last.session,
             problem: last.problem,

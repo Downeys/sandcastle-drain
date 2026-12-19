@@ -50,4 +50,10 @@ export type Git = {
    * base...branch` gives them. Both must exist.
    */
   readonly changes: (branch: string, base: string) => Promise<Changes>;
+  /**
+   * The changes on the local branch `branch` since `commit`, one of its
+   * commits: from `commit`, the changes' base, to `branch`'s tip, as `git diff
+   * commit branch` gives them. A re-review reviews these. Both must exist.
+   */
+  readonly changesSince: (branch: string, commit: string) => Promise<Changes>;
 };

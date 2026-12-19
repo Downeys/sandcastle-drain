@@ -7,9 +7,12 @@ import type { StoryHeading } from "../../../domain/drain-event/types/story-headi
 import type { Finding } from "../../../domain/finding/finding.ts";
 import type { Lens } from "../../../domain/lens/lens.ts";
 import type { LensResult } from "../../../domain/lens-result/lens-result.ts";
-import { lensesThatApply } from "../../../domain/lenses-that-apply/lenses-that-apply.ts";
+import { reopenedFindings } from "../../../domain/reopened-findings/reopened-findings.ts";
 import type { Story } from "../../../domain/story/story.ts";
 import { triage } from "../../../domain/triage/triage.ts";
+import type { EarlierFinding } from "../../../domain/types/earlier-finding.ts";
+import type { NotApplicableLens } from "../../../domain/types/not-applicable-lens.ts";
+import type { LensInput } from "../../contracts/agent-runner/types/lens-input.ts";
 import type { StorySandbox } from "../../contracts/agent-runner/types/story-sandbox.ts";
 import { RESULT_RETRIES } from "../constants/result-retries.ts";
 import type { DrainFeatureEvent } from "../types/drain-feature-event.ts";
@@ -24,16 +27,18 @@ type LensStep = {
 };
 
 /**
- * A story's review round (GLOSSARY.md, ADR 0004, ADR 0005). The lenses that
- * apply review the story's changes together, each in a lens copy of its own
- * and with its own step settings, and each with its result retries. drain
- * waits for every lens to settle, then removes the copies, triages the
- * findings, and saves the round as one step.
+ * A story's review round (GLOSSARY.md, ADR 0004, ADR 0005): its first, or a
+ * re-review. The lenses that apply review the changes together, each in a
+ * lens copy of its own and with its own step settings, and each with its
+ * result retries. drain waits for every lens to settle, then removes the
+ * copies, reopens each earlier finding the polisher said it fixed that its
+ * lens reports unresolved, triages the new findings, and saves the round as
+ * one step.
  *
  * The story needs a human when no lens copies can be added, or when any lens
- * has a problem. A round that routes findings to the polisher gives them
- * back, with the round, to be polished. A round with no lens that applies
- * reviews nothing.
+ * has a problem. A round that sends findings to the polisher gives them
+ * back, the triage's then the reopened ones, to be polished. A round with no
+ * lens that applies reviews nothing.
  *
  * A lens that throws stops the round once every other lens has settled: the
  * copies are removed, and the first error is thrown again.
@@ -42,15 +47,43 @@ export async function reviewRound(
   sandbox: StorySandbox,
   {
     story,
+    round,
+    lenses: { applying, notApplicable },
     changes,
+    storyFiles,
+    earlierOf,
+    numberFrom,
     latest,
     config,
     state,
     onEvent,
   }: {
     readonly story: Story;
-    /** The story's changes since it left the feature branch. */
+    /** Which round: 1 for the story's first, then each re-review. */
+    readonly round: number;
+    /**
+     * The config's lenses that review the story in this round, in its
+     * order, and its other lenses, with why they don't.
+     */
+    readonly lenses: {
+      readonly applying: readonly Lens[];
+      readonly notApplicable: readonly NotApplicableLens[];
+    };
+    /**
+     * The changes the lenses review: the story's in round 1, and in a
+     * re-review those since the previous round, from the commit the sandbox
+     * reviewed then.
+     */
     readonly changes: Changes;
+    /**
+     * The files the story changed since it left the feature branch, by path,
+     * against which triage routes a design finding.
+     */
+    readonly storyFiles: readonly string[];
+    /** A lens's findings that the previous round sent to the polisher. */
+    readonly earlierOf: (lens: Lens) => readonly EarlierFinding[];
+    /** The number of a lens's first finding in this round. */
+    readonly numberFrom: (lens: Lens) => number;
     /** The latest run of each full check, which all passed. */
     readonly latest: readonly CheckRun[];
     readonly config: Config;
@@ -61,21 +94,25 @@ export async function reviewRound(
   | { readonly kind: "reviewed" }
   | {
       readonly kind: "polish";
-      /** The round that routed them. */
-      readonly round: number;
-      /** The findings that triage routed to the polisher, in its order. */
+      /**
+       * The findings for the polisher: those triage routed to it, in its
+       * order, then the reopened ones.
+       */
       readonly findings: readonly Finding[];
+      /** The story branch's tip on the host, whose changes the round reviewed. */
+      readonly head: string;
+      /** The sandbox's commit that the round's lens copies were cut from. */
+      readonly sandboxHead: string;
+      /**
+       * Every new finding the round's lenses returned, triaged anywhere, by
+       * which later rounds number theirs.
+       */
+      readonly reported: readonly Finding[];
     }
   | { readonly kind: "needs-human"; readonly reason: string }
 > {
   const heading: StoryHeading = { id: story.id, title: story.title };
-  const changedFiles = changes.files.map(({ path }) => path);
-  const { applying, notApplicable } = lensesThatApply(config.lenses, {
-    changedFiles,
-    uiFiles: config.uiFiles,
-  });
   if (applying.length === 0) return { kind: "reviewed" };
-  const round = 1;
   onEvent({
     kind: "review-round-started",
     story: heading,
@@ -99,15 +136,22 @@ export async function reviewRound(
       settings: config.steps.lenses[lens],
     });
   }
-  const input = { story, changes, fullChecks: latest };
   // Every lens settles before the copies go, so none is removed under a
   // running agent.
   const settled = await Promise.allSettled(
     applying.map(async (lens): Promise<LensStep> => {
       const settings = config.steps.lenses[lens];
+      const input: LensInput = {
+        story,
+        round,
+        changes,
+        fullChecks: latest,
+        numberFrom: numberFrom(lens),
+        earlier: earlierOf(lens),
+      };
       const { outcome, session } = await withResultRetries(
         () => copies.runLens(lens, input, settings),
-        (retry) => copies.retryLens(lens, retry, settings),
+        (retry) => copies.retryLens(lens, input, retry, settings),
         {
           onCall: (call) => {
             onEvent({
@@ -148,12 +192,15 @@ export async function reviewRound(
   for (const { lens, outcome } of steps) {
     onEvent({ kind: "step-ended", story: heading, step: lens, call: outcome });
   }
-  const routed = triage(
-    steps.flatMap(({ outcome }) =>
-      outcome.kind === "returned" ? outcome.result.findings : [],
-    ),
-    changedFiles,
+  const reported = steps.flatMap(({ outcome }) =>
+    outcome.kind === "returned" ? outcome.result.findings : [],
   );
+  const reopened = steps.flatMap(({ lens, outcome }) =>
+    outcome.kind === "returned"
+      ? reopenedFindings(earlierOf(lens), outcome.result.previous)
+      : [],
+  );
+  const routed = triage(reported, storyFiles);
   await state.completed({
     step: "review-round",
     round,
@@ -161,24 +208,33 @@ export async function reviewRound(
     sandboxHead: copies.sandboxHead,
     lenses: steps,
     ...routed,
+    reopened,
   });
   onEvent({
     kind: "review-round-ended",
     story: heading,
     round,
     triage: routed,
+    reopened,
   });
 
   const next = afterReviewRound({
     lenses: steps.map(({ lens, outcome }) => ({ lens, call: outcome })),
     triage: routed,
+    reopened,
   });
   switch (next.kind) {
     case "reviewed":
     case "needs-human":
       return next;
     case "polish":
-      return { kind: "polish", round, findings: next.findings };
+      return {
+        kind: "polish",
+        findings: next.findings,
+        head: changes.head,
+        sandboxHead: copies.sandboxHead,
+        reported,
+      };
     default:
       throw new Error(
         `A review round's next move of an unknown kind: ${JSON.stringify(next satisfies never)}`,

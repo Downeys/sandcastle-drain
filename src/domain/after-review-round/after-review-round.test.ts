@@ -33,6 +33,7 @@ test("a round whose lenses all returned, and that routes nothing to the polisher
     afterReviewRound({
       lenses: [returned("conventions", [SLOW]), returned("security", [])],
       triage: { polisher: [], deferred: [SLOW], dropped: [] },
+      reopened: [],
     }),
   ).toEqual({ kind: "reviewed" });
 });
@@ -42,8 +43,31 @@ test("a round that routes findings to the polisher has them polished", () => {
     afterReviewRound({
       lenses: [returned("conventions", [SLOW]), returned("security", [DEFECT])],
       triage: { polisher: [DEFECT], deferred: [SLOW], dropped: [] },
+      reopened: [],
     }),
   ).toEqual({ kind: "polish", findings: [DEFECT] });
+});
+
+test("a round whose only findings for the polisher are reopened ones has them polished", () => {
+  expect(
+    afterReviewRound({
+      lenses: [returned("conventions", [SLOW]), returned("security", [])],
+      triage: { polisher: [], deferred: [SLOW], dropped: [] },
+      reopened: [DEFECT],
+    }),
+  ).toEqual({ kind: "polish", findings: [DEFECT] });
+});
+
+test("a round has its reopened findings polished after the ones triage routed", () => {
+  const routed = { ...DEFECT, id: "security-3" };
+
+  expect(
+    afterReviewRound({
+      lenses: [returned("conventions", []), returned("security", [routed])],
+      triage: { polisher: [routed], deferred: [], dropped: [] },
+      reopened: [DEFECT],
+    }),
+  ).toEqual({ kind: "polish", findings: [routed, DEFECT] });
 });
 
 test.each<[string, AgentCallOutcome<LensResult>, string]>([
@@ -93,6 +117,7 @@ test.each<[string, AgentCallOutcome<LensResult>, string]>([
       afterReviewRound({
         lenses: [returned("conventions", [DEFECT]), { lens: "security", call }],
         triage: { polisher: [DEFECT], deferred: [], dropped: [] },
+        reopened: [],
       }),
     ).toEqual({ kind: "needs-human", reason });
   },
@@ -113,6 +138,7 @@ test("names every lens with a problem, in the config's order", () => {
         },
       ],
       triage: NOTHING_ROUTED,
+      reopened: [],
     }),
   ).toEqual({
     kind: "needs-human",

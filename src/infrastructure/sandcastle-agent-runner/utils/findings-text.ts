@@ -3,10 +3,11 @@ import type { Evidence } from "../../../domain/finding/types/evidence.ts";
 import type { Finding } from "../../../domain/finding/finding.ts";
 
 /**
- * Findings for the polisher's prompt, each in a block of its own with its
- * id: the lens that found it, its category and summary, the file and lines
- * it's about, its evidence word for word, and the lens's suggested fix. What
- * a finding doesn't have is left out.
+ * Findings for the polisher's prompt, or a lens's earlier findings for its
+ * own, each in a block of its own with its id: the lens that found it, its
+ * category and summary, the file and lines it's about, its evidence word for
+ * word, and the lens's suggested fix. What a finding doesn't have is left
+ * out.
  */
 export function findingsText(findings: readonly Finding[]): string {
   return findings

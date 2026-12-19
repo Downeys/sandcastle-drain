@@ -175,7 +175,7 @@ Every applicable lens reviewing a story's changes once.
 _Avoid_: pass, iteration
 
 **Changes**:
-What a branch holds that the branch it was cut from doesn't, file by file: a story branch against its feature branch, or, for the feature review, the feature branch against `main`.
+What a branch holds that the branch it was cut from doesn't, file by file: a story branch against its feature branch, or, for the feature review, the feature branch against `main`. A re-review's changes are a story branch's since the commit the previous review round reviewed.
 _Avoid_: diff (for the concept), changeset, delta
 
 **Re-review**:
@@ -209,6 +209,10 @@ _Avoid_: follow-up, tech debt, backlog item
 **Declined finding**:
 A finding routed to the polisher that it declined to fix, with its reason, left for a person to decide on.
 _Avoid_: rejected finding, won't-fix
+
+**Reopened finding**:
+A finding the polisher said it fixed that its lens, in the next review round, reports unresolved, so it goes to the polisher again.
+_Avoid_: regressed finding, reopened issue
 
 **Disposition**:
 The polisher's answer to a finding routed to it: fixed, or declined with a reason.

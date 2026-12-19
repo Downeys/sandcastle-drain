@@ -175,8 +175,10 @@ function eventText(event: DrainFeatureEvent): string {
       ]);
     case "review-round-ended": {
       const { polisher, deferred, dropped } = event.triage;
+      const { length: reopened } = event.reopened;
+      const reopenedText = reopened === 0 ? "" : `, ${reopened} reopened`;
       return lines([
-        `${event.story.id}: review round ${event.round}: ${findingsText(polisher.length)} for the polisher, ${deferred.length} deferred, ${dropped.length} dropped`,
+        `${event.story.id}: review round ${event.round}: ${findingsText(polisher.length)} for the polisher${reopenedText}, ${deferred.length} deferred, ${dropped.length} dropped`,
       ]);
     }
     case "status-not-written":
@@ -376,7 +378,10 @@ function listText(names: readonly string[]): string {
   return each.length === 0 ? last : `${each.join(", ")} and ${last}`;
 }
 
-/** The lenses that don't apply to a story, and why, after the ones that do. */
+/**
+ * The lenses that don't review a story in a round, and why, after the ones
+ * that do.
+ */
 function notApplicableText(lenses: readonly NotApplicableLens[]): string {
   if (lenses.length === 0) return "";
   const each = lenses.map(({ lens, because }) => {
@@ -385,6 +390,8 @@ function notApplicableText(lenses: readonly NotApplicableLens[]): string {
         return `${lens} doesn't apply: ui isn't set`;
       case "no-ui-file-changed":
         return `${lens} doesn't apply: no changed file matches ui`;
+      case "nothing-routed":
+        return `${lens} doesn't re-run: none of its findings went to the polisher`;
       default:
         throw new Error(
           `A lens that doesn't apply for an unknown reason: ${JSON.stringify(because satisfies never)}`,

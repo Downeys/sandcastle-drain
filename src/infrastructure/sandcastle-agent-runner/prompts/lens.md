@@ -29,7 +29,7 @@ The latest run of each of this repository's full checks, on these changes:
 - Read the code with your tools. Read-only git commands, such as `git diff` and `git show`, are fine.
 - Don't change, add or delete any file, don't commit, and don't run the checks. You work in a throwaway copy of the story's code, and drain discards whatever you change there.
 - Judge the changes by this repository's own conventions and its Claude configuration, such as its `CLAUDE.md` and `.claude/` folder.
-- Report only problems in the story's changes, each once.
+- Report only problems in the changes above, each once.
 
 ## How to report
 
@@ -57,5 +57,6 @@ End your reply with one `<lens-result>` block that holds JSON of this shape, and
 - `file` is the file's path from the repository's root, and `lines` the lines the finding is about. Leave both out for a finding about no one file.
 - `evidence.source` is `code`, `check output` or `acceptance criterion`.
 - `suggestedFix` says how you would fix it, in a sentence or two.
-- `previous` stays empty.
 - With nothing to report, `findings` is empty.
+
+{{previous}}

@@ -6,6 +6,9 @@ import { changesText } from "./changes-text.ts";
 const BASE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const HEAD = "9d1c2e7f5b3a4c6d8e0f1a2b3c4d5e6f7a8b9c0d";
 
+/** The story's changes since it left the feature branch. */
+const SINCE_BASE = { since: "base" } as const;
+
 const README_DIFF =
   "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n-# Scratch\n+# Ledger\n";
 const LEDGER_DIFF =
@@ -18,6 +21,7 @@ describe("changesText", () => {
         textFile("README.md", 1, 1, README_DIFF),
         textFile("ledger.txt", 1, 0, LEDGER_DIFF),
       ]),
+      SINCE_BASE,
     );
 
     expect(text)
@@ -50,6 +54,7 @@ diff --git a/ledger.txt b/ledger.txt
         textFile("package-lock.json", 4_000, 3_000, big),
         textFile("ledger.txt", 1, 0, LEDGER_DIFF),
       ]),
+      SINCE_BASE,
     );
 
     expect({
@@ -65,6 +70,7 @@ diff --git a/ledger.txt b/ledger.txt
       changesOf([
         textFile("notes/it's big.txt", 9, 0, diffOfLength("big", 100_001)),
       ]),
+      SINCE_BASE,
     );
 
     expect(text)
@@ -83,6 +89,7 @@ These diffs didn't fit in this prompt. Read each with its command:
 
     const text = changesText(
       changesOf([{ kind: "binary", path: "data/blob.bin", diff }]),
+      SINCE_BASE,
     );
 
     expect({
@@ -99,7 +106,10 @@ These diffs didn't fit in this prompt. Read each with its command:
     ({ length, given }) => {
       const diff = diffOfLength("ledger.txt", length);
 
-      const text = changesText(changesOf([textFile("ledger.txt", 1, 0, diff)]));
+      const text = changesText(
+        changesOf([textFile("ledger.txt", 1, 0, diff)]),
+        SINCE_BASE,
+      );
 
       expect({
         whole: text.includes(`<diff>\n${diff}</diff>`),
@@ -108,8 +118,35 @@ These diffs didn't fit in this prompt. Read each with its command:
     },
   );
 
+  test("in a re-review, names the commit the previous round reviewed as the base", () => {
+    const text = changesText(
+      changesOf([textFile("ledger.txt", 1, 0, LEDGER_DIFF)]),
+      { since: "previous-round" },
+    );
+
+    expect(text)
+      .toBe(`Since the previous review round, which reviewed commit \`${BASE}\`, the story changed these files:
+
+- \`ledger.txt\`: +1 -0
+
+Their diffs, as \`git diff ${BASE} HEAD\` prints them:
+
+<diff>
+diff --git a/ledger.txt b/ledger.txt
+--- /dev/null
++++ b/ledger.txt
++one line per agent call
+</diff>`);
+  });
+
+  test("in a re-review, says when the story changed no files since the previous round", () => {
+    expect(changesText(changesOf([]), { since: "previous-round" })).toBe(
+      `The story changed no files since the previous review round, which reviewed commit \`${BASE}\`.`,
+    );
+  });
+
   test("says when the story changed no files", () => {
-    expect(changesText(changesOf([]))).toBe(
+    expect(changesText(changesOf([]), SINCE_BASE)).toBe(
       `The story changed no files since its base commit, ${BASE}.`,
     );
   });

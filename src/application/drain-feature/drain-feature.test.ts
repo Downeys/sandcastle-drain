@@ -19,6 +19,7 @@ import type { StoryRun } from "../../domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
 import type { Story } from "../../domain/story/story.ts";
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
+import type { Step } from "../../domain/types/step.ts";
 import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
 import { FakeConfigSource } from "../contracts/config-source/fakes/fake-config-source.ts";
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
@@ -1197,6 +1198,7 @@ test("reviews a story whose full checks pass with each lens that applies, in the
 
   const input = {
     story: story(1, "ledger", "ready"),
+    round: 1,
     changes: {
       base: commits.base,
       head: commits.head,
@@ -1221,6 +1223,8 @@ test("reviews a story whose full checks pass with each lens that applies, in the
         log: "ledger/2-full-tests.log",
       },
     ],
+    numberFrom: 1,
+    earlier: [],
   };
   expect(agentRunner.calls.slice(3)).toEqual([
     {
@@ -1325,7 +1329,7 @@ test("drains a story whose lenses report only findings that triage defers or dro
     step: "review-round",
     round: 1,
     head,
-    sandboxHead: "sandbox-head-ledger",
+    sandboxHead: "sandbox-head-ledger-1",
     lenses: [
       {
         lens: "completeness",
@@ -1349,6 +1353,7 @@ test("drains a story whose lenses report only findings that triage defers or dro
       { finding: suggestion, because: "suggestion" },
       { finding: unproven, because: "no-evidence" },
     ],
+    reopened: [],
   });
   expect(result).toMatchObject({
     storyRuns: [{ outcome: { kind: "drained" } }],
@@ -1363,7 +1368,7 @@ test.each<[Category, string]>([
   ["test gap", "README.md"],
   ["design", "ledger.txt"],
 ])(
-  "polishes a finding of category %s in %s that its review round routes to the polisher, runs the fix loop again, and drains the story with the polish's commit",
+  "polishes a finding of category %s in %s that its review round routes to the polisher, runs the fix loop again, re-reviews what the polish changed, and drains the story with the polish's commit",
   async (category, file) => {
     const git = new FakeGit();
     const routed = finding("security", 1, category, { file });
@@ -1386,6 +1391,12 @@ test.each<[Category, string]>([
       "lens-copies-removed",
       "polished",
       "full tests",
+      // The re-review: conventions, and security, whose finding the polisher
+      // got. It routes nothing.
+      "lens-copies-added",
+      "lens-ran",
+      "lens-ran",
+      "lens-copies-removed",
       "closed",
     ]);
     expect(result).toMatchObject({
@@ -1781,6 +1792,439 @@ test("reports the polisher's step as it starts and ends, and each of its agent c
   ]);
 });
 
+test("re-reviews what the polish changed, each lens in a new agent call told its round, the changes since the commit the previous round reviewed, its earlier findings with the polisher's dispositions, and its first number", async () => {
+  const git = new FakeGit();
+  const gap = finding("completeness", 1, "acceptance gap");
+  const suggestion = finding("completeness", 2, "suggestion");
+  const injection = finding("security", 1, "security");
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: {
+        completeness: [found(gap, suggestion)],
+        security: [found(injection)],
+      },
+      polisher: [polished([fixedIt(gap), declinedIt(injection)])],
+    },
+  });
+
+  const result = await drain({ git, agentRunner });
+
+  const told = (lens: Lens, numberFrom: number, earlier: unknown) => ({
+    kind: "lens-ran",
+    story: "ledger",
+    lens,
+    input: {
+      story: story(1, "ledger", "ready"),
+      round: 2,
+      // The polish's changes, from the commit the lens copies of round 1
+      // were cut from.
+      changes: {
+        base: "sandbox-head-ledger-1",
+        head: git.tipOf("story/accounting/ledger"),
+        files: [
+          {
+            kind: "text",
+            path: "polished.txt",
+            added: 1,
+            deleted: 0,
+            diff: "diff --git a/polished.txt b/polished.txt\n--- /dev/null\n+++ b/polished.txt\n+2\n",
+          },
+        ],
+      },
+      // The fix loop's run after the polish.
+      fullChecks: [
+        {
+          check: TESTS,
+          tier: "full",
+          startedAt: "2026-12-14T10:32:07.000Z",
+          durationMs: 1_000,
+          outcome: { kind: "passed" },
+          output: "",
+          log: "ledger/7-full-tests.log",
+        },
+      ],
+      numberFrom,
+      earlier,
+    },
+    settings: DEFAULT_STEPS.lenses[lens],
+  });
+  const lensCalls = agentRunner.calls.filter(({ kind }) =>
+    kind.startsWith("lens-"),
+  );
+  expect(lensCalls.slice(lensCalls.length / 2)).toEqual([
+    {
+      kind: "lens-copies-added",
+      story: "ledger",
+      lenses: ["completeness", "conventions", "security"],
+    },
+    told("completeness", 3, [{ finding: gap, disposition: fixedIt(gap) }]),
+    told("conventions", 1, []),
+    told("security", 2, [
+      { finding: injection, disposition: declinedIt(injection) },
+    ]),
+    { kind: "lens-copies-removed", story: "ledger" },
+  ]);
+  expect(result).toMatchObject({
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+});
+
+test("re-runs conventions, security and each lens the polisher got a finding of, and leaves out every other lens of the config, UI/UX included", async () => {
+  const git = new FakeGit();
+  const gap = finding("completeness", 1, "acceptance gap");
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), (step) => {
+        if (step === "implementer") {
+          git.commit("story/accounting/ledger", {
+            "ledger.txt": "1\n",
+            "src/ui/ledger.tsx": "<Ledger />\n",
+          });
+        }
+        if (step === "polisher") {
+          git.commit("story/accounting/ledger", { "polished.txt": "1\n" });
+        }
+      }),
+      lenses: { completeness: [found(gap)] },
+      polisher: [polished([fixedIt(gap)])],
+    },
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  await drain(
+    { config: configWith({ uiFiles: ["src/ui/**"] }), git, agentRunner },
+    (event) => events.push(event),
+  );
+
+  const heading = { id: "ledger", title: "Story ledger" };
+  expect(events.filter(({ kind }) => kind === "review-round-started")).toEqual([
+    {
+      kind: "review-round-started",
+      story: heading,
+      round: 1,
+      lenses: LENSES,
+      notApplicable: [],
+    },
+    {
+      kind: "review-round-started",
+      story: heading,
+      round: 2,
+      lenses: ["completeness", "conventions", "security"],
+      notApplicable: [{ lens: "ui-ux", because: "nothing-routed" }],
+    },
+  ]);
+});
+
+test("drains a story whose re-review sends the polisher nothing, after one polish", async () => {
+  const git = new FakeGit();
+  const storyRuns = new FakeStoryRunRepository();
+  const unproven = finding("security", 2, "defect", { proven: false });
+  const slow = finding("conventions", 1, "performance");
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: {
+        conventions: [found(), found(slow)],
+        security: [found(DEFECT), found(unproven)],
+      },
+      polisher: [polished([fixedIt(DEFECT)])],
+    },
+  });
+
+  const result = await drain({ git, agentRunner, storyRuns });
+
+  expect(
+    agentRunner.calls.filter(({ kind }) => kind === "polished"),
+  ).toHaveLength(1);
+  expect(storyRuns.saves.at(-1)?.steps.at(-1)).toMatchObject({
+    step: "review-round",
+    round: 2,
+    polisher: [],
+    deferred: [slow],
+    dropped: [{ finding: unproven, because: "no-evidence" }],
+    reopened: [],
+  });
+  expect(result).toMatchObject({
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+});
+
+test("re-reviews a story at most twice: the third round's findings are polished and checked, but not reviewed again", async () => {
+  const git = new FakeGit();
+  const defects = [1, 2, 3].map((n) => finding("security", n, "defect"));
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: { security: defects.map((defect) => found(defect)) },
+      polisher: defects.map((defect) => polished([fixedIt(defect)])),
+    },
+  });
+
+  const result = await drain({ git, agentRunner });
+
+  const reReview = [
+    "lens-copies-added",
+    "lens-ran",
+    "lens-ran",
+    "lens-copies-removed",
+    "polished",
+    "full tests",
+  ];
+  expect(agentRunner.calls.map(callName)).toEqual([
+    "opened",
+    "implemented",
+    "full tests",
+    "lens-copies-added",
+    ...QUIET_LENSES.map(() => "lens-ran"),
+    "lens-copies-removed",
+    "polished",
+    "full tests",
+    ...reReview,
+    ...reReview,
+    "closed",
+  ]);
+  expect(result).toMatchObject({
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+  expect(
+    git.commitOf(git.tipOf("feature/accounting") ?? "")?.files,
+  ).toMatchObject({ "polished.txt": "4\n" });
+});
+
+test("runs no re-review when nothing changed since the previous round: the polisher declined everything, with no commit, and the fix loop changed nothing", async () => {
+  const git = new FakeGit();
+  const storyRuns = new FakeStoryRunRepository();
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), (step) => {
+        if (step === "implementer") {
+          git.commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+        }
+      }),
+      lenses: { security: [found(DEFECT)] },
+      polisher: [polished([declinedIt(DEFECT)], 0)],
+    },
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain({ git, agentRunner, storyRuns }, (event) =>
+    events.push(event),
+  );
+
+  expect({
+    copies: agentRunner.calls.filter(({ kind }) => kind === "lens-copies-added")
+      .length,
+    rounds: events.filter(({ kind }) => kind.startsWith("review-round")).length,
+    saved: storyRuns.saves
+      .at(-1)
+      ?.steps.filter(({ step }) => step === "review-round").length,
+    outcome: result.kind === "finished" && result.storyRuns[0]?.outcome.kind,
+  }).toEqual({ copies: 1, rounds: 2, saved: 1, outcome: "drained" });
+});
+
+test("reopens a finding the polisher said it fixed that its lens reports unresolved, and sends it to the next polish under its id, but not one it declined", async () => {
+  const git = new FakeGit();
+  const storyRuns = new FakeStoryRunRepository();
+  const naming = finding("conventions", 1, "convention");
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: {
+        conventions: [found(naming), unresolved("conventions-1")],
+        security: [found(DEFECT), unresolved("security-1")],
+      },
+      polisher: [
+        polished([declinedIt(naming), fixedIt(DEFECT)]),
+        polished([fixedIt(DEFECT)]),
+      ],
+    },
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  const result = await drain({ git, agentRunner, storyRuns }, (event) =>
+    events.push(event),
+  );
+
+  const rounds = storyRuns.saves
+    .at(-1)
+    ?.steps.filter(({ step }) => step === "review-round");
+  expect(rounds?.[1]).toMatchObject({
+    round: 2,
+    polisher: [],
+    deferred: [],
+    dropped: [],
+    reopened: [DEFECT],
+  });
+  expect(
+    events.filter(({ kind }) => kind === "review-round-ended")[1],
+  ).toMatchObject({ round: 2, reopened: [DEFECT] });
+  expect(
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "polished" ? [call.input.findings] : [],
+    ),
+  ).toEqual([[naming, DEFECT], [DEFECT]]);
+  expect(result).toMatchObject({
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+});
+
+test("numbers a lens's findings in each re-review on from every finding it returned in earlier rounds, triaged anywhere, but not its reopened ones", async () => {
+  const git = new FakeGit();
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: {
+        security: [
+          found(
+            finding("security", 1, "defect"),
+            finding("security", 2, "suggestion"),
+          ),
+          {
+            kind: "returned",
+            result: {
+              findings: [finding("security", 3, "defect")],
+              previous: [{ id: "security-1", resolved: false }],
+            },
+            commits: 0,
+          },
+        ],
+      },
+      polisher: [
+        polished([fixedIt(finding("security", 1, "defect"))]),
+        polished([
+          fixedIt(finding("security", 3, "defect")),
+          fixedIt(finding("security", 1, "defect")),
+        ]),
+      ],
+    },
+  });
+
+  await drain({ git, agentRunner });
+
+  const numbers = (lens: Lens) =>
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "lens-ran" && call.lens === lens
+        ? [call.input.numberFrom]
+        : [],
+    );
+  expect({
+    security: numbers("security"),
+    conventions: numbers("conventions"),
+  }).toEqual({ security: [1, 3, 4], conventions: [1, 1, 1] });
+});
+
+test("in a re-review, tells the polisher the story's whole changes, and routes it a design finding in a file the story changed before the round", async () => {
+  const git = new FakeGit();
+  const storyRuns = new FakeStoryRunRepository();
+  // ledger.txt changed in the implementer's commit, before round 2.
+  const design = finding("security", 2, "design", { file: "ledger.txt" });
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: { security: [found(DEFECT), found(design)] },
+      polisher: [polished([fixedIt(DEFECT)]), polished([fixedIt(design)])],
+    },
+  });
+
+  await drain({ git, agentRunner, storyRuns });
+
+  const polishes = agentRunner.calls.flatMap((call) =>
+    call.kind === "polished" ? [call.input] : [],
+  );
+  const reReviewed = agentRunner.calls.flatMap((call) =>
+    call.kind === "lens-ran" && call.input.round === 2 ? [call.input] : [],
+  );
+  expect({
+    findings: polishes[1]?.findings,
+    files: polishes[1]?.changes.files.map(({ path }) => path),
+    head: polishes[1]?.changes.head,
+    reviewed: reReviewed[0]?.changes.files.map(({ path }) => path),
+  }).toEqual({
+    findings: [design],
+    files: ["ledger.txt", "polished.txt"],
+    head: reReviewed[0]?.changes.head,
+    reviewed: ["polished.txt"],
+  });
+  expect(
+    storyRuns.saves
+      .at(-1)
+      ?.steps.filter(({ step }) => step === "review-round")[1],
+  ).toMatchObject({ round: 2, polisher: [design], deferred: [] });
+});
+
+test("saves each step of a re-reviewed story in order, each review round with the story branch's tip it reviewed and the sandbox's commit its copies were cut from", async () => {
+  const git = new FakeGit();
+  const storyRuns = new FakeStoryRunRepository();
+  const tips: string[] = [];
+  const commits = commitsEach(git);
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), () => {
+        commits();
+        tips.push(git.tipOf("story/accounting/ledger") ?? "");
+      }),
+      lenses: { security: [found(DEFECT)] },
+      polisher: [polished([fixedIt(DEFECT)])],
+    },
+  });
+
+  await drain({ git, agentRunner, storyRuns });
+
+  const steps = storyRuns.saves.at(-1)?.steps ?? [];
+  expect(
+    steps.map((step) =>
+      "round" in step ? `${step.step} ${step.round}` : step.step,
+    ),
+  ).toEqual([
+    "implementer",
+    "full-checks 0",
+    "review-round 1",
+    "polisher 1",
+    "full-checks 0",
+    "review-round 2",
+  ]);
+  expect(
+    steps.flatMap((step) =>
+      step.step === "review-round" ? [[step.head, step.sandboxHead]] : [],
+    ),
+  ).toEqual([
+    [tips[0], "sandbox-head-ledger-1"],
+    [tips[1], "sandbox-head-ledger-2"],
+  ]);
+});
+
+test("a story whose lens has a problem in a re-review needs a human, and lands nothing", async () => {
+  const git = new FakeGit();
+  const agentRunner = new FakeAgentRunner({
+    ledger: {
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: {
+        security: [
+          found(DEFECT),
+          { kind: "failed", reason: "claude-code exited with code 1" },
+        ],
+      },
+      polisher: [polished([fixedIt(DEFECT)])],
+    },
+  });
+
+  const result = await drain({ git, agentRunner });
+
+  expect(result).toMatchObject({
+    storyRuns: [
+      {
+        outcome: {
+          kind: "needs-human",
+          reason:
+            "the security lens's agent call failed: claude-code exited with code 1",
+        },
+      },
+    ],
+  });
+  expect(git.tipOf("feature/accounting")).toBe(git.tipOf("main"));
+});
+
 test.each<{
   name: string;
   calls: readonly AgentCallOutcome<LensResult>[];
@@ -1901,6 +2345,10 @@ test("retries a lens's missing result in its session, in its lens copy, with the
 
   const result = await drain({ agentRunner }, (event) => events.push(event));
 
+  const told = agentRunner.calls.flatMap((call) =>
+    call.kind === "lens-ran" && call.lens === "security" ? [call.input] : [],
+  );
+  expect(told).toHaveLength(1);
   expect({
     retried: agentRunner.calls.filter(({ kind }) => kind === "lens-retried"),
     events: events.filter((event) => event.kind === "result-retry-started"),
@@ -1911,6 +2359,8 @@ test("retries a lens's missing result in its session, in its lens copy, with the
         kind: "lens-retried",
         story: "ledger",
         lens: "security",
+        // What its first call was told, against which its result is read.
+        input: told[0],
         retry: {
           session: "lens-session-ledger-security",
           problem: { kind: "missing" },
@@ -3572,12 +4022,13 @@ function ledgerDrains(): FakeAgentRunner {
 
 /**
  * A story whose sandbox opens and whose implementer ends this way, after
- * `whileRunning` runs.
+ * `whileRunning` runs, as it runs during each of its implementer's, fixer's
+ * and polisher's agent calls.
  */
 function opens(
   implementer:
     AgentCall<ImplementerResult> | AgentCallOutcome<ImplementerResult> | Error,
-  whileRunning?: () => void,
+  whileRunning?: (step: Step) => void,
 ) {
   return {
     kind: "opens",
@@ -3741,7 +4192,13 @@ function quietReview(
         step: lens,
         call: nothing,
       })),
-      { kind: "review-round-ended", story: heading, round: 1, triage: routed },
+      {
+        kind: "review-round-ended",
+        story: heading,
+        round: 1,
+        triage: routed,
+        reopened: [],
+      },
     ],
     steps: ["step-started", "agent-call-ended", "step-ended"].flatMap((kind) =>
       QUIET_LENSES.map((lens) => `${kind} ${lens}`),
@@ -3754,13 +4211,14 @@ function quietReview(
       step: "review-round",
       round: 1,
       head: anyCommit,
-      sandboxHead: `sandbox-head-${storyId}`,
+      sandboxHead: `sandbox-head-${storyId}-1`,
       lenses: QUIET_LENSES.map((lens) => ({
         lens,
         outcome: nothing,
         session: `lens-session-${storyId}-${lens}`,
       })),
       ...routed,
+      reopened: [],
     },
   };
 }
@@ -3794,6 +4252,18 @@ function finding(
 /** A lens's agent call that returned these findings. */
 function found(...findings: Finding[]): AgentCallOutcome<LensResult> {
   return { kind: "returned", result: { findings, previous: [] }, commits: 0 };
+}
+
+/**
+ * A lens's agent call in a re-review that found nothing new, and reported
+ * its earlier finding with this id unresolved.
+ */
+function unresolved(id: string): AgentCallOutcome<LensResult> {
+  return {
+    kind: "returned",
+    result: { findings: [], previous: [{ id, resolved: false }] },
+    commits: 0,
+  };
 }
 
 /** The polisher's agent call that answered so, with this many commits. */

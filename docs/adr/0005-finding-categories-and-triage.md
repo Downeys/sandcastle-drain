@@ -35,7 +35,7 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   | Deferred to a person                                              | accessibility, performance                             |
   | Dropped                                                           | suggestion                                             |
 
-  A design finding is inside the story's changes when its file is one of the files the story changed. A design finding with no file is deferred.
+  A design finding is inside the story's changes when its file is one of the files the story changed since it left the feature branch, in a re-review too. A design finding with no file is deferred.
 
 - **The polisher:**
   - starts fresh
@@ -44,12 +44,18 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   - must answer every routed finding exactly once. A result that misses a finding, answers one twice, or names an id that wasn't routed fails its schema, and gets a result retry that says which.
   - can't say it fixed a finding without a commit: a `fixed` disposition while no commit of its step reached the story branch makes the story need a human ([ADR 0004](0004-story-pipeline-and-loop-limits.md))
 - **Deferred and declined findings** go into the feature's pull request description, so a person decides. In `branch` mode they go into the drain summary instead.
+- **In a re-review** ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), a lens is told its own findings that the previous round sent to the polisher, and answers each in `previous`: `resolved` is true when the code now resolves it.
+  - A finding the polisher said it fixed, but its lens reports unresolved, is a reopened finding. It goes to the polisher again under its id, after the round's newly routed findings.
+  - A finding the polisher declined stays declined, with a person, whatever its lens says. So every finding still ends fixed or with a person.
+  - Left for later: the polisher isn't told that a finding was reopened. A declined finding that a later round reports resolved stays in its polisher step's `declined` list, so the drain summary must read the later rounds' `previous` to tell.
 
 Results are structured:
 
 - A finding is `{id, lens, category, summary, file, lines, evidence: {source, quote}, suggestedFix}`.
 - A lens returns `{findings, previous: [{id, resolved}]}`.
-  - drain gives each finding its `id`, `<lens>-<n>` numbered from 1 in the lens's order, and its `lens`, the lens that ran. A lens isn't asked for either, and drain ignores them if it sends them. So ids are unique in a story run, and the polisher's dispositions can name them.
+  - drain gives each finding its `id`, `<lens>-<n>` numbered in the lens's order, and its `lens`, the lens that ran. A lens isn't asked for either, and drain ignores them if it sends them. So ids are unique in a story run, and the polisher's dispositions can name them.
+  - A lens's ids carry on across review rounds. Its first finding in a round is numbered 1 more than every finding it returned in earlier rounds, deferred and dropped included. A reopened finding keeps its id and isn't counted again.
+  - `previous` must answer each of the lens's earlier findings exactly once, and name no other id. In round 1 a lens has none, so `previous` is empty. A result that misses an earlier finding, answers one twice, or names an id that isn't one of its earlier findings fails its schema, and gets a result retry that says which, as the polisher's dispositions do.
   - A finding's `file`, `lines` and `evidence` may be missing or `null`, its `suggestedFix` is `""` when missing, and a missing `previous` is `[]`. So a finding that lacks evidence is dropped by triage, not by the schema.
   - drain makes a finding's `file` a path from the repo's root, with `/` between folders, even when the lens gives its lens copy's absolute path.
 - The polisher returns `{dispositions: [{findingId, outcome, reason}], subject}`. The `subject` is optional, and only the feature review uses it, as the subject of its squash commit ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).

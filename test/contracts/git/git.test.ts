@@ -539,6 +539,91 @@ describe.each(implementations)(
         files: [],
       });
     });
+
+    test("gives the files a branch changed since one of its commits, with that commit as the base and the branch's tip as the head", async () => {
+      const { git, commit, tipOf } = await arrange();
+      await git.createBranch("story/accounting/ledger", "main");
+      const reviewed = await commit("story/accounting/ledger", {
+        "ledger.txt": "1\n",
+        "report.txt": "1\n",
+      });
+      await commit("story/accounting/ledger", {
+        "ledger.txt": "1\n2\n",
+        "polished.txt": "1\n",
+      });
+
+      const changes = await git.changesSince(
+        "story/accounting/ledger",
+        reviewed,
+      );
+
+      expect(changes).toEqual({
+        base: reviewed,
+        head: await tipOf("story/accounting/ledger"),
+        files: [
+          textChange("ledger.txt", { added: 1, deleted: 0 }),
+          textChange("polished.txt", { added: 1, deleted: 0 }),
+        ],
+      });
+      expect(changes.files.map(shapeOf)).toEqual([
+        [
+          "diff --git a/ledger.txt b/ledger.txt",
+          "--- a/ledger.txt",
+          "+++ b/ledger.txt",
+          "+2",
+        ],
+        [
+          "diff --git a/polished.txt b/polished.txt",
+          "--- /dev/null",
+          "+++ b/polished.txt",
+          "+1",
+        ],
+      ]);
+    });
+
+    test("gives no files since a commit when the branch hasn't moved from it", async () => {
+      const { git, commit } = await arrange();
+      await git.createBranch("story/accounting/ledger", "main");
+      const reviewed = await commit("story/accounting/ledger", {
+        "ledger.txt": "1\n",
+      });
+
+      expect(
+        await git.changesSince("story/accounting/ledger", reviewed),
+      ).toEqual({ base: reviewed, head: reviewed, files: [] });
+    });
+
+    test("leaves out a change the branch made since a commit and then took back", async () => {
+      const { git, commit } = await arrange();
+      await git.createBranch("story/accounting/ledger", "main");
+      const reviewed = await commit("story/accounting/ledger", {
+        "ledger.txt": "1\n",
+      });
+      await commit("story/accounting/ledger", {
+        "ledger.txt": "1\n2\n",
+        "polished.txt": "1\n",
+      });
+      await commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+
+      const changes = await git.changesSince(
+        "story/accounting/ledger",
+        reviewed,
+      );
+
+      expect(changes.files).toEqual([
+        textChange("polished.txt", { added: 1, deleted: 0 }),
+      ]);
+    });
+
+    test("throws for a commit it doesn't have, naming the commit", async () => {
+      const { git } = await arrange();
+      await git.createBranch("story/accounting/ledger", "main");
+      const unknown = "0123456789abcdef0123456789abcdef01234567";
+
+      await expect(
+        git.changesSince("story/accounting/ledger", unknown),
+      ).rejects.toThrow(unknown);
+    });
   },
   GIT_TIMEOUT,
 );

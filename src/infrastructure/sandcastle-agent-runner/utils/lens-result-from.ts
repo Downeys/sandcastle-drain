@@ -7,7 +7,8 @@ import type { LENS_RESULT_SCHEMA } from "../constants/lens-result-schema.ts";
 
 /**
  * A lens's result as drain keeps it: each finding with drain's id and the
- * lens that ran, numbered from 1, and its file as a POSIX path from the
+ * lens that ran, numbered on from `from`, the number of the lens's first
+ * finding in its round, and its file as a POSIX path from the
  * repo's root, whether the agent gave it from the root, from its lens copy
  * or with `\`. What the agent left out, or gave as null, is missing.
  */
@@ -15,6 +16,7 @@ export function lensResultFrom(
   lens: Lens,
   reported: z.output<typeof LENS_RESULT_SCHEMA>,
   copy: string,
+  { from }: { readonly from: number },
 ): LensResult {
   const findings = reported.findings.map(
     ({ file, lines, evidence, suggestedFix, ...rest }): ReportedFinding => ({
@@ -30,7 +32,7 @@ export function lensResultFrom(
     }),
   );
   return {
-    findings: identifiedFindings(lens, findings, { from: 1 }),
+    findings: identifiedFindings(lens, findings, { from }),
     previous: reported.previous,
   };
 }

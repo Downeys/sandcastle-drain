@@ -1,0 +1,24 @@
+import type { Finding } from "../finding/finding.ts";
+import type { LensResult } from "../lens-result/lens-result.ts";
+import type { EarlierFinding } from "../types/earlier-finding.ts";
+
+/**
+ * A lens's reopened findings (GLOSSARY.md), in the order of its earlier
+ * findings: each one the polisher said it fixed that the lens's `previous`
+ * reports unresolved. They go to the polisher again, with their ids.
+ *
+ * A finding the polisher declined stays declined, with a person, whatever
+ * the lens says (ADR 0004).
+ */
+export function reopenedFindings(
+  earlier: readonly EarlierFinding[],
+  previous: LensResult["previous"],
+): Finding[] {
+  return earlier
+    .filter(
+      ({ finding, disposition }) =>
+        disposition.outcome === "fixed" &&
+        previous.some(({ id, resolved }) => id === finding.id && !resolved),
+    )
+    .map(({ finding }) => finding);
+}

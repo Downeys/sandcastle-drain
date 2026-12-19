@@ -5,7 +5,10 @@ import type { ChangedFile } from "./types/changed-file.ts";
  * from doesn't, file by file.
  */
 export type Changes = {
-  /** The commit where the branch left the other: their merge-base. */
+  /**
+   * The commit the changes start from: where the branch left the other, their
+   * merge-base, or for a re-review the commit the previous round reviewed.
+   */
   readonly base: string;
   /** The branch's tip. */
   readonly head: string;
