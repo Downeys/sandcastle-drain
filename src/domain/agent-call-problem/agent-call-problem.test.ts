@@ -45,6 +45,24 @@ test.each<[string, AgentCallOutcome<null>, string]>([
   [
     "failed",
     { kind: "failed", reason: "claude-code exited with code 1: Interrupted." },
+    "the polisher's agent call failed: claude-code exited with code 1: Interrupted.",
+  ],
+  [
+    "left the host out of step",
+    { kind: "out-of-step", reason: "the story branch is gone from the host" },
+    "the polisher's work isn't all on the host: the story branch is gone from the host",
+  ],
+])(
+  "a polisher's agent call that %s is a problem, in the implementer's words for the polisher",
+  (_, outcome, problem) => {
+    expect(agentCallProblem("polisher", outcome)).toBe(problem);
+  },
+);
+
+test.each<[string, AgentCallOutcome<null>, string]>([
+  [
+    "failed",
+    { kind: "failed", reason: "claude-code exited with code 1: Interrupted." },
     "the security lens's agent call failed: claude-code exited with code 1: Interrupted.",
   ],
   [

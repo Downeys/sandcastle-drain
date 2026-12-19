@@ -264,6 +264,7 @@ function stepText(step: Step): string {
   switch (step) {
     case "implementer":
     case "fixer":
+    case "polisher":
       return step;
     case "completeness":
     case "conventions":

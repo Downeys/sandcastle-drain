@@ -480,6 +480,16 @@ test.each<[string, DrainFeatureEvent, string]>([
     "ledger: ui-ux lens started (claude-opus-5-5, effort high)",
   ],
   [
+    "the polisher's step, as it starts",
+    {
+      kind: "step-started",
+      story: LEDGER,
+      step: "polisher",
+      settings: LENS_SETTINGS,
+    },
+    "ledger: polisher started (claude-opus-5-5, effort high)",
+  ],
+  [
     "a lens's result retry",
     {
       kind: "result-retry-started",

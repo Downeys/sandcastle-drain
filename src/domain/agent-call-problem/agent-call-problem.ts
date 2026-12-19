@@ -8,7 +8,8 @@ import { stepName } from "../utils/step-name.ts";
  * returned, or gave no result, is no problem of this kind.
  *
  * A lens's work must never reach its story, so a lens out of step is told
- * apart from an implementer or a fixer whose work didn't all reach the host.
+ * apart from an implementer, a fixer or a polisher whose work didn't all
+ * reach the host.
  */
 export function agentCallProblem(
   step: Step,
@@ -21,7 +22,7 @@ export function agentCallProblem(
     case "ended-early":
       return `the ${name}'s agent call ended early (${outcome.terminalReason})${whyEndedEarly(outcome)}`;
     case "out-of-step":
-      return step === "implementer" || step === "fixer"
+      return step === "implementer" || step === "fixer" || step === "polisher"
         ? `the ${name}'s work isn't all on the host: ${outcome.reason}`
         : `the ${name} left the story out of step: ${outcome.reason}`;
     case "returned":
