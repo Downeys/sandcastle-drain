@@ -24,6 +24,7 @@ export async function lensPrompt(
     storyTitle: input.story.title,
     storyText: input.story.text,
     changes: changesText(input.changes, {
+      whose: "story",
       since: input.round === 1 ? "base" : "previous-round",
     }),
     fullChecks: fullChecksText(input.fullChecks),
