@@ -2,13 +2,13 @@ import type { Changes } from "../../../domain/changes/changes.ts";
 import type { ChangedFile } from "../../../domain/changes/types/changed-file.ts";
 import { singleQuoted } from "./single-quoted.ts";
 
-/** How many characters of diffs a lens's prompt gives, at most. */
+/** How many characters of diffs a prompt gives, at most. */
 const DIFF_BUDGET = 100_000;
 
 /**
- * A story's changes, for a lens's prompt: its base commit and every changed
- * file with its counts, then each file's whole diff, in the changes' order,
- * while it fits in what is left of 100,000 characters. A diff that doesn't
+ * A story's changes, for a lens's or the polisher's prompt: its base commit
+ * and every changed file with its counts, then each file's whole diff, in
+ * the changes' order, while it fits in what is left of 100,000 characters. A diff that doesn't
  * fit is skipped, never cut, and listed with the `git diff` command that
  * prints it. So a lockfile can't crowd out the code.
  */

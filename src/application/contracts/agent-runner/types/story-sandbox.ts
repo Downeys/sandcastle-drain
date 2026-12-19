@@ -1,12 +1,15 @@
 import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
+import type { Finding } from "../../../../domain/finding/finding.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { Lens } from "../../../../domain/lens/lens.ts";
+import type { PolisherResult } from "../../../../domain/polisher-result/polisher-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
 import type { CheckRunner } from "../../check-runner/check-runner.ts";
 import type { FixerInput } from "./fixer-input.ts";
 import type { FixerResume } from "./fixer-resume.ts";
 import type { ImplementerInput } from "./implementer-input.ts";
 import type { LensCopiesAddition } from "./lens-copies-addition.ts";
+import type { PolisherInput } from "./polisher-input.ts";
 import type { ResultRetry } from "./result-retry.ts";
 
 /**
@@ -55,6 +58,26 @@ export type StorySandbox = {
     resume: FixerResume,
     settings: StepSettings,
   ) => Promise<AgentCall<null>>;
+  /**
+   * Runs the polisher on the story branch in a fresh session, with the
+   * polisher's step settings, to resolve the findings routed to it, and
+   * reads its structured result. A result whose dispositions don't answer
+   * each of those findings exactly once fails its schema.
+   */
+  readonly runPolisher: (
+    input: PolisherInput,
+    settings: StepSettings,
+  ) => Promise<AgentCall<PolisherResult>>;
+  /**
+   * A result retry of the polisher's agent call, as the implementer's is.
+   * The findings are those of its first call, which the result must still
+   * cover.
+   */
+  readonly retryPolisher: (
+    findings: readonly Finding[],
+    retry: ResultRetry,
+    settings: StepSettings,
+  ) => Promise<AgentCall<PolisherResult>>;
   /**
    * Adds a lens copy (GLOSSARY.md) for each of these lenses, cut from the
    * sandbox's `HEAD`, for one review round. If one can't be added, none are

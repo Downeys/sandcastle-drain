@@ -1,5 +1,5 @@
 import type { ImplementerInput } from "../../../application/contracts/agent-runner/types/implementer-input.ts";
-import { checksText } from "./checks-text.ts";
+import { fastChecksText } from "./fast-checks-text.ts";
 import { filledTemplate } from "./filled-template.ts";
 
 /**
@@ -15,10 +15,7 @@ export async function implementerPrompt(
     drainedStories: drainedStories(input.drainedStories),
     storyTitle: input.story.title,
     storyText: input.story.text,
-    fastChecks:
-      input.fastChecks.length === 0
-        ? "This repository names no fast checks. Run the tests that cover your change."
-        : checksText(input.fastChecks),
+    fastChecks: fastChecksText(input.fastChecks),
   });
 }
 
