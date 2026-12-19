@@ -4350,6 +4350,102 @@ test.each<{
   },
 );
 
+test.each([
+  {
+    proposes: "a subject",
+    subject: "fix(ledger): guard the ledger's last line",
+    expected: "fix(ledger): guard the ledger's last line",
+  },
+  {
+    proposes: "no subject",
+    subject: undefined,
+    expected: "Polish the feature review's findings",
+  },
+])(
+  "polishes the findings its triage routes after setup, then runs the fix loop, with no re-review, and lands the polish as one commit on the feature branch, whose subject is the polisher's when it proposes $proposes",
+  async ({ subject, expected }) => {
+    const git = new FakeGit();
+    const defect = finding("security", 1, "defect");
+    let ledgerSquash: string | undefined;
+    const agentRunner = runnerFor({
+      ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+      [FEATURE_REVIEW_SANDBOX]: {
+        kind: "opens",
+        lenses: { security: [found(defect)] },
+        polisher: [
+          {
+            kind: "returned",
+            result: {
+              dispositions: [fixedIt(defect)],
+              ...(subject === undefined ? {} : { subject }),
+            },
+            commits: 1,
+          },
+        ],
+        whileRunning: () => {
+          ledgerSquash = git.tipOf("feature/accounting");
+          git.commit("feature-review/accounting", { "reviewed.txt": "1\n" });
+        },
+      },
+    });
+    const events: DrainFeatureEvent[] = [];
+
+    const result = await drain(
+      { config: configWith({ setup: "npm ci" }), git, agentRunner },
+      (event) => events.push(event),
+    );
+
+    const calls = agentRunner.calls.filter(
+      (call) => call.story === FEATURE_REVIEW_SANDBOX,
+    );
+    expect(calls.map(callName)).toEqual([
+      "opened",
+      "lens-copies-added",
+      ...QUIET_LENSES.map(() => "lens-ran"),
+      "lens-copies-removed",
+      "setup-ran",
+      "polished",
+      "full tests",
+      "closed",
+    ]);
+    const reviewed = calls.find((call) => call.kind === "lens-ran");
+    expect(calls.find((call) => call.kind === "polished")).toEqual({
+      kind: "polished",
+      story: FEATURE_REVIEW_SANDBOX,
+      input: {
+        feature: { title: "Accounting", description: "Keep count." },
+        findings: [defect],
+        changes: reviewed?.kind === "lens-ran" && reviewed.input.changes,
+        fastChecks: [],
+      },
+      settings: DEFAULT_STEPS.polisher,
+    });
+    expect(
+      events.filter(({ kind }) => kind === "setup-ended").at(-1),
+    ).toMatchObject({ story: null, run: { command: "npm ci" } });
+    const tip = git.commitOf(git.tipOf("feature/accounting") ?? "");
+    expect(tip).toMatchObject({
+      parents: [ledgerSquash],
+      files: { "ledger.txt": "1\n", "reviewed.txt": "1\n" },
+      squash: {
+        kind: "feature-review",
+        feature: "accounting",
+        subject: expected,
+        summary: "- The security lens's finding 1.",
+      },
+    });
+    expect(result).toMatchObject({
+      featureReview: { outcome: { kind: "landed" } },
+    });
+    expect(events.at(-1)).toEqual({
+      kind: "feature-review-ended",
+      featureReviewBranch: "feature-review/accounting",
+      featureBranch: "feature/accounting",
+      outcome: { kind: "landed" },
+    });
+  },
+);
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
