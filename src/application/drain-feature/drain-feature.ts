@@ -11,7 +11,6 @@ import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-o
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { waitingOn } from "../../domain/waiting-on/waiting-on.ts";
 import type { Story } from "../../domain/story/story.ts";
-import type { Changes } from "../../domain/changes/changes.ts";
 import type { Config } from "../../domain/config/config.ts";
 import type { Disposition } from "../../domain/disposition/disposition.ts";
 import type { StoryHeading } from "../../domain/drain-event/types/story-heading.ts";
@@ -34,9 +33,12 @@ import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 import { RESULT_RETRIES } from "./constants/result-retries.ts";
 import type { StoryRunState } from "./types/story-run-state.ts";
 import { fixLoop } from "./utils/fix-loop.ts";
+import { keepEarlierAttempt } from "./utils/keep-earlier-attempt.ts";
 import { ledgerSubscriber } from "./utils/ledger-subscriber.ts";
+import { pathsOf } from "./utils/paths-of.ts";
 import { polish } from "./utils/polish.ts";
 import { reviewRound } from "./utils/review-round.ts";
+import { setupFailure } from "./utils/setup-failure.ts";
 import { withResultRetries } from "./utils/with-result-retries.ts";
 
 /**
@@ -639,41 +641,6 @@ async function fixReviewAndPolish(
   }
 }
 
-/** The paths of the files that changes hold. */
-function pathsOf(changes: Changes): readonly string[] {
-  return changes.files.map(({ path }) => path);
-}
-
-/**
- * Renames a story branch to its first free attempt name,
- * `<branch>-attempt-<n>` counting from 1, unless a worktree has it checked
- * out.
- */
-async function keepEarlierAttempt(
-  storyBranch: string,
-  git: Git,
-): Promise<
-  | { readonly kind: "kept"; readonly keptAs: string }
-  | { readonly kind: "checked-out"; readonly worktree: string }
-> {
-  for (let attempt = 1; ; attempt += 1) {
-    const keptAs = `${storyBranch}-attempt-${attempt}`;
-    const rename = await git.renameBranch(storyBranch, keptAs);
-    switch (rename.kind) {
-      case "renamed":
-        return { kind: "kept", keptAs };
-      case "exists":
-        continue;
-      case "checked-out":
-        return rename;
-      default:
-        throw new Error(
-          `A branch rename of an unknown kind: ${JSON.stringify(rename satisfies never)}`,
-        );
-    }
-  }
-}
-
 /** The state of a story run that has started, saved at each change. */
 function savedAsItGoes(
   storyRuns: StoryRunRepository,
@@ -703,28 +670,6 @@ function notWritten(write: Exclude<StatusWrite, { kind: "written" }>): string {
         `A status write of an unknown kind: ${JSON.stringify(write satisfies never)}`,
       );
   }
-}
-
-/** The most of a failed setup's output that its reason keeps. */
-const SETUP_OUTPUT_LENGTH = 300;
-
-/**
- * Why a story whose setup failed needs a human: the exit code, and the last
- * lines of the setup's output, on one line and cut to their last 300
- * characters.
- */
-function setupFailure(exitCode: number, output: string): string {
-  const said = output
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .join(" ");
-  if (said === "") return `its setup failed (exit ${exitCode}), with no output`;
-  const tail =
-    said.length <= SETUP_OUTPUT_LENGTH
-      ? said
-      : `…${said.slice(-(SETUP_OUTPUT_LENGTH - 1))}`;
-  return `its setup failed (exit ${exitCode}): ${tail}`;
 }
 
 function needsHuman(reason: string): StoryRunOutcome {

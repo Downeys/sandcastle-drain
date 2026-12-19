@@ -46,7 +46,8 @@ export async function polish(
      */
     readonly changes: Changes;
     readonly config: Config;
-    readonly state: StoryRunState;
+    /** Where each step it completes is saved. */
+    readonly state: Pick<StoryRunState, "completed">;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<

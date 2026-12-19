@@ -87,7 +87,8 @@ export async function reviewRound(
     /** The latest run of each full check, which all passed. */
     readonly latest: readonly CheckRun[];
     readonly config: Config;
-    readonly state: StoryRunState;
+    /** Where each step it completes is saved. */
+    readonly state: Pick<StoryRunState, "completed">;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<

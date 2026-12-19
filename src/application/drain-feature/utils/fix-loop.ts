@@ -40,7 +40,8 @@ export async function fixLoop(
     readonly fullChecks: readonly Check[];
     /** The fixer's step settings. */
     readonly settings: StepSettings;
-    readonly state: StoryRunState;
+    /** Where each step it completes is saved. */
+    readonly state: Pick<StoryRunState, "completed">;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<
