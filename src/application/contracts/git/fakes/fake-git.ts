@@ -113,7 +113,7 @@ export class FakeGit implements Git {
     const commit = this.#add({
       parents: [ontoTip],
       files: this.#commitOf(branchTip).files,
-      message: `${squash.subject}\n\n${squash.summary}`,
+      message: [squash.subject, squash.summary].filter(Boolean).join("\n\n"),
       squash,
     });
     this.#tips.set(onto, commit);
@@ -131,7 +131,7 @@ export class FakeGit implements Git {
     let next: string | undefined = this.#tipOf(branch);
     while (next !== undefined && !onBase.has(next)) {
       const { parents, squash } = this.#commitOf(next);
-      if (squash !== undefined) {
+      if (squash?.kind === "story") {
         landed.push({ story: squash.story, summary: squash.summary });
       }
       next = parents[0];

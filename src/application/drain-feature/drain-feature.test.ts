@@ -4083,6 +4083,7 @@ async function landEarlier(
   await git.createBranch(storyBranch, "feature/accounting");
   git.commit(storyBranch, { [`${id}.txt`]: "1\n" });
   await git.squashBranch(storyBranch, "feature/accounting", {
+    kind: "story",
     story: id,
     subject: `feat(${id}): drain ${id}`,
     summary,

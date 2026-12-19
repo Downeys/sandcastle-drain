@@ -8,6 +8,7 @@ import { describe, expect, test } from "vitest";
 import { FakeGit } from "../../../src/application/contracts/git/fakes/fake-git.ts";
 import type { Git } from "../../../src/application/contracts/git/git.ts";
 import type { ChangedFile } from "../../../src/domain/changes/types/changed-file.ts";
+import type { SquashCommit } from "../../../src/domain/squash-commit/squash-commit.ts";
 import { HostGit } from "../../../src/infrastructure/host-git/host-git.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
@@ -112,17 +113,30 @@ const implementations: readonly Implementation[] = [
 ];
 
 /** The squash commit of the ledger story, whose summary has two paragraphs. */
-const LEDGER_SQUASH = {
+const LEDGER_SQUASH: SquashCommit = {
+  kind: "story",
   story: "ledger",
   subject: "feat(ledger): record every agent call",
   summary: "Recorded every agent call.\n\nIts lines are JSON.",
 };
 
 /** The squash commit of the report story, as a drain would make it. */
-const REPORT_SQUASH = {
+const REPORT_SQUASH: SquashCommit = {
+  kind: "story",
   story: "report",
   subject: "feat(report): sum up a drain",
   summary: "Summed up the ledger per story.",
+};
+
+/**
+ * The squash commit of the accounting feature's review, as a drain would make
+ * it after its polisher fixed two findings.
+ */
+const FEATURE_REVIEW_SQUASH: SquashCommit = {
+  kind: "feature-review",
+  feature: "accounting",
+  subject: "fix(accounting): keep count of tokens",
+  summary: "- Kept count of tokens.\n- Named the ledger's file.",
 };
 
 // A HostGit test starts up to twenty git processes, which start slowly on
@@ -419,6 +433,44 @@ describe.each(implementations)(
           summary: "Recorded every agent call.\n\nIts lines are JSON.",
         },
         { story: "report", summary: "Summed up the ledger per story." },
+      ]);
+    });
+
+    test("lands a feature review's polish as one commit, which names no story", async () => {
+      const { git, commit, tipOf, commitOf, filesOf } = await arrange();
+      await git.createBranch("feature/accounting", "main");
+      await git.createBranch("story/accounting/ledger", "feature/accounting");
+      await commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+      await git.squashBranch(
+        "story/accounting/ledger",
+        "feature/accounting",
+        LEDGER_SQUASH,
+      );
+      const feature = await tipOf("feature/accounting");
+      await git.createBranch("feature-review/accounting", "feature/accounting");
+      await commit("feature-review/accounting", { "ledger.txt": "2\n" });
+
+      const squash = await git.squashBranch(
+        "feature-review/accounting",
+        "feature/accounting",
+        FEATURE_REVIEW_SQUASH,
+      );
+
+      const tip = (await tipOf("feature/accounting")) ?? "";
+      expect(squash).toEqual({ kind: "squashed", commit: tip });
+      expect(await commitOf(tip)).toEqual({
+        parents: [feature],
+        subject: "fix(accounting): keep count of tokens",
+      });
+      expect(await filesOf(tip)).toEqual({
+        "README.md": "# Scratch repo\n",
+        "ledger.txt": "2\n",
+      });
+      expect(await git.landedStories("feature/accounting", "main")).toEqual([
+        {
+          story: "ledger",
+          summary: "Recorded every agent call.\n\nIts lines are JSON.",
+        },
       ]);
     });
 
@@ -748,6 +800,42 @@ describe(
       );
     });
 
+    test("ends a feature review's squash commit with the fixes it lists and a trailer that names its feature", async () => {
+      const repo = await repoWithBranchToSquash("feature-review/accounting");
+
+      await new HostGit({ root: repo.path }).squashBranch(
+        "feature-review/accounting",
+        "feature/accounting",
+        FEATURE_REVIEW_SQUASH,
+      );
+
+      expect(
+        await repo.git("log", "-1", "--format=%B", "feature/accounting"),
+      ).toBe(
+        "fix(accounting): keep count of tokens\n\n- Kept count of tokens.\n- Named the ledger's file.\n\nDrain-Feature-Review: accounting",
+      );
+    });
+
+    test("leaves the body out of a squash commit whose summary is empty", async () => {
+      const repo = await repoWithBranchToSquash("feature-review/accounting");
+
+      await new HostGit({ root: repo.path }).squashBranch(
+        "feature-review/accounting",
+        "feature/accounting",
+        {
+          ...FEATURE_REVIEW_SQUASH,
+          subject: "Polish the feature review's findings",
+          summary: "",
+        },
+      );
+
+      expect(
+        await repo.git("log", "-1", "--format=%B", "feature/accounting"),
+      ).toBe(
+        "Polish the feature review's findings\n\nDrain-Feature-Review: accounting",
+      );
+    });
+
     test("squashes without touching HEAD, the index, or staged, changed and untracked files", async () => {
       const repo = await repoWithStoryToSquash();
       const before = await dirty(repo);
@@ -1053,13 +1141,19 @@ async function branchTip(
  * A scratch repo with a feature branch, and a report story's branch cut from
  * it with one commit, ready to squash.
  */
-async function repoWithStoryToSquash(): Promise<ScratchRepo> {
+function repoWithStoryToSquash(): Promise<ScratchRepo> {
+  return repoWithBranchToSquash("story/accounting/report");
+}
+
+/**
+ * A scratch repo with a feature branch, and this branch cut from it with one
+ * commit, ready to squash.
+ */
+async function repoWithBranchToSquash(branch: string): Promise<ScratchRepo> {
   const repo = await createScratchRepo();
   await commitFiles(repo, "main", "feature/accounting", { "a.txt": "1\n" });
-  await repo.git("branch", "story/accounting/report", "feature/accounting");
-  await commitFiles(repo, "main", "story/accounting/report", {
-    "report.txt": "1\n",
-  });
+  await repo.git("branch", branch, "feature/accounting");
+  await commitFiles(repo, "main", branch, { "report.txt": "1\n" });
   return repo;
 }
 
