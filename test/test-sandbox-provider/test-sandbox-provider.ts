@@ -31,7 +31,7 @@ export async function createTestSandboxProvider(options: {
   const shell = await hostShell();
   await mkdir(path.join(root, "home"), { recursive: true });
   // Every story's sandbox shares one HOME, and so one global git config.
-  const oneAtATime = queue();
+  const setGlobalGitConfig = globalGitConfigWriter();
 
   return {
     root,
@@ -47,7 +47,7 @@ export async function createTestSandboxProvider(options: {
             root,
             story,
             stubBinDir,
-            oneAtATime,
+            setGlobalGitConfig,
             ...(onExec === undefined ? {} : { onExec }),
           }),
       }),
@@ -59,10 +59,48 @@ export async function createTestSandboxProvider(options: {
  * which it runs before every agent call. Git refuses to set it while another
  * command holds its lock, so agent calls that run in parallel collide.
  * Stage 3's provider runs these one at a time with `flock` (ADR 0003). Git
- * for Windows has no `flock`, so this provider queues them instead. A
- * sandcastle upgrade that words them otherwise brings the collisions back.
+ * for Windows has no `flock`, so this provider queues them instead. It also
+ * runs each one once, since on Windows a read of the file fails while one of
+ * them replaces it. A sandcastle upgrade that words them otherwise brings the
+ * collisions back.
  */
 const GLOBAL_GIT_CONFIG = "git config --global ";
+
+/**
+ * Sets the global git config with a command, given its text and how to run it.
+ * Its result is the run's.
+ */
+type GlobalGitConfigWriter = (
+  command: string,
+  run: () => Promise<ExecResult>,
+) => Promise<ExecResult>;
+
+/**
+ * Runs each command that sets the global git config once, and different
+ * commands one at a time. On Windows, git fails to read the global git
+ * config while another command replaces it, and every agent call in a story's
+ * sandbox sends the same commands. A command that an earlier one sent waits
+ * for that run and gets its result, so once a story's first agent call has
+ * set it, nothing replaces the file while the others read it. A run that
+ * fails is forgotten, so the next command like it runs again.
+ */
+function globalGitConfigWriter(): GlobalGitConfigWriter {
+  const oneAtATime = queue();
+  const runs = new Map<string, Promise<ExecResult>>();
+  return (command, run) => {
+    const earlier = runs.get(command);
+    if (earlier !== undefined) return earlier;
+    const result = oneAtATime(run);
+    runs.set(command, result);
+    const forget = () => {
+      if (runs.get(command) === result) runs.delete(command);
+    };
+    result.then(({ exitCode }) => {
+      if (exitCode !== 0) forget();
+    }, forget);
+    return result;
+  };
+}
 
 /** Runs the tasks it's given one at a time, in the order it's given them. */
 type Queue = <T>(task: () => Promise<T>) => Promise<T>;
@@ -83,10 +121,11 @@ async function openStory(options: {
   readonly story: string;
   readonly stubBinDir: string;
   /** Runs the commands that set the global git config, for every story. */
-  readonly oneAtATime: Queue;
+  readonly setGlobalGitConfig: GlobalGitConfigWriter;
   readonly onExec?: (command: string) => void;
 }): Promise<IsolatedSandboxHandle> {
-  const { shell, root, story, stubBinDir, oneAtATime, onExec } = options;
+  const { shell, root, story, stubBinDir, setGlobalGitConfig, onExec } =
+    options;
   const storyDir = path.join(root, "s", story);
   const claudeDir = path.join(storyDir, "claude");
   await mkdir(claudeDir, { recursive: true });
@@ -126,7 +165,7 @@ async function openStory(options: {
           : { stdin: execOptions.stdin }),
       };
       return command.startsWith(GLOBAL_GIT_CONFIG)
-        ? oneAtATime(() => run(command, runOptions))
+        ? setGlobalGitConfig(command, () => run(command, runOptions))
         : run(command, runOptions);
     },
     copyIn: async (hostPath, sandboxPath) => {

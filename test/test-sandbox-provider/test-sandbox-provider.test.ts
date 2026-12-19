@@ -317,15 +317,102 @@ test(
     onTestFinished(async () => {
       await Promise.all(sandboxes.map((sandbox) => sandbox.close()));
     });
-    // A command that fails if another holds the lock folder while it runs.
+    // Distinct commands, each failing if another holds the lock folder while it runs.
     const lock = shellQuote(forwardSlashes(path.join(provider.root, "lock")));
-    const command = `git config --global --add safe.directory x; mkdir ${lock} || exit 9; sleep 0.2; rmdir ${lock}`;
+    const command = (index: number) =>
+      `git config --global --add safe.directory x${index}; mkdir ${lock} || exit 9; sleep 0.2; rmdir ${lock}`;
 
     const runs = await Promise.all(
-      [...sandboxes, ...sandboxes].map((sandbox) => sandbox.exec(command)),
+      [...sandboxes, ...sandboxes].map((sandbox, index) =>
+        sandbox.exec(command(index)),
+      ),
     );
 
     expect(runs.map(({ exitCode }) => exitCode)).toEqual([0, 0, 0, 0]);
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
+  "a command that sets the global git config as an earlier one did runs once, and the others wait for it",
+  async () => {
+    // On Windows, git fails to read the global git config while another
+    // command replaces it, and sandcastle sets it again before every agent call.
+    const { provider, sandbox } = await openStorySandbox({ calls: [] });
+    const counter = path.join(provider.root, "counter");
+    const command = `git config --global user.name x; echo ran >> ${shellQuote(forwardSlashes(counter))}`;
+
+    const parallel = await Promise.all(
+      [1, 2, 3, 4].map(() => sandbox.exec(command)),
+    );
+    const after = await sandbox.exec(command);
+
+    expect({
+      exitCodes: [...parallel, after].map(({ exitCode }) => exitCode),
+      runs: (await readFile(counter, "utf8")).split("\n").filter(Boolean),
+      name: (await sandbox.exec("git config --global user.name")).stdout,
+    }).toEqual({
+      exitCodes: [0, 0, 0, 0, 0],
+      runs: ["ran"],
+      name: "x\n",
+    });
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
+  "a command that set the global git config and failed runs again",
+  async () => {
+    const { provider, sandbox } = await openStorySandbox({ calls: [] });
+    const counter = path.join(provider.root, "counter");
+    const command = `git config --global user.name x; echo ran >> ${shellQuote(forwardSlashes(counter))}; exit 3`;
+
+    const first = await sandbox.exec(command);
+    const second = await sandbox.exec(command);
+
+    expect({
+      exitCodes: [first.exitCode, second.exitCode],
+      runs: (await readFile(counter, "utf8")).split("\n").filter(Boolean),
+    }).toEqual({ exitCodes: [3, 3], runs: ["ran", "ran"] });
+  },
+  SANDBOX_TIMEOUT,
+);
+
+test(
+  "every agent call in a sandbox sends the same three global git config commands",
+  async () => {
+    // The provider runs each of them once, so a sandcastle upgrade that sends
+    // different ones on each agent call would rewrite the file mid-read again.
+    const commands: string[] = [];
+    const { provider, sandbox } = await openStorySandbox(
+      {
+        calls: [
+          { promptContains: "Implement the story" },
+          { promptContains: "Review the story" },
+        ],
+      },
+      { onExec: (command) => commands.push(command) },
+    );
+    const run = (prompt: string) =>
+      sandbox.run({
+        agent: claudeCode("claude-stub-5"),
+        prompt,
+        logging: logFile(provider),
+      });
+
+    await run("Implement the story.");
+    await run("Review the story.");
+
+    const configCommands = commands.filter((command) =>
+      command.startsWith("git config --global "),
+    );
+    const repoDir = forwardSlashes(storyRepo(provider));
+    const perCall = [
+      `git config --global --add safe.directory "${repoDir}"`,
+      'git config --global user.name "Scratch Repo"',
+      'git config --global user.email "scratch@example.invalid"',
+    ];
+    expect(configCommands).toEqual([...perCall, ...perCall]);
   },
   SANDBOX_TIMEOUT,
 );
