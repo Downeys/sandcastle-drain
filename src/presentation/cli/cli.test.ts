@@ -899,6 +899,63 @@ test.each<[string, DrainFeatureEvent, string]>([
   expect(stdout[0]).toBe(line);
 });
 
+test.each<[string, DrainFeatureEvent, string]>([
+  [
+    "the feature review, as it starts",
+    {
+      kind: "feature-review-started",
+      featureReviewBranch: "feature-review/accounting",
+    },
+    "feature review: started on feature-review/accounting",
+  ],
+  [
+    "the feature review, as it starts, with its earlier branch kept",
+    {
+      kind: "feature-review-started",
+      featureReviewBranch: "feature-review/accounting",
+      keptAs: "feature-review/accounting-attempt-1",
+    },
+    "feature review: started on feature-review/accounting (kept its earlier branch as feature-review/accounting-attempt-1)",
+  ],
+  [
+    "the feature review, whose polish landed",
+    {
+      kind: "feature-review-ended",
+      featureReviewBranch: "feature-review/accounting",
+      featureBranch: "feature/accounting",
+      outcome: { kind: "landed" },
+    },
+    "feature review: landed on feature/accounting",
+  ],
+  [
+    "the feature review, with nothing to land",
+    {
+      kind: "feature-review-ended",
+      featureReviewBranch: "feature-review/accounting",
+      featureBranch: "feature/accounting",
+      outcome: { kind: "nothing-to-land" },
+    },
+    "feature review: nothing to land",
+  ],
+  [
+    "the feature review, which needs a human",
+    {
+      kind: "feature-review-ended",
+      featureReviewBranch: "feature-review/accounting",
+      featureBranch: "feature/accounting",
+      outcome: {
+        kind: "needs-human",
+        reason: "the full checks failed:\n  tests (exit 1)",
+      },
+    },
+    "feature review: needs a human: the full checks failed: tests (exit 1) (see feature-review/accounting)",
+  ],
+])("says what became of %s", async (_, event, line) => {
+  const stdout = await stdoutOf([event]);
+
+  expect(stdout[0]).toBe(line);
+});
+
 const TOTAL = { id: "total", title: "Total each story's tokens" };
 const REPORT = { id: "report", title: "Sum up a drain" };
 const BUDGET = { id: "budget", title: "Set a budget" };

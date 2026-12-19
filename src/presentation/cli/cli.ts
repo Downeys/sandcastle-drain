@@ -198,6 +198,17 @@ function eventText(event: DrainFeatureEvent): string {
           : `${story.id}: needs a human: ${oneLine(outcome.reason)} (see ${storyBranch})`,
       ]);
     }
+    case "feature-review-started": {
+      const kept =
+        event.keptAs === undefined
+          ? ""
+          : ` (kept its earlier branch as ${event.keptAs})`;
+      return lines([
+        `${whose(null)}: started on ${event.featureReviewBranch}${kept}`,
+      ]);
+    }
+    case "feature-review-ended":
+      return lines([`${whose(null)}: ${featureReviewEndText(event)}`]);
     default:
       throw new Error(
         `A drain event of an unknown kind: ${JSON.stringify(event satisfies never)}`,
@@ -211,6 +222,26 @@ function eventText(event: DrainFeatureEvent): string {
  */
 function whose(story: { readonly id: string } | null): string {
   return story?.id ?? "feature review";
+}
+
+/** What the feature review came to, after `feature review: `. */
+function featureReviewEndText({
+  featureReviewBranch,
+  featureBranch,
+  outcome,
+}: Extract<DrainFeatureEvent, { kind: "feature-review-ended" }>): string {
+  switch (outcome.kind) {
+    case "landed":
+      return `landed on ${featureBranch}`;
+    case "nothing-to-land":
+      return "nothing to land";
+    case "needs-human":
+      return `needs a human: ${oneLine(outcome.reason)} (see ${featureReviewBranch})`;
+    default:
+      throw new Error(
+        `A feature review's outcome of an unknown kind: ${JSON.stringify(outcome satisfies never)}`,
+      );
+  }
 }
 
 /** Why a ready story didn't start, after `skipped: `. */

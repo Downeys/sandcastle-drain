@@ -1,6 +1,7 @@
 import type { AgentCall } from "../agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { CheckRun } from "../check-run/check-run.ts";
+import type { FeatureReviewOutcome } from "../feature-review-outcome/feature-review-outcome.ts";
 import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
 import type { Finding } from "../finding/finding.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
@@ -219,4 +220,24 @@ export type DrainEvent =
       readonly story: StoryHeading;
       readonly storyBranch: string;
       readonly outcome: StoryRunOutcome;
+    }
+  | {
+      /**
+       * The feature review (GLOSSARY.md) starts, after the drain's last
+       * story, on its feature review branch, cut from the feature branch.
+       */
+      readonly kind: "feature-review-started";
+      readonly featureReviewBranch: string;
+      /**
+       * The new name of the feature review branch an earlier drain left, if
+       * there was one, kept so this feature review starts fresh.
+       */
+      readonly keptAs?: string;
+    }
+  | {
+      readonly kind: "feature-review-ended";
+      readonly featureReviewBranch: string;
+      /** The feature branch, where a polish that landed is. */
+      readonly featureBranch: string;
+      readonly outcome: FeatureReviewOutcome;
     };
