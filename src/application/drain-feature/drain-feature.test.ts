@@ -4189,6 +4189,87 @@ test("lands nothing when the feature review's triage routes nothing, and keeps i
   });
 });
 
+test.each<{
+  when: string;
+  deps: (git: FakeGit) => Promise<{
+    readonly tracker?: FakeTracker;
+    readonly config?: FakeConfigSource;
+    readonly agentRunner: FakeAgentRunner;
+  }>;
+}>([
+  {
+    when: "every story it ran needs a human",
+    deps: () =>
+      Promise.resolve({
+        agentRunner: runnerFor({
+          ledger: opens(asks("Which file should the ledger go in?")),
+        }),
+      }),
+  },
+  {
+    when: "it skipped every ready story",
+    deps: () =>
+      Promise.resolve({
+        tracker: new FakeTracker([
+          feature([
+            story(1, "ledger", "needs-human"),
+            story(2, "report", "ready", ["ledger"]),
+          ]),
+        ]),
+        agentRunner: runnerFor({}),
+      }),
+  },
+  {
+    when: "the only drained story drained in an earlier drain",
+    deps: async (git) => {
+      await landEarlier(git, "ledger", "Recorded every agent call.");
+      return {
+        tracker: new FakeTracker([
+          feature([story(1, "ledger", "drained"), story(2, "report", "ready")]),
+        ]),
+        agentRunner: runnerFor({
+          report: opens(asks("Which currency should totals use?")),
+        }),
+      };
+    },
+  },
+  {
+    when: "the config names no lens but UI/UX",
+    deps: () =>
+      Promise.resolve({
+        config: configWith({ lenses: ["ui-ux"] }),
+        agentRunner: ledgerDrains(),
+      }),
+  },
+])(
+  "reviews no feature when $when: no feature review branch, sandbox or event, and none in the drain's result",
+  async ({ deps }) => {
+    const git = new FakeGit();
+    const { agentRunner, ...rest } = await deps(git);
+    const events: DrainFeatureEvent[] = [];
+
+    const result = await drain({ git, agentRunner, ...rest }, (event) =>
+      events.push(event),
+    );
+
+    expect({
+      branch: git.tipOf("feature-review/accounting"),
+      sandboxes: agentRunner.calls.filter(
+        (call) => call.story === FEATURE_REVIEW_SANDBOX,
+      ),
+      events: events.filter(({ kind }) => kind.startsWith("feature-review")),
+      kind: result.kind,
+      featureReview: result.kind === "finished" && "featureReview" in result,
+    }).toEqual({
+      branch: undefined,
+      sandboxes: [],
+      events: [],
+      kind: "finished",
+      featureReview: false,
+    });
+  },
+);
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
