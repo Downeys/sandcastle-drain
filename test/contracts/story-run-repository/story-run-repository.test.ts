@@ -640,6 +640,31 @@ const roundTrips: readonly {
     outcome: DRAINED,
   },
   {
+    name: "polisher proposed a subject for the commit of its fixes",
+    steps: [
+      implemented(DONE),
+      {
+        step: "polisher",
+        round: 1,
+        outcome: {
+          kind: "returned",
+          result: {
+            dispositions: [
+              {
+                findingId: "security-1",
+                outcome: "fixed",
+                reason: "The id is checked against the story id pattern.",
+              },
+            ],
+            subject: "fix(ledger): check story ids",
+          },
+          commits: 1,
+        },
+        declined: [],
+      },
+    ],
+  },
+  {
     name: "polisher said it fixed a finding with no commit, and it needs a human, its declined findings kept",
     steps: [implemented(DONE), polished(0)],
     outcome: {
@@ -1160,7 +1185,8 @@ describe("JsonStoryRunRepository, at the edge", () => {
         '              "outcome": "declined",',
         `              "reason": "${DECLINED_BECAUSE}"`,
         "            }",
-        "          ]",
+        "          ],",
+        '          "subject": null',
         "        },",
         '        "commits": 0',
         "      },",

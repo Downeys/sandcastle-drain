@@ -367,6 +367,7 @@ function polisherResultFile(result: PolisherResult) {
       outcome,
       reason,
     })),
+    subject: result.subject ?? null,
   };
 }
 

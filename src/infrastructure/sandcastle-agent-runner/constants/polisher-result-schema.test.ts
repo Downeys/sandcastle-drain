@@ -23,13 +23,35 @@ test("reads a fixed and a declined disposition", () => {
   });
 });
 
-test("drops a key the agent adds, such as a subject", () => {
+test("drops a key the agent adds", () => {
   expect(
     parse({
       dispositions: [{ ...fixed, commit: "abc1234" }],
-      subject: "Polish the ledger",
+      notes: "Polished the ledger.",
     }),
   ).toStrictEqual({ kind: "ok", value: { dispositions: [fixed] } });
+});
+
+test("reads the subject it proposes for the commit of its fixes", () => {
+  expect(
+    parse({ dispositions: [fixed], subject: "fix(ledger): check story ids" }),
+  ).toStrictEqual({
+    kind: "ok",
+    value: { dispositions: [fixed], subject: "fix(ledger): check story ids" },
+  });
+});
+
+test("reads a result without a subject as one with none", () => {
+  expect(parse({ dispositions: [fixed] })).toStrictEqual({
+    kind: "ok",
+    value: { dispositions: [fixed] },
+  });
+});
+
+test("refuses a subject on two lines", () => {
+  expect(
+    parse({ dispositions: [fixed], subject: "fix(ledger): check\nstory ids" }),
+  ).toMatchObject({ kind: "fails-schema" });
 });
 
 test.each([

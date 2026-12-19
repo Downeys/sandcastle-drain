@@ -5,6 +5,7 @@ import { EVIDENCE_SOURCES } from "../../../domain/finding/constants/evidence-sou
 import type { Finding } from "../../../domain/finding/finding.ts";
 import type { ImplementerResult } from "../../../domain/implementer-result/implementer-result.ts";
 import { LENSES } from "../../../domain/lens/constants/lenses.ts";
+import type { PolisherResult } from "../../../domain/polisher-result/polisher-result.ts";
 import type { StoryRun } from "../../../domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../../domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../../domain/story-run-outcome/story-run-outcome.ts";
@@ -64,15 +65,21 @@ const lensResult = z.object({
   previous: z.array(z.object({ id: z.string(), resolved: z.boolean() })),
 });
 
-const polisherResult = z.object({
-  dispositions: z.array(
-    z.object({
-      findingId: z.string(),
-      outcome: z.enum(DISPOSITION_OUTCOMES),
-      reason: z.string(),
-    }),
-  ),
-});
+const polisherResult = z
+  .object({
+    dispositions: z.array(
+      z.object({
+        findingId: z.string(),
+        outcome: z.enum(DISPOSITION_OUTCOMES),
+        reason: z.string(),
+      }),
+    ),
+    subject: z.string().nullable(),
+  })
+  .transform(({ subject, ...result }): PolisherResult => ({
+    ...result,
+    ...(subject === null ? {} : { subject }),
+  }));
 
 const commits = z.int().nonnegative();
 
