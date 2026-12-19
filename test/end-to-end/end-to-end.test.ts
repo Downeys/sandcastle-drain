@@ -1097,7 +1097,9 @@ test(
           session: POLISHER_SESSION,
           outcome: {
             kind: "returned",
-            result: { dispositions: DISPOSITIONS },
+            // It proposed no subject: only the feature review's polisher's
+            // commit uses one.
+            result: { dispositions: DISPOSITIONS, subject: null },
             commits: 1,
           },
           // The finding it declined, whole, with its reason.
