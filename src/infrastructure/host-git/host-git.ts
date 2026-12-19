@@ -155,6 +155,19 @@ export class HostGit implements Git {
     const head = await this.#tipOf(`refs/heads/${branch}`);
     const baseTip = await this.#tipOf(`refs/heads/${base}`);
     const from = (await this.#git("merge-base", head, baseTip)).trim();
+    return this.#diff(from, head);
+  };
+
+  readonly changesSince = async (
+    branch: string,
+    commit: string,
+  ): Promise<Changes> => {
+    const head = await this.#tipOf(`refs/heads/${branch}`);
+    return this.#diff(await this.#tipOf(commit), head);
+  };
+
+  /** The changes from the commit `from` to the commit `head`. */
+  async #diff(from: string, head: string): Promise<Changes> {
     // Both diffs list the same files in the same order, so each count pairs
     // with its file's patch by index. The patch's prefixes are git's
     // defaults, whatever diff.noprefix and diff.mnemonicPrefix say.
@@ -187,7 +200,7 @@ export class HostGit implements Git {
         changedFile(count, patches[index] ?? ""),
       ),
     };
-  };
+  }
 
   /**
    * The tree of a merge of two commits, or the files that conflict, made
