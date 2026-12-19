@@ -59,6 +59,18 @@ test("drops an id, a lens and any other key the agent adds", () => {
   });
 });
 
+test("reads evidence quoted from the feature's description", () => {
+  const evidence = {
+    source: "feature description",
+    quote: "Keep count of tokens.",
+  };
+
+  expect(parse({ findings: [{ ...injection, evidence }] })).toMatchObject({
+    kind: "ok",
+    value: { findings: [{ evidence }] },
+  });
+});
+
 test("reads lines given as a number", () => {
   expect(parse({ findings: [{ ...injection, lines: 12 }] })).toMatchObject({
     kind: "ok",

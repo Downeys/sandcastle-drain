@@ -60,7 +60,24 @@ function categoryText(category: Category): string {
 
 /** A finding's evidence, with where its quote is from. */
 function evidenceText({ source, quote }: Evidence): string {
-  const from = source === "acceptance criterion" ? `an ${source}` : source;
+  const from = sourceText(source);
   const ending = quote.endsWith("\n") ? "" : "\n";
   return `Its evidence, quoted from ${from}:\n\n<evidence>\n${quote}${ending}</evidence>`;
+}
+
+/** Where a finding's evidence is quoted from, after "quoted from". */
+function sourceText(source: Evidence["source"]): string {
+  switch (source) {
+    case "code":
+    case "check output":
+      return source;
+    case "acceptance criterion":
+      return "an acceptance criterion";
+    case "feature description":
+      return "the feature's description";
+    default:
+      throw new Error(
+        `An evidence source of an unknown kind: ${JSON.stringify(source satisfies never)}`,
+      );
+  }
 }

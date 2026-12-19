@@ -96,6 +96,20 @@ test.each<[Finding["category"], string]>([
   );
 });
 
+test("gives the feature's description as its source", () => {
+  expect(
+    findingsText([
+      {
+        ...INJECTION,
+        evidence: {
+          source: "feature description",
+          quote: "Keep count of tokens.",
+        },
+      },
+    ]),
+  ).toContain("Its evidence, quoted from the feature's description:");
+});
+
 test("gives check output as its source", () => {
   expect(
     findingsText([
