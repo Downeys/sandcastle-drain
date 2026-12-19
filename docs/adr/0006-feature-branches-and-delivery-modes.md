@@ -20,8 +20,11 @@ One pull request per feature reviews well.
   - The commit's subject is the one the implementer's result proposes, in the target repo's conventions, or the story's title if it proposes none. Its body is the implementer's summary ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
   - The commit's message ends with a `Drain-Story: <story id>` trailer. A later drain reads these trailers on the feature branch, to give each implementer the summaries of the stories drained before it.
   - A story whose feature branch moved, or was checked out, while it ran needs a human. Its work stays on its story branch.
-  - The feature review's polish lands the same way, as one commit. Its subject is the one the polisher's result proposes, or a fixed subject that names the feature review ([ADR 0005](0005-finding-categories-and-triage.md)).
-- **Needs human.** A story that needs a human keeps its branch. When a person sets the story back to ready, the next drain starts it fresh and keeps the old branch as `<branch>-attempt-<n>`.
+  - The feature review works on its own branch, `feature-review/<slug>`, cut from the feature branch. Its polish lands the same way, as one commit, when its fix loop ends green and the polish changed something ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
+    - Its subject is the one the polisher's result proposes, or `Polish the feature review's findings` if it proposes none ([ADR 0005](0005-finding-categories-and-triage.md)).
+    - Its body lists each finding the polisher fixed, `- <summary>` on one line each, and is left out when it fixed none.
+    - Its message ends with a `Drain-Feature-Review: <slug>` trailer, which names no story, so a later drain doesn't count it among the drained stories.
+- **Needs human.** A story that needs a human keeps its branch. When a person sets the story back to ready, the next drain starts it fresh and keeps the old branch as `<branch>-attempt-<n>`. A later drain's feature review keeps an earlier one's branch the same way.
 - **Delivery modes.** The delivery mode decides how the feature reaches people:
   - `branch`: drain leaves the feature branch in the local repo and pushes nothing.
   - `pr` (the default): drain pushes the feature branch and opens a draft pull request after the first drained story. It rewrites the description after every story, and marks the pull request ready after the feature review. drain never merges it.

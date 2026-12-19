@@ -69,6 +69,7 @@ Things the walking skeleton's stories leave to this stage:
 - Story 05: sandcastle doesn't stop the agent's process after an idle timeout. drain's Docker provider must stop it before the clean-up of the run that brings the commits back.
 - Story 05: when its `git am` fails, sandcastle prints a recovery message to stderr with its own instructions, which don't fit drain. Decide what a real drain shows instead.
 - Story 12: the lens copies go in the folder that holds the story's clone, beside it. drain's Docker provider must keep that folder writable.
+- Story 15: the feature review's sandbox id is `_feature-review`. A Docker provider that builds a container or other name from it must accept a leading `_`.
 
 Decide how signing works with sandcastle's sync. `git am` honours `commit.gpgSign`, so for a user who signs, every commit sandcastle brings back is signed on the host, and a key with a passphrase could ask for it in the middle of a drain.
 

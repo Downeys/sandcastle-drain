@@ -1,6 +1,6 @@
 ---
 title: Review the whole feature once
-status: ready
+status: drained
 dependencies: [polish]
 ---
 

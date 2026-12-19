@@ -103,11 +103,11 @@ One review perspective, such as completeness, conventions, security or UI/UX, ap
 _Avoid_: reviewer, critic, auditor
 
 **Lens copy**:
-A lens's own throwaway copy of its story's code in the sandbox. Nothing the lens does there reaches the story.
+A lens's own throwaway copy of its story's code in the sandbox, or of the feature's in the feature review. Nothing the lens does there reaches the branch it reviews.
 _Avoid_: lens worktree, lens clone
 
 **Polisher**:
-The agent that resolves the findings routed to it, within the story's changes.
+The agent that resolves the findings routed to it, within the story's changes, or the feature's in the feature review.
 _Avoid_: refactorer, cleanup agent
 
 **Agent call**:
@@ -191,7 +191,7 @@ One problem a lens reports, with its evidence.
 _Avoid_: issue, comment, nit, blocker
 
 **Evidence**:
-What a finding cites to prove it: quoted code, check output, or an acceptance criterion.
+What a finding cites to prove it: quoted code, check output, an acceptance criterion, or the feature's description.
 _Avoid_: proof, justification
 
 **Category**:
@@ -228,8 +228,12 @@ _Avoid_: epic branch, integration branch
 The branch a story run works on, cut from the feature branch.
 _Avoid_: work branch, topic branch
 
+**Feature review branch**:
+The branch the feature review works on, cut from the feature branch.
+_Avoid_: review branch
+
 **Squash commit**:
-The one commit in which a drained story's work lands on its feature branch. drain makes it on the host, and its message names the story.
+The one commit in which a drained story's work, or the feature review's polish, lands on its feature branch. drain makes it on the host, and its message names the story, or the feature review.
 _Avoid_: landing commit, merge commit
 
 **Delivery mode**:
