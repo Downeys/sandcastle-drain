@@ -271,6 +271,70 @@ test("says when an agent call isn't in the ledger, and why", async () => {
 /** The fixer's step settings when the config sets none. */
 const FIXER: StepSettings = { ...SETTINGS, effort: "high" };
 
+test("prefixes a feature review's events with `feature review: `", async () => {
+  const stdout = await stdoutOf([
+    { kind: "setup-ended", story: null, run: SETUP_PASSES },
+    { kind: "check-run-ended", story: null, run: FIXED_FAILS },
+    {
+      kind: "step-started",
+      story: null,
+      step: "polisher",
+      settings: SETTINGS,
+    },
+    {
+      kind: "result-retry-started",
+      story: null,
+      step: "polisher",
+      retry: 1,
+      retries: 2,
+      problem: { kind: "missing" },
+    },
+    {
+      kind: "agent-call-ended",
+      story: null,
+      step: "polisher",
+      settings: SETTINGS,
+      call: {
+        outcome: { kind: "failed", reason: "claude-code exited with code 1" },
+        startedAt: "2026-12-14T10:40:00.000Z",
+        durationMs: 2_000,
+        compactions: 0,
+        transcript: "_feature-review/9-polisher.transcript.jsonl",
+      },
+    },
+    {
+      kind: "ledger-not-written",
+      story: null,
+      about: { kind: "agent-call", step: "polisher" },
+      reason: "ENOSPC: no space left on device",
+    },
+    {
+      kind: "step-ended",
+      story: null,
+      step: "polisher",
+      call: { kind: "failed", reason: "claude-code exited with code 1" },
+    },
+    {
+      kind: "review-round-ended",
+      story: null,
+      round: 1,
+      triage: { polisher: [], deferred: [], dropped: [] },
+      reopened: [],
+    },
+  ]);
+
+  expect(stdout.slice(0, 8)).toEqual([
+    "feature review: setup passed, 3.1 s",
+    "feature review: full check fixed failed (exit 1), 0.4 s",
+    "feature review: polisher started (claude-opus-5-5, effort xhigh)",
+    "feature review: polisher returned no valid result, retry 1 of 2",
+    "feature review: polisher's agent call: 2.0 s, tokens unknown",
+    "feature review: an agent call of the polisher isn't in the ledger: ENOSPC: no space left on device",
+    "feature review: polisher failed",
+    "feature review: review round 1: 0 findings for the polisher, 0 deferred, 0 dropped",
+  ]);
+});
+
 /** The full check `fixed`'s run, which took 0.4 s and failed with exit 1. */
 const FIXED_FAILS: Extract<
   DrainFeatureEvent,
@@ -462,12 +526,12 @@ test.each<[string, DrainFeatureEvent, string]>([
     "the feature review's round, as it starts, without UI/UX",
     {
       kind: "review-round-started",
-      story: LEDGER,
+      story: null,
       round: 1,
       lenses: ["completeness", "conventions", "security"],
       notApplicable: [{ lens: "ui-ux", because: "not-in-feature-review" }],
     },
-    "ledger: review round 1: completeness, conventions and security (ui-ux isn't part of the feature review)",
+    "feature review: review round 1: completeness, conventions and security (ui-ux isn't part of the feature review)",
   ],
   [
     "a review round, as it starts, with every lens",

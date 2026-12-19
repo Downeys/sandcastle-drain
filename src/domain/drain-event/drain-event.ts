@@ -21,6 +21,9 @@ import type { StoryHeading } from "./types/story-heading.ts";
  * What happened in a drain, as it happens (ADR 0002). Subscribers such as the
  * progress display get each event as plain data, and the drain doesn't wait
  * on them.
+ *
+ * An event of a step, a setup or check run, or a review round names the
+ * story whose run it's in, or has `null` for the feature review's.
  */
 export type DrainEvent =
   | {
@@ -65,18 +68,18 @@ export type DrainEvent =
   | {
       /** The target repo's setup ran in the story's sandbox. */
       readonly kind: "setup-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly run: SetupRun;
     }
   | {
       /** One check run (GLOSSARY.md) in the story's sandbox ended. */
       readonly kind: "check-run-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly run: CheckRun;
     }
   | {
       readonly kind: "step-started";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: Step;
       /** What every agent call of the step runs with. */
       readonly settings: StepSettings;
@@ -89,7 +92,7 @@ export type DrainEvent =
   | {
       /** A result retry (GLOSSARY.md) of the step's starts. */
       readonly kind: "result-retry-started";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: Step;
       /** Which of the step's retries this is, counting from 1. */
       readonly retry: number;
@@ -104,7 +107,7 @@ export type DrainEvent =
        * what it took (ADR 0008).
        */
       readonly kind: "agent-call-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: "implementer";
       /** What the call ran with. */
       readonly settings: StepSettings;
@@ -113,7 +116,7 @@ export type DrainEvent =
   | {
       /** As the implementer's, for one of the fixer's agent calls. */
       readonly kind: "agent-call-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: "fixer";
       readonly settings: StepSettings;
       readonly call: AgentCall<null>;
@@ -121,7 +124,7 @@ export type DrainEvent =
   | {
       /** As the implementer's, for one of a lens's agent calls. */
       readonly kind: "agent-call-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: Lens;
       readonly settings: StepSettings;
       readonly call: AgentCall<LensResult>;
@@ -129,7 +132,7 @@ export type DrainEvent =
   | {
       /** As the implementer's, for one of the polisher's agent calls. */
       readonly kind: "agent-call-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: "polisher";
       readonly settings: StepSettings;
       readonly call: AgentCall<PolisherResult>;
@@ -137,7 +140,7 @@ export type DrainEvent =
   | {
       /** The ledger didn't take a line, and the drain carries on. */
       readonly kind: "ledger-not-written";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       /** What the line was about: a step's agent call, or a check's run. */
       readonly about:
         | { readonly kind: "agent-call"; readonly step: Step }
@@ -146,7 +149,7 @@ export type DrainEvent =
     }
   | {
       readonly kind: "step-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: "implementer";
       /** The step's last agent call, with the commits of all its calls. */
       readonly call: AgentCallOutcome<ImplementerResult>;
@@ -154,21 +157,21 @@ export type DrainEvent =
   | {
       /** As the implementer's, for one of the fixer's agent calls. */
       readonly kind: "step-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: "fixer";
       readonly call: AgentCallOutcome<null>;
     }
   | {
       /** As the implementer's, for a lens's step, after its result retries. */
       readonly kind: "step-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: Lens;
       readonly call: AgentCallOutcome<LensResult>;
     }
   | {
       /** As the implementer's, for the polisher's step. */
       readonly kind: "step-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly step: "polisher";
       readonly call: AgentCallOutcome<PolisherResult>;
     }
@@ -178,7 +181,7 @@ export type DrainEvent =
        * story, about to start together.
        */
       readonly kind: "review-round-started";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       /** Which round this is, counting from 1. */
       readonly round: number;
       /** The lenses that review the story, in the config's order. */
@@ -189,7 +192,7 @@ export type DrainEvent =
   | {
       /** Every lens of the review round settled, and triage routed their findings. */
       readonly kind: "review-round-ended";
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly round: number;
       /** Where triage routed the round's new findings. */
       readonly triage: Triage;
