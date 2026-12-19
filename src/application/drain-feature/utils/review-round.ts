@@ -30,9 +30,10 @@ type LensStep = {
  * waits for every lens to settle, then removes the copies, triages the
  * findings, and saves the round as one step.
  *
- * The story needs a human when no lens copies can be added, when any lens
- * has a problem, or, until drain has a polisher, when triage routes any
- * finding to the polisher. A round with no lens that applies reviews nothing.
+ * The story needs a human when no lens copies can be added, or when any lens
+ * has a problem. A round that routes findings to the polisher gives them
+ * back, with the round, to be polished. A round with no lens that applies
+ * reviews nothing.
  *
  * A lens that throws stops the round once every other lens has settled: the
  * copies are removed, and the first error is thrown again.
@@ -58,6 +59,13 @@ export async function reviewRound(
   },
 ): Promise<
   | { readonly kind: "reviewed" }
+  | {
+      readonly kind: "polish";
+      /** The round that routed them. */
+      readonly round: number;
+      /** The findings that triage routed to the polisher, in its order. */
+      readonly findings: readonly Finding[];
+    }
   | { readonly kind: "needs-human"; readonly reason: string }
 > {
   const heading: StoryHeading = { id: story.id, title: story.title };
@@ -170,24 +178,10 @@ export async function reviewRound(
     case "needs-human":
       return next;
     case "polish":
-      return { kind: "needs-human", reason: polishReason(next.findings) };
+      return { kind: "polish", round, findings: next.findings };
     default:
       throw new Error(
         `A review round's next move of an unknown kind: ${JSON.stringify(next satisfies never)}`,
       );
   }
-}
-
-/**
- * Why a story whose review round routed findings to the polisher needs a
- * human, until drain can run the polisher: each finding by its id and
- * category.
- */
-function polishReason(findings: readonly Finding[]): string {
-  const each = findings.map(({ id, category }) => `${id} (${category})`);
-  const last = each.pop() ?? "";
-  const named = each.length === 0 ? last : `${each.join(", ")} and ${last}`;
-  const count =
-    findings.length === 1 ? "1 finding" : `${findings.length} findings`;
-  return `its review round routed ${count} to the polisher, which drain can't run yet: ${named}`;
 }

@@ -15,6 +15,7 @@ import type { Config } from "../../domain/config/config.ts";
 import type { StoryHeading } from "../../domain/drain-event/types/story-heading.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
+import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
 import type { ConfigSource } from "../contracts/config-source/config-source.ts";
 import type { Git } from "../contracts/git/git.ts";
 import type { Ledger } from "../contracts/ledger/ledger.ts";
@@ -28,6 +29,7 @@ import { RESULT_RETRIES } from "./constants/result-retries.ts";
 import type { StoryRunState } from "./types/story-run-state.ts";
 import { fixLoop } from "./utils/fix-loop.ts";
 import { ledgerSubscriber } from "./utils/ledger-subscriber.ts";
+import { polish } from "./utils/polish.ts";
 import { reviewRound } from "./utils/review-round.ts";
 import { withResultRetries } from "./utils/with-result-retries.ts";
 
@@ -468,26 +470,16 @@ async function runStory(
     });
     outcome = afterImplementer(call);
     if (outcome.kind === "drained") {
-      const loop = await fixLoop(sandbox, {
+      const after = await fixReviewAndPolish(sandbox, {
         story,
-        fullChecks: config.checks.full,
-        settings: config.steps.fixer,
+        storyBranch,
+        featureBranch,
+        config,
+        git,
         state,
         onEvent,
       });
-      if (loop.kind === "needs-human") {
-        outcome = needsHuman(loop.reason);
-      } else {
-        const review = await reviewRound(sandbox, {
-          story,
-          changes: await git.changes(storyBranch, featureBranch),
-          latest: loop.latest,
-          config,
-          state,
-          onEvent,
-        });
-        if (review.kind === "needs-human") outcome = needsHuman(review.reason);
-      }
+      if (after.kind === "needs-human") outcome = needsHuman(after.reason);
     }
   } finally {
     // Also when a step throws: the error stops the drain.
@@ -517,6 +509,82 @@ async function runStory(
         `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
       );
   }
+}
+
+/**
+ * A story's steps after an implementer that's done (ADR 0004): the fix loop,
+ * then a review round, and when the round routes findings to the polisher,
+ * the polish and a fresh fix loop, with its own fixer runs and session.
+ * Gives back `green` once the full checks pass after the last step, or why
+ * the story needs a human.
+ */
+async function fixReviewAndPolish(
+  sandbox: StorySandbox,
+  {
+    story,
+    storyBranch,
+    featureBranch,
+    config,
+    git,
+    state,
+    onEvent,
+  }: {
+    readonly story: Story;
+    readonly storyBranch: string;
+    readonly featureBranch: string;
+    readonly config: Config;
+    readonly git: Git;
+    readonly state: StoryRunState;
+    readonly onEvent: (event: DrainFeatureEvent) => void;
+  },
+): Promise<
+  | { readonly kind: "green" }
+  | { readonly kind: "needs-human"; readonly reason: string }
+> {
+  const loop = {
+    story,
+    fullChecks: config.checks.full,
+    settings: config.steps.fixer,
+    state,
+    onEvent,
+  };
+  const fixed = await fixLoop(sandbox, loop);
+  if (fixed.kind === "needs-human") return fixed;
+  // Lenses can't change the story, so the polisher gets the changes they
+  // reviewed.
+  const changes = await git.changes(storyBranch, featureBranch);
+  const review = await reviewRound(sandbox, {
+    story,
+    changes,
+    latest: fixed.latest,
+    config,
+    state,
+    onEvent,
+  });
+  switch (review.kind) {
+    case "reviewed":
+      return { kind: "green" };
+    case "needs-human":
+      return review;
+    case "polish":
+      break;
+    default:
+      throw new Error(
+        `A review round's end of an unknown kind: ${JSON.stringify(review satisfies never)}`,
+      );
+  }
+  const polished = await polish(sandbox, {
+    story,
+    findings: review.findings,
+    round: review.round,
+    changes,
+    config,
+    state,
+    onEvent,
+  });
+  if (polished.kind === "needs-human") return polished;
+  const refixed = await fixLoop(sandbox, loop);
+  return refixed.kind === "green" ? { kind: "green" } : refixed;
 }
 
 /**
