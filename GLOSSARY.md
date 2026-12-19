@@ -206,6 +206,10 @@ _Avoid_: filtering, grading
 A finding left for a person to decide on.
 _Avoid_: follow-up, tech debt, backlog item
 
+**Declined finding**:
+A finding routed to the polisher that it declined to fix, with its reason, left for a person to decide on.
+_Avoid_: rejected finding, won't-fix
+
 **Disposition**:
 The polisher's answer to a finding routed to it: fixed, or declined with a reason.
 _Avoid_: resolution, status
