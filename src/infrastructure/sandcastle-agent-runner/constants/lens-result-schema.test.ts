@@ -91,21 +91,24 @@ test.each([
   });
 });
 
-test("reads the example result in the lens's prompt", async () => {
-  const prompt = await readFile(
-    path.join(import.meta.dirname, "..", "prompts", "lens.md"),
-    "utf8",
-  );
-  const examples = [
-    ...prompt.matchAll(/<lens-result>[\s\S]*?<\/lens-result>/g),
-  ].map(([example]) => example);
+test.each(["lens", "feature-review-lens"])(
+  "reads the example result in the %s prompt",
+  async (template) => {
+    const prompt = await readFile(
+      path.join(import.meta.dirname, "..", "prompts", `${template}.md`),
+      "utf8",
+    );
+    const examples = [
+      ...prompt.matchAll(/<lens-result>[\s\S]*?<\/lens-result>/g),
+    ].map(([example]) => example);
 
-  const results = examples.map((example) => parse(example));
+    const results = examples.map((example) => parse(example));
 
-  expect(results).toMatchObject([
-    { kind: "ok", value: { findings: [{ category: "defect" }] } },
-  ]);
-});
+    expect(results).toMatchObject([
+      { kind: "ok", value: { findings: [{ category: "defect" }] } },
+    ]);
+  },
+);
 
 /** Reads a lens's result, given as a JSON value or as its reply. */
 function parse(result: unknown) {

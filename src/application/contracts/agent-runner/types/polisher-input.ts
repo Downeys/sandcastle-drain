@@ -1,15 +1,19 @@
 import type { Changes } from "../../../../domain/changes/changes.ts";
 import type { Check } from "../../../../domain/check/check.ts";
 import type { Finding } from "../../../../domain/finding/finding.ts";
-import type { Story } from "../../../../domain/story/story.ts";
+import type { StoryOrFeature } from "./story-or-feature.ts";
 
-/** What the polisher is told about the findings it resolves (ADR 0005). */
-export type PolisherInput = {
-  /** The story whose work is on the story branch. */
-  readonly story: Story;
+/**
+ * What the polisher is told about the findings it resolves, for a story or
+ * the feature review (ADR 0005).
+ */
+export type PolisherInput = StoryOrFeature & {
   /** The findings that triage routed to the polisher, in triage's order. */
   readonly findings: readonly Finding[];
-  /** The story branch's changes that the lenses reviewed. */
+  /**
+   * The story's changes since it left the feature branch, or the feature's
+   * since it left main: the bounds of its work.
+   */
   readonly changes: Changes;
   /** The target repo's fast checks, to run while it works, in order. */
   readonly fastChecks: readonly Check[];

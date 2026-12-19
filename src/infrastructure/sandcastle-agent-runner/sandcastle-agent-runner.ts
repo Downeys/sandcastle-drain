@@ -65,7 +65,7 @@ const POLISHER_TAG = "polisher-result";
 /** The tag of the block that holds a lens's structured result. */
 const LENS_TAG = "lens-result";
 
-/** How many of the paths that a lens left in the story's clone a reason names. */
+/** How many of the paths that a lens left in the sandbox's clone a reason names. */
 const PATHS_NAMED = 3;
 
 /**
@@ -92,14 +92,17 @@ const SYNC_ERRORS = ["SyncError", "SyncOutPathError"];
 /** How many characters of a tree's id a reason gives. */
 const SHORT_ID = 7;
 
-/** A story's open sandbox, and what the runner keeps about it. */
+/**
+ * A story's open sandbox, or the feature review's, and what the runner keeps
+ * about it.
+ */
 type OpenSandbox = {
   readonly sandbox: Sandbox;
   /** The target repo. */
   readonly root: string;
-  /** The story's id. */
+  /** The sandbox's id: the story's, or the feature review's. */
   readonly story: string;
-  /** The story branch. */
+  /** The branch it opened on: the story branch, or the feature review's. */
   readonly branch: string;
   /** The commit at `HEAD` in the sandbox when it opened. */
   readonly openingHead: string;
@@ -158,7 +161,9 @@ type CallEnd =
 /**
  * Runs a story's agents through sandcastle (ADR 0001), each story in a
  * sandbox of its own, which sandcastle opens on a host worktree of the story
- * branch in the target repo's `.sandcastle/worktrees/`.
+ * branch in the target repo's `.sandcastle/worktrees/`. The feature review's
+ * sandbox opens on its own branch in the same way: nothing here depends on
+ * whose sandbox it is but the prompts, which follow what each agent is told.
  */
 export class SandcastleAgentRunner implements AgentRunner {
   readonly #root: string;
@@ -176,8 +181,9 @@ export class SandcastleAgentRunner implements AgentRunner {
     readonly root: string;
     readonly sandboxProvider: SandboxProviderFactory;
     /**
-     * The drain's folder, which holds a folder for each story run's
-     * transcripts and patches. It's made when one is first written.
+     * The drain's folder, which holds a folder for each sandbox's
+     * transcripts and patches, named for its id. It's made when one is first
+     * written.
      */
     readonly logs: string;
     /** The clock that times each agent call. */

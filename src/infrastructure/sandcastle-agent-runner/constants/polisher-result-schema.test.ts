@@ -69,6 +69,34 @@ test("refuses a result with no dispositions", () => {
   expect(parse({})).toMatchObject({ kind: "fails-schema" });
 });
 
+test("reads the example result, with its subject, in the feature review's polisher's prompt", async () => {
+  const prompt = await readFile(
+    path.join(
+      import.meta.dirname,
+      "..",
+      "prompts",
+      "feature-review-polisher.md",
+    ),
+    "utf8",
+  );
+  const examples = [
+    ...prompt.matchAll(/<polisher-result>[\s\S]*?<\/polisher-result>/g),
+  ].map(([example]) => example);
+
+  const results = examples.map((example) => parse(example));
+
+  const subject: unknown = expect.any(String);
+  expect(results).toMatchObject([
+    {
+      kind: "ok",
+      value: {
+        dispositions: [{ outcome: "fixed" }, { outcome: "declined" }],
+        subject,
+      },
+    },
+  ]);
+});
+
 test("reads the example result in the polisher's prompt", async () => {
   const prompt = await readFile(
     path.join(import.meta.dirname, "..", "prompts", "polisher.md"),
