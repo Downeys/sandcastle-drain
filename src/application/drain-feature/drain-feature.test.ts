@@ -26,6 +26,7 @@ import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
 import { FakeLedger } from "../contracts/ledger/fakes/fake-ledger.ts";
 import { FakeStoryRunRepository } from "../contracts/story-run-repository/fakes/fake-story-run-repository.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
+import { FEATURE_REVIEW_SANDBOX } from "./constants/feature-review-sandbox.ts";
 import { drainFeature } from "./drain-feature.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 
@@ -235,7 +236,7 @@ test("runs the implementer's agent call, and each of its result retries, with th
   const config = configWith({
     steps: { ...DEFAULT_STEPS, implementer: settings },
   });
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       kind: "opens",
       implementer: noResult({ kind: "missing" }),
@@ -396,7 +397,7 @@ test("names main when there's no main to merge into the feature branch", async (
 test("cuts each ready story's branch from the feature branch's tip, after the stories drained before it, and opens its sandbox on it, in drain order", async () => {
   const git = new FakeGit();
   const tip = git.commit("feature/accounting", { "ledger.txt": "1\n" });
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call.")),
     report: opens(done("Summed up a drain.")),
   });
@@ -427,7 +428,7 @@ test("cuts each ready story's branch from the feature branch's tip, after the st
 test("lands a drained story on the feature branch as one squash commit, and nothing of a story that needs a human", async () => {
   const git = new FakeGit();
   const main = git.tipOf("main");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(
       done("Recorded every agent call.", "feat(ledger): record calls"),
     ),
@@ -456,7 +457,7 @@ test("lands a drained story on the feature branch as one squash commit, and noth
 test("a story whose sandbox ended out of step with the host needs a human, and lands nothing", async () => {
   const git = new FakeGit();
   const tip = git.tipOf("main");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens({
       kind: "out-of-step",
       reason:
@@ -483,7 +484,7 @@ test("a story whose sandbox ended out of step with the host needs a human, and l
 test("a story whose feature branch moved while it ran needs a human, and lands nothing", async () => {
   const git = new FakeGit();
   let moved: string | undefined;
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call."), () => {
       moved = git.commit("feature/accounting", { "hotfix.txt": "1\n" });
     }),
@@ -506,7 +507,7 @@ test("a story whose feature branch moved while it ran needs a human, and lands n
 
 test("a story whose feature branch was checked out while it ran needs a human, who learns where", async () => {
   const git = new FakeGit();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call."), () => {
       git.checkOut("feature/accounting", "/work/accounting");
     }),
@@ -532,7 +533,7 @@ test("a story whose implementer's agent call ended early needs a human, who lear
   const ledger = story(1, "ledger", "ready");
   const report = story(2, "report", "ready", ["ledger"]);
   const tracker = new FakeTracker([feature([ledger, report])]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens({ kind: "ended-early", terminalReason: "max_turns" }),
   });
 
@@ -556,7 +557,7 @@ test("a story whose implementer's agent call ended early needs a human, who lear
 });
 
 test("drains a story whose implementer is done, and carries on past one that needs a human", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(asks("Which currency should totals use?")),
     report: opens(done("Summed up a drain.")),
   });
@@ -595,7 +596,7 @@ test("sets a story in progress before its story run starts, then to how it ended
   const ledger = story(1, "ledger", "ready");
   const report = story(2, "report", "ready");
   const tracker = new FakeTracker([feature([ledger, report])]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call.")),
     report: opens(asks("Which currency should totals use?")),
   });
@@ -628,7 +629,7 @@ test("skips a story that depends on one that needs a human in this drain, leaves
   const total = story(2, "total", "ready", ["ledger"]);
   const budget = story(3, "budget", "ready");
   const tracker = new FakeTracker([feature([ledger, total, budget])]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(asks("Which currency should totals use?")),
     budget: opens(done("Set a budget per feature.")),
   });
@@ -676,7 +677,7 @@ test("skips a story that waits through a dependency skipped earlier in the drain
 
   const result = await drain({
     tracker: new FakeTracker([feature([ledger, report, total])]),
-    agentRunner: new FakeAgentRunner({
+    agentRunner: runnerFor({
       ledger: opens(asks("Which currency should totals use?")),
     }),
   });
@@ -704,7 +705,7 @@ test("skips every ready story already waiting when the drain starts, and still f
       total,
     ]),
   ]);
-  const agentRunner = new FakeAgentRunner({});
+  const agentRunner = runnerFor({});
   const events: DrainFeatureEvent[] = [];
 
   const result = await drain({ tracker, agentRunner }, (event) =>
@@ -742,7 +743,7 @@ test("skips a story whose status changed during the drain, and its dependents wa
       story(3, "total", "ready", ["report"]),
     ]),
   ]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call."), () => {
       tracker.setStatus(report.source, "draft");
     }),
@@ -777,7 +778,7 @@ test("skips a story whose status can't be written, and its dependents wait on it
       story(3, "total", "ready", ["report"]),
     ]),
   ]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call."), () => {
       tracker.remove(report.source);
     }),
@@ -811,7 +812,7 @@ test("says when a story's status wasn't set to how its run ended, and carries on
   const tracker = new FakeTracker([
     feature([ledger, story(2, "report", "ready", ["ledger"])]),
   ]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call."), () => {
       tracker.setStatus(ledger.source, "draft");
     }),
@@ -907,7 +908,7 @@ test("a story whose earlier story branch is checked out needs a human, who learn
 });
 
 test("a story whose sandbox doesn't open needs a human, who gets the reason", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       kind: "unavailable",
       reason: "story/accounting/ledger is checked out in another worktree",
@@ -937,7 +938,7 @@ test("tells each implementer its feature, its story, and the summaries of the st
     story(2, "budget", "ready"),
     story(3, "report", "ready"),
   ];
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call.")),
     budget: opens(asks("How large is a budget?")),
     report: opens(done("Summed up a drain.")),
@@ -1000,7 +1001,7 @@ test("tells each implementer the summaries of the stories drained in earlier dra
   await landEarlier(git, "ledger", "Recorded every agent call.");
   // A story that drained, then left the tracker, is named by its id.
   await landEarlier(git, "audit", "Kept an audit trail.");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     budget: opens(done("Set a budget per feature.")),
     report: opens(done("Summed up a drain.")),
   });
@@ -1033,7 +1034,7 @@ test("tells each implementer the summaries of the stories drained in earlier dra
 });
 
 test("runs the config's setup in a story's sandbox once, before its implementer, and reports how it went", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: { setup: { exitCode: 0, output: "added 12 packages\n" } },
@@ -1103,7 +1104,7 @@ test.each([
 ])(
   "a story whose setup fails needs a human, who gets its exit code and %s; its implementer never runs, its sandbox closes, and its story run has no step",
   async (_, output, reason) => {
-    const agentRunner = new FakeAgentRunner({
+    const agentRunner = runnerFor({
       ledger: {
         ...opens(done("Recorded every agent call.")),
         checks: { setup: { exitCode: 254, output } },
@@ -1131,7 +1132,7 @@ test.each([
 );
 
 test("runs no full check when the implementer isn't done", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(asks("Which file should the ledger go in?")),
   });
 
@@ -1175,7 +1176,7 @@ test("reviews a story whose full checks pass with each lens that applies, in the
   };
   const git = new FakeGit();
   const commits: { base?: string | undefined; head?: string } = {};
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(done("Recorded every agent call."), () => {
       commits.base = git.tipOf("feature/accounting");
       commits.head = git.commit("story/accounting/ledger", {
@@ -1270,7 +1271,7 @@ test.each([
   "reviews a story that changed $changed with the UI/UX lens only when a changed file matches one of the UI globs, and says which lenses don't apply",
   async ({ changed, lenses, notApplicable }) => {
     const git = new FakeGit();
-    const agentRunner = new FakeAgentRunner({
+    const agentRunner = runnerFor({
       ledger: opens(done("Recorded every agent call."), () => {
         git.commit("story/accounting/ledger", { [changed]: "1\n" });
       }),
@@ -1308,7 +1309,7 @@ test("drains a story whose lenses report only findings that triage defers or dro
   const performance = finding("conventions", 1, "performance");
   const unproven = finding("conventions", 2, "convention", { proven: false });
   const accessibility = finding("security", 1, "accessibility");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), () => {
         head = git.commit("story/accounting/ledger", {
@@ -1372,7 +1373,7 @@ test.each<[Category, string]>([
   async (category, file) => {
     const git = new FakeGit();
     const routed = finding("security", 1, category, { file });
-    const agentRunner = new FakeAgentRunner({
+    const agentRunner = runnerFor({
       ledger: {
         ...opens(done("Recorded every agent call."), commitsEach(git)),
         lenses: { security: [found(routed)] },
@@ -1419,7 +1420,7 @@ test("tells the polisher the findings routed to it, in the config's order of the
   const gap = finding("completeness", 1, "acceptance gap");
   const injection = finding("security", 1, "security");
   const defect = finding("security", 2, "defect");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       lenses: {
@@ -1457,7 +1458,7 @@ test("tells the polisher the findings routed to it, in the config's order of the
 
 test("a story whose full checks fail after its polish, and fail the same way after the fixer, needs a human, and lands nothing", async () => {
   const git = new FakeGit();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       checks: {
@@ -1501,7 +1502,7 @@ test("a story whose full checks fail after its polish, and fail the same way aft
 
 test("starts a fresh fix loop after the polish: a new fixer session, with its own 5 runs, and its full checks' rounds from 0", async () => {
   const storyRuns = new FakeStoryRunRepository();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: {
@@ -1618,7 +1619,7 @@ test.each<{
   "a story whose polisher $name needs a human, runs no check after it, and lands nothing",
   async ({ calls, reason }) => {
     const git = new FakeGit();
-    const agentRunner = new FakeAgentRunner({
+    const agentRunner = runnerFor({
       ledger: {
         ...opens(done("Recorded every agent call."), commitsEach(git)),
         lenses: { security: [found(DEFECT)] },
@@ -1646,7 +1647,7 @@ test("retries the polisher's missing result in its session, with the routed find
     ...polisherNoResult(),
     commits: 1,
   };
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lenses: { security: [found(DEFECT)] },
@@ -1683,7 +1684,7 @@ test("saves the polisher's step with its declined findings and the session of it
   const storyRuns = new FakeStoryRunRepository();
   const declined = finding("conventions", 1, "convention");
   const call = polished([declinedIt(declined), fixedIt(DEFECT)]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lenses: { conventions: [found(declined)], security: [found(DEFECT)] },
@@ -1713,7 +1714,7 @@ test("saves the polisher's step with its declined findings and the session of it
 test("saves the declined findings of a polisher whose story needs a human", async () => {
   const storyRuns = new FakeStoryRunRepository();
   const declined = finding("conventions", 1, "convention");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lenses: { conventions: [found(declined)], security: [found(DEFECT)] },
@@ -1741,7 +1742,7 @@ test("saves the declined findings of a polisher whose story needs a human", asyn
 test("reports the polisher's step as it starts and ends, and each of its agent calls, with its step settings, and records a line in the ledger for each", async () => {
   const ledger = new FakeLedger();
   const call = polished([fixedIt(DEFECT)]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lenses: { security: [found(DEFECT)] },
@@ -1797,7 +1798,7 @@ test("re-reviews what the polish changed, each lens in a new agent call told its
   const gap = finding("completeness", 1, "acceptance gap");
   const suggestion = finding("completeness", 2, "suggestion");
   const injection = finding("security", 1, "security");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       lenses: {
@@ -1873,7 +1874,7 @@ test("re-reviews what the polish changed, each lens in a new agent call told its
 test("re-runs conventions, security and each lens the polisher got a finding of, and leaves out every other lens of the config, UI/UX included", async () => {
   const git = new FakeGit();
   const gap = finding("completeness", 1, "acceptance gap");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), (step) => {
         if (step === "implementer") {
@@ -1921,7 +1922,7 @@ test("drains a story whose re-review sends the polisher nothing, after one polis
   const storyRuns = new FakeStoryRunRepository();
   const unproven = finding("security", 2, "defect", { proven: false });
   const slow = finding("conventions", 1, "performance");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       lenses: {
@@ -1953,7 +1954,7 @@ test("drains a story whose re-review sends the polisher nothing, after one polis
 test("re-reviews a story at most twice: the third round's findings are polished and checked, but not reviewed again", async () => {
   const git = new FakeGit();
   const defects = [1, 2, 3].map((n) => finding("security", n, "defect"));
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       lenses: { security: defects.map((defect) => found(defect)) },
@@ -1995,7 +1996,7 @@ test("re-reviews a story at most twice: the third round's findings are polished 
 test("runs no re-review when nothing changed since the previous round: the polisher declined everything, with no commit, and the fix loop changed nothing", async () => {
   const git = new FakeGit();
   const storyRuns = new FakeStoryRunRepository();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), (step) => {
         if (step === "implementer") {
@@ -2027,7 +2028,7 @@ test("reopens a finding the polisher said it fixed that its lens reports unresol
   const git = new FakeGit();
   const storyRuns = new FakeStoryRunRepository();
   const naming = finding("conventions", 1, "convention");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       lenses: {
@@ -2071,7 +2072,7 @@ test("reopens a finding the polisher said it fixed that its lens reports unresol
 
 test("numbers a lens's findings in each re-review on from every finding it returned in earlier rounds, triaged anywhere, but not its reopened ones", async () => {
   const git = new FakeGit();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       lenses: {
@@ -2119,7 +2120,7 @@ test("in a re-review, tells the polisher the story's whole changes, and routes i
   const storyRuns = new FakeStoryRunRepository();
   // ledger.txt changed in the implementer's commit, before round 2.
   const design = finding("security", 2, "design", { file: "ledger.txt" });
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       lenses: { security: [found(DEFECT), found(design)] },
@@ -2158,7 +2159,7 @@ test("saves each step of a re-reviewed story in order, each review round with th
   const storyRuns = new FakeStoryRunRepository();
   const tips: string[] = [];
   const commits = commitsEach(git);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), () => {
         commits();
@@ -2196,7 +2197,7 @@ test("saves each step of a re-reviewed story in order, each review round with th
 
 test("a story whose lens has a problem in a re-review needs a human, and lands nothing", async () => {
   const git = new FakeGit();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call."), commitsEach(git)),
       lenses: {
@@ -2262,7 +2263,7 @@ test.each<{
   "a story whose security lens $name needs a human once every other lens has settled, with its lens copies removed and its sandbox closed",
   async ({ calls, reason }) => {
     const settles = Promise.withResolvers<void>();
-    const agentRunner = new FakeAgentRunner({
+    const agentRunner = runnerFor({
       ledger: {
         ...opens(done("Recorded every agent call.")),
         lenses: {
@@ -2307,7 +2308,7 @@ test.each<{
 );
 
 test("a story whose two lenses have problems needs a human for both, named in the config's order", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lenses: {
@@ -2335,7 +2336,7 @@ test("a story whose two lenses have problems needs a human for both, named in th
 });
 
 test("retries a lens's missing result in its session, in its lens copy, with the lens's step settings, and reports each retry as it starts", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lenses: { security: [lensNoResult(), found()] },
@@ -2386,7 +2387,7 @@ test("retries a lens's missing result in its session, in its lens copy, with the
 test("removes a story's lens copies once every other lens has settled when a lens throws, then stops the drain with the error, with its sandbox closed", async () => {
   const error = new Error("The sandbox's disk is full.");
   const settles = Promise.withResolvers<void>();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lenses: {
@@ -2423,7 +2424,7 @@ test("removes a story's lens copies once every other lens has settled when a len
 
 test("a story whose lens copies can't be added needs a human, who learns why, and no lens runs", async () => {
   const storyRuns = new FakeStoryRunRepository();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lensCopies: {
@@ -2474,7 +2475,7 @@ test("drains a story that no lens reviews, with no review round, when the config
 
 test("starts each lens's step in the config's order before any lens runs, reports each agent call as it ends, and ends each step in the config's order once all have settled", async () => {
   const settles = Promise.withResolvers<void>();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       lenses: { completeness: [{ call: found(), until: settles.promise }] },
@@ -2542,7 +2543,7 @@ test("records a line in the ledger for each lens's agent call, with the lens's s
 });
 
 test("runs no review round for a story whose fix loop needs a human", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: {
@@ -2577,7 +2578,7 @@ test("runs the fixer with its step settings when a full check fails, telling it 
     compactAt: 150_000,
   };
   const git = new FakeGit();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: {
@@ -2635,7 +2636,7 @@ test("runs the fixer with its step settings when a full check fails, telling it 
 });
 
 test("resumes the previous fixer call's session in each later round, telling it the runs that fail now", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: {
@@ -2680,7 +2681,7 @@ test("resumes the previous fixer call's session in each later round, telling it 
 });
 
 test("runs a fresh fixer call after one that reported no session", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: {
@@ -2703,7 +2704,7 @@ test("runs a fresh fixer call after one that reported no session", async () => {
 
 test("a story whose full checks fail the same way after a fixer call needs a human, who learns which checks, and lands nothing", async () => {
   const git = new FakeGit();
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: {
@@ -2742,7 +2743,7 @@ test("a story whose full checks fail the same way after a fixer call needs a hum
 });
 
 test("a story whose full checks still fail after the fixer's 5 runs needs a human, after 6 rounds of checks", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: {
@@ -2796,7 +2797,7 @@ test.each<[string, AgentCallOutcome<null>, string]>([
   "a story whose fixer's agent call %s needs a human, who learns why, and no check runs after it",
   async (_, outcome, reason) => {
     const git = new FakeGit();
-    const agentRunner = new FakeAgentRunner({
+    const agentRunner = runnerFor({
       ledger: {
         ...opens(done("Recorded every agent call.")),
         checks: { checks: { tests: [failing(1, "FAIL one\n")] } },
@@ -2985,7 +2986,7 @@ test("closes a story's sandbox after its implementer, its full checks and its re
 
 test("closes a story's sandbox when its implementer throws, and stops the drain with the error", async () => {
   const error = new Error("The sandbox's disk is full.");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(error),
     report: opens(done("Summed up a drain.")),
   });
@@ -3008,7 +3009,7 @@ test("closes a story's sandbox when its implementer throws, and stops the drain 
 test("leaves a story in progress, without a drain note, when its implementer throws", async () => {
   const ledger = story(1, "ledger", "ready");
   const tracker = new FakeTracker([feature([ledger])]);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: opens(new Error("The sandbox's disk is full.")),
   });
 
@@ -3021,7 +3022,7 @@ test("leaves a story in progress, without a drain note, when its implementer thr
 
 test("retries an implementer's missing result in its session, and drains the story with the commits of every agent call", async () => {
   const first = noResult({ kind: "missing" }, 1);
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       kind: "opens",
       implementer: first,
@@ -3064,7 +3065,7 @@ test("a result still invalid after its second retry makes the story need a human
     detail: "✖ Invalid input → at summary",
     block: '{"outcome": "done"}',
   });
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       kind: "opens",
       implementer: missing,
@@ -3113,7 +3114,7 @@ test.each<[string, AgentCallOutcome<ImplementerResult>, string]>([
 ])(
   "a result retry that %s ends the retries, and the story needs a human, who gets its reason",
   async (_, retry, reason) => {
-    const agentRunner = new FakeAgentRunner({
+    const agentRunner = runnerFor({
       ledger: {
         kind: "opens",
         implementer: noResult({ kind: "missing" }),
@@ -3133,7 +3134,7 @@ test.each<[string, AgentCallOutcome<ImplementerResult>, string]>([
 );
 
 test("a story whose implementer is done, with no commit in any of its agent calls, needs a human", async () => {
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       kind: "opens",
       implementer: noResult({ kind: "missing" }, 0),
@@ -3158,7 +3159,7 @@ test("a story whose implementer is done, with no commit in any of its agent call
 
 test("closes a story's sandbox when a result retry throws, and stops the drain with the error", async () => {
   const error = new Error("The sandbox's disk is full.");
-  const agentRunner = new FakeAgentRunner({
+  const agentRunner = runnerFor({
     ledger: {
       kind: "opens",
       implementer: noResult({ kind: "missing" }),
@@ -3181,7 +3182,7 @@ test("reports each result retry as it starts, and the step's end with the commit
 
   await drain(
     {
-      agentRunner: new FakeAgentRunner({
+      agentRunner: runnerFor({
         ledger: {
           kind: "opens",
           implementer: noResult({ kind: "missing" }, 2),
@@ -3238,7 +3239,7 @@ test("reports each story run and step as it starts and ends, and an earlier stor
         feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
       ]),
       git,
-      agentRunner: new FakeAgentRunner({
+      agentRunner: runnerFor({
         ledger: opens(ledgerDone),
         report: opens(reportAsks),
       }),
@@ -3392,7 +3393,7 @@ test("records a line in the ledger for every agent call, result retries and fail
     tracker: new FakeTracker([
       feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
     ]),
-    agentRunner: new FakeAgentRunner({
+    agentRunner: runnerFor({
       ledger: {
         kind: "opens",
         implementer: {
@@ -3494,7 +3495,7 @@ test("reports each agent call as it ends, result retries included, with the step
       config: configWith({
         steps: { ...DEFAULT_STEPS, implementer: IMPLEMENTER },
       }),
-      agentRunner: new FakeAgentRunner({
+      agentRunner: runnerFor({
         ledger: { kind: "opens", implementer: first, retries: [retried] },
       }),
     },
@@ -3543,7 +3544,7 @@ test("never waits on the ledger while it runs, and waits for its writes before i
   let finished = false;
 
   const drained = drain({
-    agentRunner: new FakeAgentRunner({
+    agentRunner: runnerFor({
       ledger: {
         kind: "opens",
         implementer: noResult({ kind: "missing" }),
@@ -3585,7 +3586,7 @@ test.each([
 
     const result = await drain(
       {
-        agentRunner: new FakeAgentRunner({
+        agentRunner: runnerFor({
           ledger: {
             kind: "opens",
             implementer: noResult({ kind: "missing" }),
@@ -3624,7 +3625,7 @@ test("waits for the ledger's writes before it stops on an error, so the lines of
   let stopped = false;
 
   const drained = drain({
-    agentRunner: new FakeAgentRunner({
+    agentRunner: runnerFor({
       ledger: {
         kind: "opens",
         implementer: noResult({ kind: "missing" }),
@@ -3669,7 +3670,7 @@ test("saves a drained story's story run as it starts, after its implementer, and
   );
 
   await drain({
-    agentRunner: new FakeAgentRunner({ ledger: opens(implemented) }),
+    agentRunner: runnerFor({ ledger: opens(implemented) }),
     storyRuns,
   });
 
@@ -3702,7 +3703,7 @@ test("saves the implementer's step once, after its result retries, with the comm
   const retried = { ...done("Recorded every agent call."), commits: 0 };
 
   await drain({
-    agentRunner: new FakeAgentRunner({
+    agentRunner: runnerFor({
       ledger: {
         kind: "opens",
         implementer: {
@@ -3741,7 +3742,7 @@ test("saves an implementer's failed agent call as its step, then the story run a
   } as const;
 
   await drain({
-    agentRunner: new FakeAgentRunner({ ledger: opens(failed) }),
+    agentRunner: runnerFor({ ledger: opens(failed) }),
     storyRuns,
   });
 
@@ -3766,7 +3767,7 @@ test("leaves a story run saved as started, with no step completed and no outcome
   await expect(
     drain({
       tracker,
-      agentRunner: new FakeAgentRunner({
+      agentRunner: runnerFor({
         ledger: opens(new Error("The sandbox's disk is full.")),
       }),
       storyRuns,
@@ -3781,7 +3782,7 @@ test.each([
   {
     name: "its sandbox doesn't open",
     arrange: () => ({
-      agentRunner: new FakeAgentRunner({
+      agentRunner: runnerFor({
         ledger: {
           kind: "unavailable",
           reason: "story/accounting/ledger is checked out in another worktree",
@@ -3823,7 +3824,7 @@ test("saves the implementer's step of a story whose work didn't land, and the st
 
   await drain({
     git,
-    agentRunner: new FakeAgentRunner({
+    agentRunner: runnerFor({
       ledger: opens(implemented, () => {
         git.commit("feature/accounting", { "hotfix.txt": "1\n" });
       }),
@@ -3907,7 +3908,7 @@ test.each([
     const tracker = new FakeTracker([
       feature([ledgerStory, story(2, "report", "ready")]),
     ]);
-    const agentRunner = new FakeAgentRunner({
+    const agentRunner = runnerFor({
       ledger: opens(done("Recorded every agent call.")),
       report: opens(done("Summed up a drain.")),
     });
@@ -3970,7 +3971,7 @@ test.each([
 
     const result = await drain({
       tracker,
-      agentRunner: new FakeAgentRunner({
+      agentRunner: runnerFor({
         ledger: opens(implementer, () => {
           whileRunning(tracker, report);
         }),
@@ -4013,9 +4014,23 @@ test.each([
   expect(ledger.lines).toEqual([]);
 });
 
+/**
+ * A fake agent runner that replays this script, by sandbox id, with a quiet
+ * feature review unless the script gives its own: its sandbox opens, and its
+ * lenses, unscripted, find nothing.
+ */
+function runnerFor(
+  script: ConstructorParameters<typeof FakeAgentRunner>[0],
+): FakeAgentRunner {
+  return new FakeAgentRunner({
+    [FEATURE_REVIEW_SANDBOX]: { kind: "opens" },
+    ...script,
+  });
+}
+
 /** An agent runner on which the ledger story drains. */
 function ledgerDrains(): FakeAgentRunner {
-  return new FakeAgentRunner({
+  return runnerFor({
     ledger: opens(done("Recorded every agent call.")),
   });
 }
@@ -4122,7 +4137,7 @@ function fixerCall(
  * full check `tests` fails, the fixer commits a fix, and `tests` passes.
  */
 function fixedInOneRound(): FakeAgentRunner {
-  return new FakeAgentRunner({
+  return runnerFor({
     ledger: {
       ...opens(done("Recorded every agent call.")),
       checks: {
