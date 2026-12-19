@@ -555,7 +555,7 @@ async function fixReviewAndPolish(
   | { readonly kind: "needs-human"; readonly reason: string }
 > {
   const loop = {
-    story,
+    work: { story },
     fullChecks: config.checks.full,
     settings: config.steps.fixer,
     state,
@@ -583,7 +583,7 @@ async function fixReviewAndPolish(
   const reported: Finding[] = [];
   for (let round = 1; ;) {
     const review = await reviewRound(sandbox, {
-      story,
+      work: { story },
       round,
       lenses,
       changes: lensChanges,
@@ -611,7 +611,7 @@ async function fixReviewAndPolish(
     }
     reported.push(...review.reported);
     const polished = await polish(sandbox, {
-      story,
+      work: { story },
       findings: review.findings,
       round,
       changes: storyChanges,
