@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { CATEGORIES } from "../../../domain/category/constants/categories.ts";
+import { DISPOSITION_OUTCOMES } from "../../../domain/disposition/constants/disposition-outcomes.ts";
 import { EVIDENCE_SOURCES } from "../../../domain/finding/constants/evidence-sources.ts";
 import type { Finding } from "../../../domain/finding/finding.ts";
 import type { ImplementerResult } from "../../../domain/implementer-result/implementer-result.ts";
@@ -61,6 +62,16 @@ const finding = z
 const lensResult = z.object({
   findings: z.array(finding),
   previous: z.array(z.object({ id: z.string(), resolved: z.boolean() })),
+});
+
+const polisherResult = z.object({
+  dispositions: z.array(
+    z.object({
+      findingId: z.string(),
+      outcome: z.enum(DISPOSITION_OUTCOMES),
+      reason: z.string(),
+    }),
+  ),
 });
 
 const commits = z.int().nonnegative();
@@ -160,11 +171,19 @@ const completedStep = z
         z.object({ finding, because: z.enum(["no-evidence", "suggestion"]) }),
       ),
     }),
+    z.object({
+      step: z.literal("polisher"),
+      round: z.int().positive(),
+      session: z.string().nullable(),
+      outcome: agentCallOutcome(polisherResult),
+      declined: z.array(z.object({ finding, reason: z.string() })),
+    }),
   ])
   .transform((step): CompletedStep => {
     switch (step.step) {
       case "implementer":
-      case "fixer": {
+      case "fixer":
+      case "polisher": {
         const { session, ...rest } = step;
         return { ...rest, ...(session === null ? {} : { session }) };
       }

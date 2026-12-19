@@ -153,6 +153,55 @@ const SUGGESTION: Finding = {
   suggestedFix: "Write the lines in one call.",
 };
 
+/** A convention finding with a file but no lines, for the polisher. */
+const NAMING: Finding = {
+  id: "conventions-3",
+  lens: "conventions",
+  category: "convention",
+  summary: "The ledger's writer isn't named for the glossary's term.",
+  file: "src/ledger.ts",
+  evidence: { source: "code", quote: "export class Appender" },
+  suggestedFix: "Rename it LedgerWriter.",
+};
+
+/** The session the ledger story's polisher reports. */
+const POLISHER_SESSION = "9015e55a-1ed9-4c4e-8f00-000000000005";
+
+/** Why the polisher declined NAMING. */
+const DECLINED_BECAUSE =
+  "Renaming the writer would change files outside the story.";
+
+/**
+ * The polisher's step that fixed INJECTION and declined NAMING, with this
+ * many commits.
+ */
+function polished(commits: number): CompletedStep {
+  return {
+    step: "polisher",
+    round: 1,
+    session: POLISHER_SESSION,
+    outcome: {
+      kind: "returned",
+      result: {
+        dispositions: [
+          {
+            findingId: "security-1",
+            outcome: "fixed",
+            reason: "The id is checked against the story id pattern.",
+          },
+          {
+            findingId: "conventions-3",
+            outcome: "declined",
+            reason: DECLINED_BECAUSE,
+          },
+        ],
+      },
+      commits,
+    },
+    declined: [{ finding: NAMING, reason: DECLINED_BECAUSE }],
+  };
+}
+
 /** A lens's call that returned these findings. */
 function returned(
   findings: readonly Finding[],
@@ -511,6 +560,64 @@ const roundTrips: readonly {
       kind: "needs-human",
       reason: "the security lens's agent call reached its maxTurns limit",
     },
+  },
+  {
+    name: "polisher fixed one finding and declined another, then the full checks passed, and it drained",
+    steps: [
+      implemented(DONE),
+      reviewRound(
+        [
+          {
+            lens: "conventions",
+            outcome: returned([NAMING]),
+            session: LENS_SESSION,
+          },
+          {
+            lens: "security",
+            outcome: returned([INJECTION]),
+            session: LENS_SESSION,
+          },
+        ],
+        { polisher: [NAMING, INJECTION], deferred: [], dropped: [] },
+      ),
+      polished(1),
+      {
+        step: "full-checks",
+        round: 0,
+        checks: [{ check: "tests", outcome: { kind: "passed" } }],
+      },
+    ],
+    outcome: DRAINED,
+  },
+  {
+    name: "polisher said it fixed a finding with no commit, and it needs a human, its declined findings kept",
+    steps: [implemented(DONE), polished(0)],
+    outcome: {
+      kind: "needs-human",
+      reason:
+        "the polisher said it fixed 1 finding, but no commit reached its story branch",
+    },
+  },
+  {
+    name: "polisher gave a result that misses a finding, and reported no session",
+    steps: [
+      implemented(DONE),
+      {
+        step: "polisher",
+        round: 1,
+        outcome: {
+          kind: "no-result",
+          problem: {
+            kind: "fails-schema",
+            detail: "✖ no disposition for security-1\n  → at dispositions",
+            block: BLOCK,
+          },
+          commits: 0,
+          session: POLISHER_SESSION,
+        },
+        declined: [],
+      },
+    ],
   },
   {
     name: "implementer's agent call reported no session",
@@ -928,6 +1035,85 @@ describe("JsonStoryRunRepository, at the edge", () => {
         '            "suggestedFix": ""',
         "          },",
         '          "because": "no-evidence"',
+        "        }",
+        "      ]",
+        "    }",
+        "  ],",
+        '  "outcome": null',
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("writes the polisher's step with every key in a fixed order, nulls included", async () => {
+    const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+    // The polisher's step with no session, its keys given in another order.
+    const shuffled: StoryRun = {
+      ...(await storyRuns.start(LEDGER)),
+      steps: [
+        {
+          declined: [{ reason: DECLINED_BECAUSE, finding: UNPROVEN }],
+          outcome: {
+            commits: 0,
+            result: {
+              dispositions: [
+                {
+                  reason: DECLINED_BECAUSE,
+                  outcome: "declined",
+                  findingId: "conventions-1",
+                },
+              ],
+            },
+            kind: "returned",
+          },
+          round: 1,
+          step: "polisher",
+        },
+      ],
+    };
+
+    await storyRuns.save(shuffled);
+
+    const text = await readFile(path.join(storyFolder, "1.json"), "utf8");
+    expect(text).toBe(
+      [
+        "{",
+        '  "feature": "accounting",',
+        '  "story": "ledger",',
+        '  "number": 1,',
+        '  "storyBranch": "story/accounting/ledger",',
+        '  "steps": [',
+        "    {",
+        '      "step": "polisher",',
+        '      "round": 1,',
+        '      "session": null,',
+        '      "outcome": {',
+        '        "kind": "returned",',
+        '        "result": {',
+        '          "dispositions": [',
+        "            {",
+        '              "findingId": "conventions-1",',
+        '              "outcome": "declined",',
+        `              "reason": "${DECLINED_BECAUSE}"`,
+        "            }",
+        "          ]",
+        "        },",
+        '        "commits": 0',
+        "      },",
+        '      "declined": [',
+        "        {",
+        '          "finding": {',
+        '            "id": "conventions-1",',
+        '            "lens": "conventions",',
+        '            "category": "convention",',
+        '            "summary": "The ledger\'s names don\'t follow the repo\'s style.",',
+        '            "file": null,',
+        '            "lines": null,',
+        '            "evidence": null,',
+        '            "suggestedFix": ""',
+        "          },",
+        `          "reason": "${DECLINED_BECAUSE}"`,
         "        }",
         "      ]",
         "    }",

@@ -16,6 +16,7 @@ import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-cal
 import type { Finding } from "../../domain/finding/finding.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import type { LensResult } from "../../domain/lens-result/lens-result.ts";
+import type { PolisherResult } from "../../domain/polisher-result/polisher-result.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
 import type { CompletedStep } from "../../domain/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-outcome.ts";
@@ -261,6 +262,17 @@ function stepFile(step: CompletedStep): StoryRunFile["steps"][number] {
           because,
         })),
       };
+    case "polisher":
+      return {
+        step: step.step,
+        round: step.round,
+        session: step.session ?? null,
+        outcome: agentCallOutcomeFile(step.outcome, polisherResultFile),
+        declined: step.declined.map(({ finding, reason }) => ({
+          finding: findingFile(finding),
+          reason,
+        })),
+      };
     default:
       throw new Error(
         `A step of an unknown kind: ${JSON.stringify(step satisfies never)}`,
@@ -343,6 +355,17 @@ function lensResultFile(result: LensResult) {
   return {
     findings: result.findings.map(findingFile),
     previous: result.previous.map(({ id, resolved }) => ({ id, resolved })),
+  };
+}
+
+/** The polisher's result, as `fileOf` writes it. */
+function polisherResultFile(result: PolisherResult) {
+  return {
+    dispositions: result.dispositions.map(({ findingId, outcome, reason }) => ({
+      findingId,
+      outcome,
+      reason,
+    })),
   };
 }
 
