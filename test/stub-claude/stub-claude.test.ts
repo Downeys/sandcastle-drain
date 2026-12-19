@@ -639,32 +639,39 @@ test("calls that run in parallel each get the answer for their own text", async 
   );
 });
 
-test("calls with the same text that run in parallel each take a turn of their own", async () => {
-  // Enough calls that a claim of the next number that isn't atomic collides.
-  const turns = Array.from({ length: 24 }, (_, turn) => turn);
-  const stub = await installStubClaude({
-    calls: turns.map((turn) => ({
-      promptContains: "Implement the story",
-      matchesBefore: turn,
-      result: { result: `turn ${turn}` },
-    })),
-  });
-  const cwd = (await createScratchRepo()).path;
+test(
+  "calls with the same text that run in parallel each take a turn of their own",
+  async () => {
+    // Enough calls that a claim of the next number that isn't atomic collides.
+    const turns = Array.from({ length: 24 }, (_, turn) => turn);
+    const stub = await installStubClaude({
+      calls: turns.map((turn) => ({
+        promptContains: "Implement the story",
+        matchesBefore: turn,
+        result: { result: `turn ${turn}` },
+      })),
+    });
+    const cwd = (await createScratchRepo()).path;
 
-  const runs = await Promise.all(
-    turns.map(() => runStub({ stub, cwd, prompt: "Implement the story." })),
-  );
+    const runs = await Promise.all(
+      turns.map(() => runStub({ stub, cwd, prompt: "Implement the story." })),
+    );
 
-  // As many distinct answers as calls: no turn was taken twice.
-  const answers = new Set(runs.map(({ events }) => events.at(-1)?.["result"]));
-  expect({
-    answers,
-    recorded: (await stub.invocations()).length,
-  }).toEqual({
-    answers: new Set(turns.map((turn) => `turn ${turn}`)),
-    recorded: turns.length,
-  });
-});
+    // As many distinct answers as calls: no turn was taken twice.
+    const answers = new Set(
+      runs.map(({ events }) => events.at(-1)?.["result"]),
+    );
+    expect({
+      answers,
+      recorded: (await stub.invocations()).length,
+    }).toEqual({
+      answers: new Set(turns.map((turn) => `turn ${turn}`)),
+      recorded: turns.length,
+    });
+  },
+  // Windows starts 24 Node processes slowly, past vitest's 5 s default.
+  60_000,
+);
 
 type StubRun = {
   readonly stub: StubClaude;
