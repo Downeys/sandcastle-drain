@@ -4756,6 +4756,88 @@ test.each<{
   },
 );
 
+test.each([
+  {
+    checks: "pass",
+    tests: [{ exitCode: 0, output: "" }],
+    outcome: { kind: "landed" },
+  },
+  {
+    checks: "fail the same way after the fixer",
+    tests: [failing(1, "FAIL one\n"), failing(1, "FAIL one\n")],
+    outcome: {
+      kind: "needs-human",
+      reason:
+        "the fixer's run 1 left the full checks failing the same way: tests",
+    },
+  },
+])(
+  "keeps the feature review's deferred findings, in triage's order, and the polisher's declined ones, with its reasons, in the drain's result, when its checks $checks",
+  async ({ tests, outcome }) => {
+    const git = new FakeGit();
+    const slow = finding("completeness", 1, "performance");
+    const gap = finding("completeness", 2, "acceptance gap");
+    const unlabelled = finding("security", 1, "accessibility");
+    const injection = finding("security", 2, "security");
+    const agentRunner = runnerFor({
+      ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+      [FEATURE_REVIEW_SANDBOX]: {
+        kind: "opens",
+        lenses: {
+          completeness: [found(slow, gap)],
+          security: [found(unlabelled, injection)],
+        },
+        polisher: [polished([fixedIt(gap), declinedIt(injection)])],
+        checks: { checks: { tests } },
+        fixer: [{ kind: "returned", result: null, commits: 1 }],
+        whileRunning: () => {
+          git.commit("feature-review/accounting", { "reviewed.txt": "1\n" });
+        },
+      },
+    });
+
+    const result = await drain({ git, agentRunner });
+
+    expect(result.kind === "finished" && result.featureReview).toEqual({
+      featureReviewBranch: "feature-review/accounting",
+      outcome,
+      deferred: [slow, unlabelled],
+      declined: [{ finding: injection, reason: "security-2 would add scope." }],
+    });
+  },
+);
+
+test("records the feature review's agent calls and check runs in the ledger with no story, its transcripts and logs under its sandbox's id", async () => {
+  const git = new FakeGit();
+  const ledger = new FakeLedger();
+  const agentRunner = runnerFor({
+    ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+    [FEATURE_REVIEW_SANDBOX]: {
+      kind: "opens",
+      lenses: { security: [found(DEFECT)] },
+      polisher: [polished([fixedIt(DEFECT)])],
+      whileRunning: () => {
+        git.commit("feature-review/accounting", { "reviewed.txt": "1\n" });
+      },
+    },
+  });
+
+  await drain({ git, agentRunner, ledger });
+
+  expect(
+    ledger.lines.flatMap((line) => {
+      if (line.story !== null) return [];
+      return line.kind === "agent-call"
+        ? [`${line.step} ${line.transcript}`]
+        : [`${line.check} ${line.output}`];
+    }),
+  ).toEqual([
+    ...quietFeatureReview().transcripts,
+    "polisher _feature-review/4-polisher.transcript.jsonl",
+    "tests _feature-review/5-full-tests.log",
+  ]);
+});
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
