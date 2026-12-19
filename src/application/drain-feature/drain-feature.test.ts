@@ -1349,6 +1349,7 @@ test("drains a story whose lenses report only findings that triage defers or dro
       { finding: suggestion, because: "suggestion" },
       { finding: unproven, because: "no-evidence" },
     ],
+    reopened: [],
   });
   expect(result).toMatchObject({
     storyRuns: [{ outcome: { kind: "drained" } }],
@@ -3767,6 +3768,7 @@ function quietReview(
         session: `lens-session-${storyId}-${lens}`,
       })),
       ...routed,
+      reopened: [],
     },
   };
 }

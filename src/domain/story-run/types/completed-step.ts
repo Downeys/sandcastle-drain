@@ -1,6 +1,7 @@
 import type { AgentCallOutcome } from "../../agent-call-outcome/agent-call-outcome.ts";
 import type { CheckRun } from "../../check-run/check-run.ts";
 import type { FailureFingerprint } from "../../failure-fingerprint/failure-fingerprint.ts";
+import type { Finding } from "../../finding/finding.ts";
 import type { ImplementerResult } from "../../implementer-result/implementer-result.ts";
 import type { Lens } from "../../lens/lens.ts";
 import type { LensResult } from "../../lens-result/lens-result.ts";
@@ -57,7 +58,7 @@ export type CompletedStep =
   | {
       /** A review round (GLOSSARY.md), saved once every lens has settled. */
       readonly step: "review-round";
-      /** Which round: 1 for a story's first. */
+      /** Which round: 1 for a story's first, then each re-review. */
       readonly round: number;
       /** The story branch's tip on the host, whose changes the lenses reviewed. */
       readonly head: string;
@@ -68,15 +69,21 @@ export type CompletedStep =
         readonly lens: Lens;
         readonly outcome: AgentCallOutcome<LensResult>;
         /**
-         * The session of the lens's last agent call, which a re-review can
-         * resume. Missing when that call reported none.
+         * The session of the lens's last agent call. Missing when that call
+         * reported none. A re-review starts each lens in a new session.
          */
         readonly session?: string;
       }[];
-      /** Where triage routed the round's findings. */
+      /** Where triage routed the round's new findings. */
       readonly polisher: Triage["polisher"];
       readonly deferred: Triage["deferred"];
       readonly dropped: Triage["dropped"];
+      /**
+       * The reopened findings (GLOSSARY.md), in the config's order of lenses,
+       * which went to the polisher after `polisher`'s. Empty in a story's
+       * first round.
+       */
+      readonly reopened: readonly Finding[];
     }
   | {
       /**

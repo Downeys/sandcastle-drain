@@ -170,6 +170,7 @@ const completedStep = z
       dropped: z.array(
         z.object({ finding, because: z.enum(["no-evidence", "suggestion"]) }),
       ),
+      reopened: z.array(finding),
     }),
     z.object({
       step: z.literal("polisher"),

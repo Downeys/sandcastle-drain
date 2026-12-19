@@ -161,6 +161,7 @@ export async function reviewRound(
     sandboxHead: copies.sandboxHead,
     lenses: steps,
     ...routed,
+    reopened: [],
   });
   onEvent({
     kind: "review-round-ended",

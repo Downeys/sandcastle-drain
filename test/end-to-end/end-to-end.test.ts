@@ -978,6 +978,7 @@ test(
             { finding: savedOf("completeness")[1], because: "suggestion" },
             { finding: savedOf("conventions")[1], because: "no-evidence" },
           ],
+          reopened: [],
         },
         {
           step: "polisher",
