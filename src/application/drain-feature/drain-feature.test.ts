@@ -422,6 +422,11 @@ test("cuts each ready story's branch from the feature branch's tip, after the st
   expect(agentRunner.calls.filter((call) => call.kind === "opened")).toEqual([
     { kind: "opened", story: "ledger", branch: "story/accounting/ledger" },
     { kind: "opened", story: "report", branch: "story/accounting/report" },
+    {
+      kind: "opened",
+      story: FEATURE_REVIEW_SANDBOX,
+      branch: "feature-review/accounting",
+    },
   ]);
 });
 
@@ -589,6 +594,7 @@ test("drains a story whose implementer is done, and carries on past one that nee
       },
     ],
     skipped: [],
+    featureReview: quietFeatureReview().result,
   });
 });
 
@@ -664,7 +670,7 @@ test("skips a story that depends on one that needs a human in this drain, leaves
     agentRunner.calls.flatMap((call) =>
       call.kind === "opened" ? [call.story] : [],
     ),
-  ).toEqual(["ledger", "budget"]);
+  ).toEqual(["ledger", "budget", FEATURE_REVIEW_SANDBOX]);
   expect(git.tipOf("story/accounting/total")).toBeUndefined();
   expect(tracker.statusOf(total.source)).toBe("ready");
   expect(tracker.notesOf(total.source)).toEqual([]);
@@ -1057,6 +1063,7 @@ test("runs the config's setup in a story's sandbox once, before its implementer,
     "implemented",
     ...quietReview("ledger", 3).calls,
     "closed",
+    ...quietFeatureReview().calls,
   ]);
   expect(agentRunner.calls[1]).toEqual({
     kind: "setup-ran",
@@ -1160,6 +1167,7 @@ test("runs every full check, in the config's order, after an implementer that's 
     "full tests",
     ...quietReview("ledger", 4).calls,
     "closed",
+    ...quietFeatureReview().calls,
   ]);
   expect(result).toMatchObject({
     kind: "finished",
@@ -1227,7 +1235,9 @@ test("reviews a story whose full checks pass with each lens that applies, in the
     numberFrom: 1,
     earlier: [],
   };
-  expect(agentRunner.calls.slice(3)).toEqual([
+  expect(
+    agentRunner.calls.slice(3).filter((call) => call.story === "ledger"),
+  ).toEqual([
     {
       kind: "lens-copies-added",
       story: "ledger",
@@ -1399,6 +1409,7 @@ test.each<[Category, string]>([
       "lens-ran",
       "lens-copies-removed",
       "closed",
+      ...quietFeatureReview().calls,
     ]);
     expect(result).toMatchObject({
       storyRuns: [{ outcome: { kind: "drained" } }],
@@ -1540,6 +1551,7 @@ test("starts a fresh fix loop after the polish: a new fixer session, with its ow
     "fixed",
     "full tests",
     "closed",
+    ...quietFeatureReview().calls,
   ]);
   expect(
     agentRunner.calls.flatMap((call) =>
@@ -1853,8 +1865,8 @@ test("re-reviews what the polish changed, each lens in a new agent call told its
     },
     settings: DEFAULT_STEPS.lenses[lens],
   });
-  const lensCalls = agentRunner.calls.filter(({ kind }) =>
-    kind.startsWith("lens-"),
+  const lensCalls = agentRunner.calls.filter(
+    (call) => call.kind.startsWith("lens-") && call.story === "ledger",
   );
   expect(lensCalls.slice(lensCalls.length / 2)).toEqual([
     {
@@ -1902,7 +1914,11 @@ test("re-runs conventions, security and each lens the polisher got a finding of,
   );
 
   const heading = { id: "ledger", title: "Story ledger" };
-  expect(events.filter(({ kind }) => kind === "review-round-started")).toEqual([
+  expect(
+    events.filter(
+      (event) => event.kind === "review-round-started" && event.story !== null,
+    ),
+  ).toEqual([
     {
       kind: "review-round-started",
       story: heading,
@@ -1987,6 +2003,7 @@ test("re-reviews a story at most twice: the third round's findings are polished 
     ...reReview,
     ...reReview,
     "closed",
+    ...quietFeatureReview().calls,
   ]);
   expect(result).toMatchObject({
     storyRuns: [{ outcome: { kind: "drained" } }],
@@ -2017,9 +2034,15 @@ test("runs no re-review when nothing changed since the previous round: the polis
   );
 
   expect({
-    copies: agentRunner.calls.filter(({ kind }) => kind === "lens-copies-added")
-      .length,
-    rounds: events.filter(({ kind }) => kind.startsWith("review-round")).length,
+    copies: agentRunner.calls.filter(
+      (call) => call.kind === "lens-copies-added" && call.story === "ledger",
+    ).length,
+    rounds: events.filter(
+      (event) =>
+        event.kind.startsWith("review-round") &&
+        "story" in event &&
+        event.story !== null,
+    ).length,
     saved: storyRuns.saves
       .at(-1)
       ?.steps.filter(({ step }) => step === "review-round").length,
@@ -2108,7 +2131,7 @@ test("numbers a lens's findings in each re-review on from every finding it retur
 
   const numbers = (lens: Lens) =>
     agentRunner.calls.flatMap((call) =>
-      call.kind === "lens-ran" && call.lens === lens
+      call.kind === "lens-ran" && call.story === "ledger" && call.lens === lens
         ? [call.input.numberFrom]
         : [],
     );
@@ -2350,7 +2373,11 @@ test("retries a lens's missing result in its session, in its lens copy, with the
   const result = await drain({ agentRunner }, (event) => events.push(event));
 
   const told = agentRunner.calls.flatMap((call) =>
-    call.kind === "lens-ran" && call.lens === "security" ? [call.input] : [],
+    call.kind === "lens-ran" &&
+    call.story === "ledger" &&
+    call.lens === "security"
+      ? [call.input]
+      : [],
   );
   expect(told).toHaveLength(1);
   expect({
@@ -2495,6 +2522,7 @@ test("starts each lens's step in the config's order before any lens runs, report
 
   expect(
     events.flatMap((event) => {
+      if (!("story" in event) || event.story === null) return [];
       if (event.kind.startsWith("review-round")) return [event.kind];
       return "step" in event && event.step !== "implementer"
         ? [`${event.kind} ${event.step}`]
@@ -2522,7 +2550,9 @@ test("records a line in the ledger for each lens's agent call, with the lens's s
 
   expect(
     ledger.lines.flatMap((line) =>
-      line.kind === "agent-call" && line.step !== "implementer"
+      line.kind === "agent-call" &&
+      line.story === "ledger" &&
+      line.step !== "implementer"
         ? [
             [
               line.step,
@@ -2610,6 +2640,7 @@ test("runs the fixer with its step settings when a full check fails, telling it 
     "full tests",
     ...quietReview("ledger", 7).calls,
     "closed",
+    ...quietFeatureReview().calls,
   ]);
   expect(agentRunner.calls.find(({ kind }) => kind === "fixed")).toEqual({
     kind: "fixed",
@@ -2669,6 +2700,7 @@ test("resumes the previous fixer call's session in each later round, telling it 
     "full tests",
     ...quietReview("ledger", 7).calls,
     "closed",
+    ...quietFeatureReview().calls,
   ]);
   expect(resumed).toEqual([
     {
@@ -2857,6 +2889,7 @@ test("reports each check run as it ends, and the fixer's step as it starts and e
     "step-ended fixer",
     "check-run-ended tests",
     ...quietReview("ledger", 5).steps,
+    ...quietFeatureReview().steps,
   ]);
   expect(
     events.filter(
@@ -2927,6 +2960,7 @@ test("records a line in the ledger for each check run, with that check's failure
       output: "ledger/4-full-tests.log",
     },
     ...quietReview("ledger", 5).transcripts,
+    ...quietFeatureReview().transcripts,
   ]);
   expect(ledger.lines[2]).toMatchObject({
     model: DEFAULT_STEPS.fixer.model,
@@ -2987,6 +3021,7 @@ test("closes a story's sandbox after its implementer, its full checks and its re
     "check-ran",
     ...quietReview("ledger", 3).calls,
     "closed",
+    ...quietFeatureReview().calls,
   ]);
 });
 
@@ -3045,6 +3080,7 @@ test("retries an implementer's missing result in its session, and drains the sto
     "check-ran",
     ...quietReview("ledger", 4).calls,
     "closed",
+    ...quietFeatureReview().calls,
   ]);
   expect(agentRunner.calls[2]).toEqual({
     kind: "retried",
@@ -3324,6 +3360,7 @@ test("reports each story run and step as it starts and ends, and an earlier stor
         reason: "the implementer asks: Which currency should totals use?",
       },
     },
+    ...quietFeatureReview().events,
   ]);
 });
 
@@ -3579,6 +3616,8 @@ test("never waits on the ledger while it runs, and waits for its writes before i
     "returned",
     "passed",
     ...QUIET_LENSES.map(() => "returned"),
+    // The feature review's lenses.
+    ...QUIET_LENSES.map(() => "returned"),
   ]);
 });
 
@@ -3616,6 +3655,11 @@ test.each([
       { ...notWritten, about: { kind: "check-run", check: "tests" } },
       ...QUIET_LENSES.map((step) => ({
         ...notWritten,
+        about: { kind: "agent-call", step },
+      })),
+      ...QUIET_LENSES.map((step) => ({
+        ...notWritten,
+        story: null,
         about: { kind: "agent-call", step },
       })),
     ]);
@@ -4020,6 +4064,131 @@ test.each([
   expect(ledger.lines).toEqual([]);
 });
 
+test("after the last story, reviews the feature once, on feature-review/<slug> cut from the feature branch, in a sandbox of its own, with every lens but UI/UX", async () => {
+  const git = new FakeGit();
+  const agentRunner = runnerFor({
+    ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+  });
+  const events: DrainFeatureEvent[] = [];
+
+  await drain({ git, agentRunner }, (event) => events.push(event));
+
+  expect(git.tipOf("feature-review/accounting")).toBe(
+    git.tipOf("feature/accounting"),
+  );
+  expect(agentRunner.calls.map(callName)).toEqual([
+    "opened",
+    "implemented",
+    "full tests",
+    ...quietReview("ledger", 3).calls,
+    "closed",
+    ...quietFeatureReview().calls,
+  ]);
+  expect(
+    agentRunner.calls.find((call) => call.story === FEATURE_REVIEW_SANDBOX),
+  ).toEqual({
+    kind: "opened",
+    story: FEATURE_REVIEW_SANDBOX,
+    branch: "feature-review/accounting",
+  });
+  expect(
+    events.filter(
+      (event) =>
+        event.kind !== "agent-call-ended" &&
+        (!("story" in event) || event.story === null) &&
+        event.kind !== "drain-started",
+    ),
+  ).toEqual(quietFeatureReview().events);
+});
+
+test("tells the feature review's lenses the feature, its changes since main, and the full check runs of the last story the drain drained", async () => {
+  const git = new FakeGit();
+  const agentRunner = runnerFor({
+    ledger: opens(done("Recorded every agent call."), () => {
+      git.commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+    }),
+    report: opens(done("Summed up the ledger."), () => {
+      git.commit("story/accounting/report", { "report.txt": "1\n" });
+    }),
+  });
+  const tracker = new FakeTracker([
+    feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
+  ]);
+
+  await drain({ git, tracker, agentRunner });
+
+  const lensRuns = agentRunner.calls.filter(
+    (call) => call.kind === "lens-ran" && call.story === FEATURE_REVIEW_SANDBOX,
+  );
+  expect(lensRuns).toEqual(
+    QUIET_LENSES.map((lens) => ({
+      kind: "lens-ran",
+      story: FEATURE_REVIEW_SANDBOX,
+      lens,
+      input: {
+        feature: { title: "Accounting", description: "Keep count." },
+        round: 1,
+        changes: {
+          base: git.tipOf("main"),
+          head: git.tipOf("feature/accounting"),
+          files: [
+            expect.objectContaining({ path: "ledger.txt" }),
+            expect.objectContaining({ path: "report.txt" }),
+          ],
+        },
+        fullChecks: [
+          {
+            check: TESTS,
+            tier: "full",
+            startedAt: "2026-12-14T10:32:07.000Z",
+            durationMs: 1_000,
+            outcome: { kind: "passed" },
+            output: "",
+            log: "report/2-full-tests.log",
+          },
+        ],
+        numberFrom: 1,
+        earlier: [],
+      },
+      settings: DEFAULT_STEPS.lenses[lens],
+    })),
+  );
+});
+
+test("lands nothing when the feature review's triage routes nothing, and keeps its outcome in the drain's result", async () => {
+  const git = new FakeGit();
+  const agentRunner = runnerFor({
+    ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+  });
+
+  const result = await drain({ git, agentRunner });
+
+  const tip = git.tipOf("feature/accounting") ?? "";
+  expect(git.commitOf(tip)?.squash).toMatchObject({
+    kind: "story",
+    story: "ledger",
+  });
+  expect(result).toEqual({
+    kind: "finished",
+    feature: { slug: "accounting", title: "Accounting" },
+    featureBranch: "feature/accounting",
+    storyRuns: [
+      {
+        story: { id: "ledger", title: "Story ledger" },
+        storyBranch: "story/accounting/ledger",
+        outcome: { kind: "drained", summary: "Recorded every agent call." },
+      },
+    ],
+    skipped: [],
+    featureReview: {
+      featureReviewBranch: "feature-review/accounting",
+      outcome: { kind: "nothing-to-land" },
+      deferred: [],
+      declined: [],
+    },
+  });
+});
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
@@ -4166,10 +4335,72 @@ function fixedInOneRound(): FakeAgentRunner {
  * ledger line sees it. Its lenses' agent calls are the sandbox's runs `from`
  * to `from + 2`.
  */
-function quietReview(
-  storyId: string,
-  from: number,
-): {
+function quietReview(storyId: string, from: number) {
+  return quietRound({
+    heading: { id: storyId, title: `Story ${storyId}` },
+    sandbox: storyId,
+    from,
+    uiUx: "no-ui-globs",
+  });
+}
+
+/**
+ * The feature review under the fake config's defaults, whose lenses all find
+ * nothing, as a test that checks every call, event or ledger line sees it:
+ * its sandbox opens, its round reviews, and its sandbox closes. Its lenses'
+ * agent calls are its sandbox's runs `from` to `from + 2`.
+ */
+function quietFeatureReview(from = 1) {
+  const round = quietRound({
+    heading: null,
+    sandbox: FEATURE_REVIEW_SANDBOX,
+    from,
+    uiUx: "not-in-feature-review",
+  });
+  const featureReviewBranch = "feature-review/accounting";
+  const nothingToLand = { kind: "nothing-to-land" } as const;
+  return {
+    ...round,
+    calls: ["opened", ...round.calls, "closed"],
+    events: [
+      { kind: "feature-review-started", featureReviewBranch },
+      ...round.events,
+      {
+        kind: "feature-review-ended",
+        featureReviewBranch,
+        featureBranch: "feature/accounting",
+        outcome: nothingToLand,
+      },
+    ] satisfies DrainFeatureEvent[],
+    /** What the drain's result keeps of it. */
+    result: {
+      featureReviewBranch,
+      outcome: nothingToLand,
+      deferred: [],
+      declined: [],
+    },
+  };
+}
+
+/**
+ * A quiet review round under the fake config's defaults, a story's or the
+ * feature review's, whose lenses all find nothing. Its lenses' agent calls
+ * are the sandbox's runs `from` to `from + 2`.
+ */
+function quietRound({
+  heading,
+  sandbox,
+  from,
+  uiUx,
+}: {
+  /** The story's heading, or `null` for the feature review. */
+  readonly heading: { readonly id: string; readonly title: string } | null;
+  /** The sandbox's id, which names its transcripts. */
+  readonly sandbox: string;
+  readonly from: number;
+  /** Why UI/UX doesn't review. */
+  readonly uiUx: "no-ui-globs" | "not-in-feature-review";
+}): {
   /** The fake agent runner's calls, by their kind. */
   readonly calls: readonly string[];
   /** The round's events, all but its agent calls'. */
@@ -4181,7 +4412,6 @@ function quietReview(
   /** The step it saves. */
   readonly step: unknown;
 } {
-  const heading = { id: storyId, title: `Story ${storyId}` };
   const nothing = {
     kind: "returned",
     result: { findings: [], previous: [] },
@@ -4200,7 +4430,7 @@ function quietReview(
         story: heading,
         round: 1,
         lenses: QUIET_LENSES,
-        notApplicable: [{ lens: "ui-ux", because: "no-ui-globs" }],
+        notApplicable: [{ lens: "ui-ux", because: uiUx }],
       },
       ...QUIET_LENSES.map((lens): DrainFeatureEvent => ({
         kind: "step-started",
@@ -4227,17 +4457,17 @@ function quietReview(
     ),
     transcripts: QUIET_LENSES.map(
       (lens, index) =>
-        `${lens} ${storyId}/${from + index}-${lens}.transcript.jsonl`,
+        `${lens} ${sandbox}/${from + index}-${lens}.transcript.jsonl`,
     ),
     step: {
       step: "review-round",
       round: 1,
       head: anyCommit,
-      sandboxHead: `sandbox-head-${storyId}-1`,
+      sandboxHead: `sandbox-head-${sandbox}-1`,
       lenses: QUIET_LENSES.map((lens) => ({
         lens,
         outcome: nothing,
-        session: `lens-session-${storyId}-${lens}`,
+        session: `lens-session-${sandbox}-${lens}`,
       })),
       ...routed,
       reopened: [],

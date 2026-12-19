@@ -245,6 +245,86 @@ const FIXER_USAGE: ModelUsage = {
   costUSD: 0.9,
 };
 
+/** The first line of a feature review lens's prompt, which its scripted call matches. */
+function featureLensText(lens: string): string {
+  return `You are drain's ${lens} lens for the feature review.`;
+}
+
+/** The session each of the feature review's lenses reports. */
+const FEATURE_LENS_SESSIONS = {
+  completeness: "fea7e5e5-5e55-4c4e-8f00-00000000000d",
+  conventions: "fea7e5e5-5e55-4c4e-8f00-00000000000e",
+  security: "fea7e5e5-5e55-4c4e-8f00-00000000000f",
+} as const;
+
+/**
+ * What the feature review's lenses report, as each lens's agent prints it:
+ * a gap against the feature's description and a convention, which triage
+ * routes to the polisher, and a design finding about a file the feature
+ * didn't change, which it defers.
+ */
+const FEATURE_LENS_FINDINGS = {
+  completeness: [
+    {
+      // Routed to the polisher, which fixes it.
+      category: "acceptance gap",
+      summary: "The ledger keeps no count of tokens, as the feature asks.",
+      file: "ledger.txt",
+      lines: "1",
+      evidence: {
+        source: "feature description",
+        quote: "Keep count of tokens.",
+      },
+      suggestedFix: "Add each agent call's tokens to its line.",
+    },
+  ],
+  conventions: [
+    {
+      // About a file the feature didn't change, so deferred.
+      category: "design",
+      summary: "The README doesn't say how drain keeps count.",
+      file: "README.md",
+      lines: "1",
+      evidence: { source: "code", quote: "# Scratch repo" },
+      suggestedFix: "Say in the README where the ledger is.",
+    },
+  ],
+  security: [
+    {
+      // Routed to the polisher, which declines it.
+      category: "convention",
+      summary: "totals.csv's header names no unit.",
+      file: "totals.csv",
+      lines: "1",
+      evidence: { source: "code", quote: "story,tokens" },
+      suggestedFix: "Name the unit in the header.",
+    },
+  ],
+} as const;
+
+/** Text that the feature review's polisher's prompt holds. */
+const FEATURE_POLISHER_TEXT = "You are the feature review's polisher";
+
+/** The session the feature review's polisher reports. */
+const FEATURE_POLISHER_SESSION = "fea7e5e5-5e55-4c4e-8f00-000000000010";
+
+/** The subject the feature review's polisher proposes for its commit. */
+const FEATURE_REVIEW_SUBJECT = "feat(ledger): count each agent call's tokens";
+
+/** The feature review's polisher's answers to the two findings routed to it. */
+const FEATURE_DISPOSITIONS = [
+  {
+    findingId: "completeness-1",
+    outcome: "fixed",
+    reason: "Each line counts its call's tokens.",
+  },
+  {
+    findingId: "security-1",
+    outcome: "declined",
+    reason: "The header is the story's own, so it stays as it is.",
+  },
+] as const;
+
 test(
   "drains a feature of three stories: one is drained, one needs a human, and the one that depends on it is skipped, then and in a second drain",
   async () => {
@@ -442,6 +522,41 @@ test(
             model_usage_since_last_result: { [MODEL]: REPORT_USAGE },
           },
         },
+        // The feature review, after the last story.
+        ...REVIEWING.map((lens) => ({
+          promptContains: featureLensText(lens),
+          sessionId: FEATURE_LENS_SESSIONS[lens],
+          stream: [
+            {
+              text: `Reviewed the feature.\n\n<lens-result>\n${JSON.stringify({ findings: FEATURE_LENS_FINDINGS[lens], previous: [] })}\n</lens-result>`,
+            },
+          ],
+          result: {
+            num_turns: 4,
+            modelUsage: { [MODEL]: LENS_USAGE },
+            model_usage_since_last_result: { [MODEL]: LENS_USAGE },
+          },
+        })),
+        {
+          promptContains: FEATURE_POLISHER_TEXT,
+          commits: [
+            {
+              message: "feat(ledger): count tokens",
+              files: { "reviewed.txt": "Counted each call's tokens.\n" },
+            },
+          ],
+          sessionId: FEATURE_POLISHER_SESSION,
+          stream: [
+            {
+              text: `Polished the feature.\n\n<polisher-result>\n${JSON.stringify({ dispositions: FEATURE_DISPOSITIONS, subject: FEATURE_REVIEW_SUBJECT })}\n</polisher-result>`,
+            },
+          ],
+          result: {
+            num_turns: 6,
+            modelUsage: { [MODEL]: POLISHER_USAGE },
+            model_usage_since_last_result: { [MODEL]: POLISHER_USAGE },
+          },
+        },
       ],
     });
     const root = await tempFolder("drain-root-");
@@ -507,23 +622,60 @@ test(
         "report: implementer returned needs-human",
         "report: needs a human: the implementer asks: Which currency should totals use? (see story/accounting/report)",
         "total: skipped: it depends on report, which needs a human",
+        "feature review: started on feature-review/accounting",
+        "feature review: review round 1: completeness, conventions and security (ui-ux isn't part of the feature review)",
+        "feature review: completeness lens started (claude-opus-5-5, effort high)",
+        "feature review: conventions lens started (claude-opus-5-5, effort high)",
+        "feature review: security lens started (claude-opus-5-5, effort max)",
+        "feature review: completeness lens's agent call: <time>, 108,800 tokens, ~$0.50",
+        "feature review: conventions lens's agent call: <time>, 108,800 tokens, ~$0.50",
+        "feature review: security lens's agent call: <time>, 108,800 tokens, ~$0.50",
+        "feature review: completeness lens returned 1 finding",
+        "feature review: conventions lens returned 1 finding",
+        "feature review: security lens returned 1 finding",
+        "feature review: review round 1: 2 findings for the polisher, 1 deferred, 0 dropped",
+        // Setup runs for the polisher and the fix loop, not for the lenses.
+        "feature review: setup passed, <time>",
+        "feature review: polisher started (claude-opus-5-5, effort high)",
+        "feature review: polisher's agent call: <time>, 96,000 tokens, ~$0.75",
+        "feature review: polisher fixed 1 finding and declined 1, with 1 commit",
+        "feature review: full check fixed passed, <time>",
+        "feature review: landed on feature/accounting",
         "Accounting: 1 drained, 1 needs a human, 1 skipped, on feature/accounting",
       ],
     );
     // The drained story landed on the feature branch as one squash commit on
     // main, with the tree of its story branch, the implementer's subject and
-    // summary, and a trailer that names the story.
-    const landed = await repo.git("rev-list", "main..feature/accounting");
-    expect(landed).toHaveLength(40);
-    expect(await repo.git("rev-parse", "feature/accounting^@")).toBe(
+    // summary, and a trailer that names the story. The feature review's
+    // polish landed on it as one more.
+    expect(
+      (await repo.git("rev-list", "main..feature/accounting")).split("\n"),
+    ).toHaveLength(2);
+    const landed = await repo.git("rev-parse", "feature/accounting~1");
+    expect(await repo.git("rev-parse", "feature/accounting~1^@")).toBe(
       await repo.git("rev-parse", "main"),
     );
-    expect(await repo.git("rev-parse", "feature/accounting^{tree}")).toBe(
+    expect(await repo.git("rev-parse", "feature/accounting~1^{tree}")).toBe(
       await repo.git("rev-parse", "story/accounting/ledger^{tree}"),
     );
     expect(
-      await repo.git("log", "-1", "--format=%s%x00%b", "feature/accounting"),
+      await repo.git("log", "-1", "--format=%s%x00%b", "feature/accounting~1"),
     ).toBe(`${LEDGER_SUBJECT}\0${LEDGER_SUMMARY}\n\nDrain-Story: ledger`);
+    // The feature review's commit has the tree of the feature review branch,
+    // the polisher's subject, a line for the finding it fixed, and a trailer
+    // that names the feature.
+    expect(await repo.git("rev-parse", "feature/accounting^@")).toBe(landed);
+    expect(await repo.git("rev-parse", "feature/accounting^{tree}")).toBe(
+      await repo.git("rev-parse", "feature-review/accounting^{tree}"),
+    );
+    expect(
+      await repo.git("log", "-1", "--format=%s%x00%b", "feature/accounting"),
+    ).toBe(
+      `${FEATURE_REVIEW_SUBJECT}\0- ${FEATURE_LENS_FINDINGS.completeness[0].summary}\n\nDrain-Feature-Review: accounting`,
+    );
+    expect(await repo.git("show", "feature/accounting:reviewed.txt")).toBe(
+      "Counted each call's tokens.",
+    );
     expect(await repo.git("show", "feature/accounting:notes.txt")).toBe(
       "Written on Windows.\r\nWith CRLF.",
     );
@@ -572,7 +724,7 @@ test(
 
     // The lenses run at once, so each invocation is found by its prompt.
     const invocations = await stub.invocations();
-    expect(invocations).toHaveLength(10);
+    expect(invocations).toHaveLength(14);
     const invocationWith = (...texts: string[]) => {
       const found = invocations.find(({ prompt }) =>
         texts.every((text) => prompt.includes(text)),
@@ -683,6 +835,44 @@ test(
       change: true,
       fastCheck: true,
     });
+    // The feature review's lenses each ran in a lens copy in the feature
+    // review's sandbox, with the editing tools taken away. Each prompt held
+    // the feature's description, its changes since main and the full check's
+    // run of the last story drained, and no story.
+    for (const lens of REVIEWING) {
+      const { cwd, args, prompt } = invocationWith(featureLensText(lens));
+      expect({
+        cwd,
+        disallowed: flagValue(args, "--disallowedTools"),
+        description: prompt.includes("Keep count of tokens."),
+        story: prompt.includes("<story>"),
+        change: prompt.includes("+one line per agent call"),
+        check: prompt.includes('<check name="fixed">'),
+      }).toEqual({
+        cwd: path.join(root, "s", "_feature-review", "lenses", lens),
+        disallowed: "Edit,Write,NotebookEdit",
+        description: true,
+        story: false,
+        change: true,
+        check: true,
+      });
+    }
+    // Its polisher ran in its sandbox's clone, with every tool, and its
+    // prompt held the feature's description and both findings routed to it.
+    const featurePolisher = invocationWith(FEATURE_POLISHER_TEXT);
+    expect({
+      cwd: featurePolisher.cwd,
+      disallowed: flagValue(featurePolisher.args, "--disallowedTools"),
+      description: featurePolisher.prompt.includes("Keep count of tokens."),
+      findings: ["completeness-1", "security-1"].map((id) =>
+        featurePolisher.prompt.includes(`<finding id="${id}">`),
+      ),
+    }).toEqual({
+      cwd: path.join(root, "s", "_feature-review", "repo"),
+      disallowed: undefined,
+      description: true,
+      findings: [true, true],
+    });
     // Every implementer's agent call, the result retry's included, ran with
     // the implementer's settings: config.yaml's over the defaults. The fixer
     // and the polisher ran with their defaults.
@@ -717,6 +907,16 @@ test(
       securityAgain: stepFlags(toldAgain("security").args),
       polisher: stepFlags(polisher.args),
       report: stepFlags(invocationWith(IMPLEMENTER_TEXT, REPORT_TEXT).args),
+      featureCompleteness: stepFlags(
+        invocationWith(featureLensText("completeness")).args,
+      ),
+      featureConventions: stepFlags(
+        invocationWith(featureLensText("conventions")).args,
+      ),
+      featureSecurity: stepFlags(
+        invocationWith(featureLensText("security")).args,
+      ),
+      featurePolisher: stepFlags(featurePolisher.args),
     }).toEqual({
       implementer: implementerSettings,
       retry: implementerSettings,
@@ -728,6 +928,10 @@ test(
       securityAgain: lensSettings("max"),
       polisher: fixerSettings,
       report: implementerSettings,
+      featureCompleteness: lensSettings("high"),
+      featureConventions: lensSettings("high"),
+      featureSecurity: lensSettings("max"),
+      featurePolisher: fixerSettings,
     });
 
     // The story run's logs hold what the implementer left uncommitted, in
@@ -829,7 +1033,9 @@ test(
       ...byTranscript(lines.slice(5, 8)),
       ...lines.slice(8, 10),
       ...byTranscript(lines.slice(10, 12)),
-      ...lines.slice(12),
+      ...lines.slice(12, 13),
+      ...byTranscript(lines.slice(13, 16)),
+      ...lines.slice(16),
     ]).toEqual([
       {
         ...each,
@@ -955,6 +1161,38 @@ test(
         outcome: "returned",
         transcript: "report/1-implementer.transcript.jsonl",
       },
+      // The feature review's lines name no story.
+      ...REVIEWING.map((lens, index) => ({
+        ...lensLine,
+        story: null,
+        step: lens,
+        ...(lens === "security" ? { effort: "max" } : {}),
+        transcript: `_feature-review/${index + 1}-${lens}.transcript.jsonl`,
+      })),
+      {
+        ...each,
+        story: null,
+        step: "polisher",
+        effort: "high",
+        tokens: {
+          input: 640,
+          output: 5_120,
+          cacheRead: 80_000,
+          cacheWrite: 10_240,
+        },
+        costUsd: 0.75,
+        turns: 6,
+        outcome: "returned",
+        transcript: "_feature-review/4-polisher.transcript.jsonl",
+      },
+      {
+        ...checkRun,
+        story: null,
+        outcome: "passed",
+        exitCode: 0,
+        fingerprint: null,
+        output: "_feature-review/5-full-fixed.log",
+      },
     ]);
     const drainFile = (file: string) =>
       readFile(path.join(runs, drains[0] ?? "", ...file.split("/")), "utf8");
@@ -969,6 +1207,10 @@ test(
       [lines[10], 4],
       [lines[11], 4],
       [lines[12], 5],
+      [lines[13], 4],
+      [lines[14], 4],
+      [lines[15], 4],
+      [lines[16], 6],
     ] as const) {
       const transcript = await drainFile(pathOf(line, "transcript"));
       const last: unknown = JSON.parse(
@@ -981,6 +1223,7 @@ test(
     );
     expect(await drainFile(pathOf(lines[4], "output"))).toBe("");
     expect(await drainFile(pathOf(lines[9], "output"))).toBe("");
+    expect(await drainFile(pathOf(lines[17], "output"))).toBe("");
     expect(
       await repo.git(
         "ls-tree",
@@ -991,7 +1234,8 @@ test(
     ).toBe("");
 
     // Each story that ran has its story run's state, with its steps and how
-    // it ended, in files with LF line ends. The skipped story has none.
+    // it ended, in files with LF line ends. The skipped story has none, and
+    // nor has the feature review.
     const states = await storyRunFiles(runs);
     expect(Object.keys(states)).toEqual([
       "accounting/ledger/1.json",
@@ -1208,6 +1452,11 @@ test(
       ...Object.keys(RE_REVIEWING).map(() => "lens"),
       ...Object.keys(RE_REVIEWING).map(() => "remove"),
       "prune",
+      // And for the feature review's round.
+      ...REVIEWING.map(() => "add"),
+      ...REVIEWING.map(() => "lens"),
+      ...REVIEWING.map(() => "remove"),
+      "prune",
     ]);
 
     expect(await excluded(repo)).toContain(".sandcastle/");
@@ -1232,9 +1481,15 @@ test(
       "03-total.md": stories["03-total.md"],
     });
 
-    // A second drain drains nothing new: the total still waits on the report.
+    // A second drain drains nothing new: the total still waits on the report,
+    // and with no story drained, it reviews no feature.
     const featureTip = await repo.git("rev-parse", "feature/accounting");
-    const storyBranches = await repo.git("branch", "--list", "story/*");
+    const storyBranches = await repo.git(
+      "branch",
+      "--list",
+      "story/*",
+      "feature-review/*",
+    );
     const filesAfterFirst = await storyFiles(repo);
     const calls = invocations.length;
 
@@ -1256,7 +1511,9 @@ test(
       "Accounting: 0 drained, 1 skipped, on feature/accounting",
     ]);
     expect(await repo.git("rev-parse", "feature/accounting")).toBe(featureTip);
-    expect(await repo.git("branch", "--list", "story/*")).toBe(storyBranches);
+    expect(
+      await repo.git("branch", "--list", "story/*", "feature-review/*"),
+    ).toBe(storyBranches);
     expect(await storyFiles(repo)).toEqual(filesAfterFirst);
     expect(await stub.invocations()).toHaveLength(calls);
     expect(await untouched(repo)).toEqual(before);
