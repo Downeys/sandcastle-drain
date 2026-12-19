@@ -364,7 +364,7 @@ function findingsText(count: number): string {
 function lensCallText(
   call: Extract<StepEnded, { step: Lens }>["call"],
 ): string {
-  if (call.kind === "out-of-step") return "left the story out of step";
+  if (call.kind === "out-of-step") return "left its branch out of step";
   if (call.kind !== "returned") return endText(call);
   const { length } = call.result.findings;
   if (length === 0) return "returned no findings";

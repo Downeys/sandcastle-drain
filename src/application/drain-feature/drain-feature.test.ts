@@ -1613,7 +1613,7 @@ test.each<{
     name: "said it fixed a finding with no commit",
     calls: [polished([fixedIt(DEFECT)], 0)],
     reason:
-      "the polisher said it fixed 1 finding, but no commit reached its story branch",
+      "the polisher said it fixed 1 finding, but no commit reached its branch",
   },
 ])(
   "a story whose polisher $name needs a human, runs no check after it, and lands nothing",
@@ -2244,7 +2244,7 @@ test.each<{
       "the security lens's agent call ended early (max_turns): it reached its maxTurns limit",
   },
   {
-    name: "left the story out of step",
+    name: "left its branch out of step",
     calls: [
       {
         kind: "out-of-step",
@@ -2252,7 +2252,7 @@ test.each<{
       },
     ],
     reason:
-      "the security lens left the story out of step: it changed the story's clone: sneaky.txt",
+      "the security lens left its branch out of step: it changed the story's clone: sneaky.txt",
   },
   {
     name: "gave no valid result after its 2 result retries",

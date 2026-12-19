@@ -597,14 +597,14 @@ test.each<[string, DrainFeatureEvent, string]>([
     "ledger: security lens returned no findings",
   ],
   [
-    "a lens's step that left the story out of step",
+    "a lens's step that left its branch out of step",
     {
       kind: "step-ended",
       story: LEDGER,
       step: "security",
       call: { kind: "out-of-step", reason: "it changed the story's clone: x" },
     },
-    "ledger: security lens left the story out of step",
+    "ledger: security lens left its branch out of step",
   ],
   [
     "a lens's step that failed",

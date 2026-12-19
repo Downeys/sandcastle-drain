@@ -71,9 +71,9 @@ test.each<[string, AgentCallOutcome<null>, string]>([
     "the security lens's agent call ended early (budget_exhausted): it reached its maxBudgetUsd limit",
   ],
   [
-    "left the story out of step",
+    "left its branch out of step",
     { kind: "out-of-step", reason: "its run brought 1 commit to the story" },
-    "the security lens left the story out of step: its run brought 1 commit to the story",
+    "the security lens left its branch out of step: its run brought 1 commit to the story",
   ],
 ])(
   "a lens's agent call that %s is a problem, named for the lens",

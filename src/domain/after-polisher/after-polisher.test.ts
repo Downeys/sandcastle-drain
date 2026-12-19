@@ -36,12 +36,12 @@ test.each<[string, AgentCallOutcome<PolisherResult>, string]>([
   [
     "said it fixed a finding, with no commit",
     returned([FIXED, DECLINED], 0),
-    "the polisher said it fixed 1 finding, but no commit reached its story branch",
+    "the polisher said it fixed 1 finding, but no commit reached its branch",
   ],
   [
     "said it fixed 2 findings, with no commit",
     returned([FIXED, { ...FIXED, findingId: "security-3" }], 0),
-    "the polisher said it fixed 2 findings, but no commit reached its story branch",
+    "the polisher said it fixed 2 findings, but no commit reached its branch",
   ],
   [
     "failed",

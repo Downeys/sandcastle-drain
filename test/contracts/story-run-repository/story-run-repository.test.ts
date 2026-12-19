@@ -670,7 +670,7 @@ const roundTrips: readonly {
     outcome: {
       kind: "needs-human",
       reason:
-        "the polisher said it fixed 1 finding, but no commit reached its story branch",
+        "the polisher said it fixed 1 finding, but no commit reached its branch",
     },
   },
   {
