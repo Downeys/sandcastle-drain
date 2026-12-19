@@ -4488,6 +4488,139 @@ test("routes a feature review's design finding to the polisher when it's in a fi
   });
 });
 
+test.each<{
+  name: string;
+  script: ConstructorParameters<typeof FakeAgentRunner>[0][string];
+  config?: Partial<Config>;
+  reason: string;
+}>([
+  {
+    name: "its fix loop fails the same way after the fixer",
+    script: {
+      kind: "opens",
+      lenses: { security: [found(DEFECT)] },
+      polisher: [polished([fixedIt(DEFECT)])],
+      checks: {
+        checks: {
+          tests: [
+            failing(1, "FAIL ledger.test.ts\n"),
+            failing(1, "FAIL ledger.test.ts\n"),
+          ],
+        },
+      },
+      fixer: [{ kind: "returned", result: null, commits: 1 }],
+    },
+    reason:
+      "the fixer's run 1 left the full checks failing the same way: tests",
+  },
+  {
+    name: "its polisher gives no valid result after its 2 result retries",
+    script: {
+      kind: "opens",
+      lenses: { security: [found(DEFECT)] },
+      polisher: [polisherNoResult(), polisherNoResult(), polisherNoResult()],
+    },
+    reason: "the polisher's reply has no <polisher-result> block",
+  },
+  {
+    name: "its polisher says it fixed a finding with no commit",
+    script: {
+      kind: "opens",
+      lenses: { security: [found(DEFECT)] },
+      polisher: [polished([fixedIt(DEFECT)], 0)],
+    },
+    reason:
+      "the polisher said it fixed 1 finding, but no commit reached its branch",
+  },
+  {
+    name: "its setup fails",
+    script: {
+      kind: "opens",
+      lenses: { security: [found(DEFECT)] },
+      checks: { setup: failing(254, "npm ERR! code ENOENT\n") },
+    },
+    config: { setup: "npm ci" },
+    reason: "its setup failed (exit 254): npm ERR! code ENOENT",
+  },
+  {
+    name: "its lens copies can't be added",
+    script: {
+      kind: "opens",
+      lensCopies: {
+        fails: "fatal: '/s/_feature-review/lenses/security' already exists",
+      },
+    },
+    reason:
+      "its lens copies couldn't be added: fatal: '/s/_feature-review/lenses/security' already exists",
+  },
+  {
+    name: "a lens's agent call fails",
+    script: {
+      kind: "opens",
+      lenses: {
+        security: [
+          { kind: "failed", reason: "claude-code exited with code 1" },
+        ],
+      },
+    },
+    reason:
+      "the security lens's agent call failed: claude-code exited with code 1",
+  },
+  {
+    name: "its sandbox doesn't open",
+    script: { kind: "unavailable", reason: "Docker isn't running" },
+    reason: "its sandbox didn't open: Docker isn't running",
+  },
+])(
+  "a feature review whose $name needs a human, who learns why, closes its sandbox, and lands nothing",
+  async ({ script, config, reason }) => {
+    const git = new FakeGit();
+    const agentRunner = runnerFor({
+      ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+      [FEATURE_REVIEW_SANDBOX]:
+        script.kind === "opens"
+          ? {
+              ...script,
+              // Its polisher and fixer commit, so there would be something
+              // to land.
+              whileRunning: () => {
+                git.commit("feature-review/accounting", {
+                  "reviewed.txt": "1\n",
+                });
+              },
+            }
+          : script,
+    });
+    const events: DrainFeatureEvent[] = [];
+    let ledgerSquash: string | undefined;
+
+    const result = await drain(
+      { config: configWith(config ?? {}), git, agentRunner },
+      (event) => {
+        events.push(event);
+        if (event.kind === "story-run-ended") {
+          ledgerSquash = git.tipOf("feature/accounting");
+        }
+      },
+    );
+
+    const outcome = { kind: "needs-human", reason };
+    expect(result).toMatchObject({ featureReview: { outcome } });
+    expect(events.at(-1)).toEqual({
+      kind: "feature-review-ended",
+      featureReviewBranch: "feature-review/accounting",
+      featureBranch: "feature/accounting",
+      outcome,
+    });
+    expect(git.tipOf("feature/accounting")).toBe(ledgerSquash);
+    expect(
+      agentRunner.calls
+        .filter((call) => call.story === FEATURE_REVIEW_SANDBOX)
+        .at(-1)?.kind,
+    ).toBe(script.kind === "opens" ? "closed" : undefined);
+  },
+);
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
