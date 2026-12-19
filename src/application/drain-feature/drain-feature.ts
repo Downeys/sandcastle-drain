@@ -53,6 +53,10 @@ import { withResultRetries } from "./utils/with-result-retries.ts";
  * isn't ready. Without an agent runner it stops before git, since drain has
  * no sandbox.
  *
+ * Once a story has drained in this drain, the feature review (ADR 0004)
+ * reviews the whole feature after the last story, and the result keeps what
+ * it came to.
+ *
  * Each story run's state is saved as it starts, after each step and as it
  * ends (ADR 0004), so the next drain can resume it. A save that fails stops
  * the drain, and the story stays in progress.
