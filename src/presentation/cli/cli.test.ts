@@ -480,16 +480,6 @@ test.each<[string, DrainFeatureEvent, string]>([
     "ledger: ui-ux lens started (claude-opus-5-5, effort high)",
   ],
   [
-    "the polisher's step, as it starts",
-    {
-      kind: "step-started",
-      story: LEDGER,
-      step: "polisher",
-      settings: LENS_SETTINGS,
-    },
-    "ledger: polisher started (claude-opus-5-5, effort high)",
-  ],
-  [
     "a lens's result retry",
     {
       kind: "result-retry-started",
@@ -627,6 +617,176 @@ test.each<[string, DrainFeatureEvent, string]>([
       triage: { polisher: [FINDING], deferred: [], dropped: [] },
     },
     "ledger: review round 1: 1 finding for the polisher, 0 deferred, 0 dropped",
+  ],
+])("says what became of %s", async (_, event, line) => {
+  const stdout = await stdoutOf([event]);
+
+  expect(stdout[0]).toBe(line);
+});
+
+/** The polisher's step settings when the config sets none. */
+const POLISHER: StepSettings = { ...SETTINGS, effort: "high" };
+
+/** The polisher's dispositions: fixed `fixed` findings, declined `declined`. */
+function dispositions(fixed: number, declined: number) {
+  return [
+    ...Array.from({ length: fixed }, (_, index) => ({
+      findingId: `security-${index + 1}`,
+      outcome: "fixed" as const,
+      reason: "Read the file once.",
+    })),
+    ...Array.from({ length: declined }, (_, index) => ({
+      findingId: `conventions-${index + 1}`,
+      outcome: "declined" as const,
+      reason: "It would add scope.",
+    })),
+  ];
+}
+
+test.each<[string, DrainFeatureEvent, string]>([
+  [
+    "the polisher's step, as it starts",
+    {
+      kind: "step-started",
+      story: LEDGER,
+      step: "polisher",
+      settings: POLISHER,
+    },
+    "ledger: polisher started (claude-opus-5-5, effort high)",
+  ],
+  [
+    "the polisher's result retry",
+    {
+      kind: "result-retry-started",
+      story: LEDGER,
+      step: "polisher",
+      retry: 1,
+      retries: 2,
+      problem: {
+        kind: "fails-schema",
+        detail: "✖ no disposition for security-2\n  → at dispositions",
+        block: "{}",
+      },
+    },
+    "ledger: polisher returned no valid result, retry 1 of 2",
+  ],
+  [
+    "the polisher's agent call",
+    {
+      kind: "agent-call-ended",
+      story: LEDGER,
+      step: "polisher",
+      settings: POLISHER,
+      call: {
+        outcome: {
+          kind: "returned",
+          result: { dispositions: dispositions(1, 1) },
+          commits: 1,
+        },
+        startedAt: "2026-12-14T10:45:00.000Z",
+        durationMs: 62_000,
+        tokens: { input: 5, output: 4_000, cacheRead: 60_000, cacheWrite: 0 },
+        costUsd: 1.25,
+        compactions: 0,
+        transcript: "ledger/9-polisher.transcript.jsonl",
+      },
+    },
+    "ledger: polisher's agent call: 1 min 2 s, 64,005 tokens, ~$1.25",
+  ],
+  [
+    "the polisher's step that fixed a finding and declined another",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "polisher",
+      call: {
+        kind: "returned",
+        result: { dispositions: dispositions(1, 1) },
+        commits: 1,
+      },
+    },
+    "ledger: polisher fixed 1 finding and declined 1, with 1 commit",
+  ],
+  [
+    "the polisher's step that fixed findings and declined others",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "polisher",
+      call: {
+        kind: "returned",
+        result: { dispositions: dispositions(2, 3) },
+        commits: 3,
+      },
+    },
+    "ledger: polisher fixed 2 findings and declined 3, with 3 commits",
+  ],
+  [
+    "the polisher's step that fixed every finding",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "polisher",
+      call: {
+        kind: "returned",
+        result: { dispositions: dispositions(2, 0) },
+        commits: 2,
+      },
+    },
+    "ledger: polisher fixed 2 findings, with 2 commits",
+  ],
+  [
+    "the polisher's step that declined every finding",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "polisher",
+      call: {
+        kind: "returned",
+        result: { dispositions: dispositions(0, 2) },
+        commits: 0,
+      },
+    },
+    "ledger: polisher declined 2 findings, with no commit",
+  ],
+  [
+    "the polisher's step that declined its one finding",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "polisher",
+      call: {
+        kind: "returned",
+        result: { dispositions: dispositions(0, 1) },
+        commits: 0,
+      },
+    },
+    "ledger: polisher declined 1 finding, with no commit",
+  ],
+  [
+    "the polisher's step that gave no valid result",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "polisher",
+      call: {
+        kind: "no-result",
+        problem: { kind: "missing" },
+        commits: 1,
+        session: "9015e55a-1ed9-4c4e-8f00-000000000005",
+      },
+    },
+    "ledger: polisher returned no valid result",
+  ],
+  [
+    "the polisher's step that ended out of step",
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "polisher",
+      call: { kind: "out-of-step", reason: "the story branch is gone" },
+    },
+    "ledger: polisher ended out of step with the host",
   ],
 ])("says what became of %s", async (_, event, line) => {
   const stdout = await stdoutOf([event]);
