@@ -470,6 +470,20 @@ test.each<[string, DrainFeatureEvent, string]>([
     "ledger: review round 1: completeness, conventions, security and ui-ux",
   ],
   [
+    "a re-review, as it starts, with the lenses it leaves out",
+    {
+      kind: "review-round-started",
+      story: LEDGER,
+      round: 2,
+      lenses: ["conventions", "security"],
+      notApplicable: [
+        { lens: "completeness", because: "nothing-routed" },
+        { lens: "ui-ux", because: "nothing-routed" },
+      ],
+    },
+    "ledger: review round 2: conventions and security (completeness doesn't re-run: none of its findings went to the polisher; ui-ux doesn't re-run: none of its findings went to the polisher)",
+  ],
+  [
     "a lens's step, as it starts",
     {
       kind: "step-started",
@@ -605,6 +619,7 @@ test.each<[string, DrainFeatureEvent, string]>([
           { finding: FINDING, because: "no-evidence" },
         ],
       },
+      reopened: [],
     },
     "ledger: review round 1: 0 findings for the polisher, 3 deferred, 2 dropped",
   ],
@@ -615,8 +630,20 @@ test.each<[string, DrainFeatureEvent, string]>([
       story: LEDGER,
       round: 1,
       triage: { polisher: [FINDING], deferred: [], dropped: [] },
+      reopened: [],
     },
     "ledger: review round 1: 1 finding for the polisher, 0 deferred, 0 dropped",
+  ],
+  [
+    "a re-review that reopened two findings, as it ends",
+    {
+      kind: "review-round-ended",
+      story: LEDGER,
+      round: 2,
+      triage: { polisher: [FINDING], deferred: [], dropped: [] },
+      reopened: [FINDING, FINDING],
+    },
+    "ledger: review round 2: 1 finding for the polisher, 2 reopened, 0 deferred, 0 dropped",
   ],
 ])("says what became of %s", async (_, event, line) => {
   const stdout = await stdoutOf([event]);

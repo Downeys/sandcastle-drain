@@ -1,6 +1,6 @@
 import type { Lens } from "../lens/lens.ts";
 import { matchesGlob } from "../matches-glob/matches-glob.ts";
-import type { NotApplicableLens } from "./types/not-applicable-lens.ts";
+import type { NotApplicableLens } from "../types/not-applicable-lens.ts";
 
 /**
  * Which of the config's lenses review a story, in the config's order

@@ -3741,7 +3741,13 @@ function quietReview(
         step: lens,
         call: nothing,
       })),
-      { kind: "review-round-ended", story: heading, round: 1, triage: routed },
+      {
+        kind: "review-round-ended",
+        story: heading,
+        round: 1,
+        triage: routed,
+        reopened: [],
+      },
     ],
     steps: ["step-started", "agent-call-ended", "step-ended"].flatMap((kind) =>
       QUIET_LENSES.map((lens) => `${kind} ${lens}`),

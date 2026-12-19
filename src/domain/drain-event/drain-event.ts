@@ -2,10 +2,11 @@ import type { AgentCall } from "../agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { CheckRun } from "../check-run/check-run.ts";
 import type { ResultProblem } from "../agent-call-outcome/types/result-problem.ts";
+import type { Finding } from "../finding/finding.ts";
 import type { ImplementerResult } from "../implementer-result/implementer-result.ts";
 import type { Lens } from "../lens/lens.ts";
 import type { LensResult } from "../lens-result/lens-result.ts";
-import type { NotApplicableLens } from "../lenses-that-apply/types/not-applicable-lens.ts";
+import type { NotApplicableLens } from "../types/not-applicable-lens.ts";
 import type { PolisherResult } from "../polisher-result/polisher-result.ts";
 import type { SetupRun } from "../setup-run/setup-run.ts";
 import type { StepSettings } from "../step-settings/step-settings.ts";
@@ -190,7 +191,14 @@ export type DrainEvent =
       readonly kind: "review-round-ended";
       readonly story: StoryHeading;
       readonly round: number;
+      /** Where triage routed the round's new findings. */
       readonly triage: Triage;
+      /**
+       * The reopened findings (GLOSSARY.md): earlier findings the polisher said
+       * it fixed that their lenses report unresolved, in the config's order of
+       * lenses. They go to the polisher again, after the triage's.
+       */
+      readonly reopened: readonly Finding[];
     }
   | {
       /**

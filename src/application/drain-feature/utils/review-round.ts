@@ -167,6 +167,7 @@ export async function reviewRound(
     story: heading,
     round,
     triage: routed,
+    reopened: [],
   });
 
   const next = afterReviewRound({

@@ -210,6 +210,10 @@ _Avoid_: follow-up, tech debt, backlog item
 A finding routed to the polisher that it declined to fix, with its reason, left for a person to decide on.
 _Avoid_: rejected finding, won't-fix
 
+**Reopened finding**:
+A finding the polisher said it fixed that its lens, in the next review round, reports unresolved, so it goes to the polisher again.
+_Avoid_: regressed finding, reopened issue
+
 **Disposition**:
 The polisher's answer to a finding routed to it: fixed, or declined with a reason.
 _Avoid_: resolution, status
