@@ -14,6 +14,10 @@ type StoryStatus = Extract<
 >["status"];
 type Step = Extract<DrainFeatureEvent, { kind: "step-started" }>["step"];
 type StepEnded = Extract<DrainFeatureEvent, { kind: "step-ended" }>;
+type Lens = Extract<
+  DrainFeatureEvent,
+  { kind: "review-round-started" }
+>["lenses"][number];
 type NotApplicableLens = Extract<
   DrainFeatureEvent,
   { kind: "review-round-started" }
@@ -171,10 +175,8 @@ function eventText(event: DrainFeatureEvent): string {
       ]);
     case "review-round-ended": {
       const { polisher, deferred, dropped } = event.triage;
-      const findings =
-        polisher.length === 1 ? "1 finding" : `${polisher.length} findings`;
       return lines([
-        `${event.story.id}: review round ${event.round}: ${findings} for the polisher, ${deferred.length} deferred, ${dropped.length} dropped`,
+        `${event.story.id}: review round ${event.round}: ${findingsText(polisher.length)} for the polisher, ${deferred.length} deferred, ${dropped.length} dropped`,
       ]);
     }
     case "status-not-written":
@@ -264,6 +266,7 @@ function stepText(step: Step): string {
   switch (step) {
     case "implementer":
     case "fixer":
+    case "polisher":
       return step;
     case "completeness":
     case "conventions":
@@ -284,6 +287,8 @@ function stepEndText(event: StepEnded): string {
       return callText(event.call);
     case "fixer":
       return fixerCallText(event.call);
+    case "polisher":
+      return polisherCallText(event.call);
     case "completeness":
     case "conventions":
     case "security":
@@ -322,18 +327,40 @@ function fixerCallText(
   >["call"],
 ): string {
   if (call.kind !== "returned") return endText(call);
-  const commits =
-    call.commits === 0
-      ? "no commit"
-      : call.commits === 1
-        ? "1 commit"
-        : `${call.commits} commits`;
-  return `finished, with ${commits}`;
+  return `finished, with ${commitsText(call.commits)}`;
+}
+
+/** A step's commits, such as `no commit` or `3 commits`. */
+function commitsText(commits: number): string {
+  if (commits === 0) return "no commit";
+  return commits === 1 ? "1 commit" : `${commits} commits`;
+}
+
+/** How the polisher's step ended, after its name. */
+function polisherCallText(
+  call: Extract<StepEnded, { step: "polisher" }>["call"],
+): string {
+  if (call.kind !== "returned") return endText(call);
+  const { dispositions } = call.result;
+  const fixed = dispositions.filter(({ outcome }) => outcome === "fixed");
+  const declined = dispositions.length - fixed.length;
+  const said =
+    fixed.length === 0
+      ? `declined ${findingsText(declined)}`
+      : declined === 0
+        ? `fixed ${findingsText(fixed.length)}`
+        : `fixed ${findingsText(fixed.length)} and declined ${declined}`;
+  return `${said}, with ${commitsText(call.commits)}`;
+}
+
+/** A count of findings, such as `1 finding` or `0 findings`. */
+function findingsText(count: number): string {
+  return count === 1 ? "1 finding" : `${count} findings`;
 }
 
 /** How a lens's step ended, after its name. */
 function lensCallText(
-  call: Exclude<StepEnded, { step: "implementer" | "fixer" }>["call"],
+  call: Extract<StepEnded, { step: Lens }>["call"],
 ): string {
   if (call.kind === "out-of-step") return "left the story out of step";
   if (call.kind !== "returned") return endText(call);

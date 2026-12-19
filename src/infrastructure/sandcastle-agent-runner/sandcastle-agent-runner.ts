@@ -15,13 +15,16 @@ import type { FixerInput } from "../../application/contracts/agent-runner/types/
 import type { FixerResume } from "../../application/contracts/agent-runner/types/fixer-resume.ts";
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
 import type { LensCopiesAddition } from "../../application/contracts/agent-runner/types/lens-copies-addition.ts";
+import type { PolisherInput } from "../../application/contracts/agent-runner/types/polisher-input.ts";
 import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
 import type { AgentCall } from "../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { Finding } from "../../domain/finding/finding.ts";
 import type { ImplementerResult } from "../../domain/implementer-result/implementer-result.ts";
 import type { Lens } from "../../domain/lens/lens.ts";
 import type { LensResult } from "../../domain/lens-result/lens-result.ts";
+import type { PolisherResult } from "../../domain/polisher-result/polisher-result.ts";
 import type { StepSettings } from "../../domain/step-settings/step-settings.ts";
 import type { Step } from "../../domain/types/step.ts";
 import { RUNS_FOLDER } from "../constants/runs-folder.ts";
@@ -44,6 +47,8 @@ import { inLensCopy } from "./utils/in-lens-copy.ts";
 import { lensPrompt } from "./utils/lens-prompt.ts";
 import { lensResultFrom } from "./utils/lens-result-from.ts";
 import { parseTagged } from "./utils/parse-tagged.ts";
+import { polisherPrompt } from "./utils/polisher-prompt.ts";
+import { polisherResultSchemaFor } from "./utils/polisher-result-schema-for.ts";
 import { resultRetryPrompt } from "./utils/result-retry-prompt.ts";
 import { singleQuoted } from "./utils/single-quoted.ts";
 import { thisCallSpend } from "./utils/this-call-spend.ts";
@@ -52,6 +57,9 @@ import { withCleanTree } from "./utils/with-clean-tree.ts";
 
 /** The tag of the block that holds the implementer's structured result. */
 const IMPLEMENTER_TAG = "implementer-result";
+
+/** The tag of the block that holds the polisher's structured result. */
+const POLISHER_TAG = "polisher-result";
 
 /** The tag of the block that holds a lens's structured result. */
 const LENS_TAG = "lens-result";
@@ -233,6 +241,9 @@ export class SandcastleAgentRunner implements AgentRunner {
         addLensCopies: (lenses) => addLensCopies(open, lenses),
         runFixer: (input, settings) => runFixer(open, input, settings),
         resumeFixer: (resume, settings) => resumeFixer(open, resume, settings),
+        runPolisher: (input, settings) => runPolisher(open, input, settings),
+        retryPolisher: (findings, retry, settings) =>
+          retryPolisher(open, findings, retry, settings),
         checks: new SandcastleCheckRunner({
           sandbox,
           story: story.id,
@@ -310,6 +321,41 @@ async function resumeFixer(
     step: "fixer",
     agent: agentFor(settings, ["--resume", resume.session]),
     prompt: await fixerResumedPrompt(resume),
+  });
+}
+
+/**
+ * The polisher's agent call (ADR 0005), in a fresh session in the story's
+ * clone, as the implementer's and the fixer's are. Its result's schema is
+ * built for the findings, so a result that misses one fails it.
+ */
+async function runPolisher(
+  open: OpenSandbox,
+  input: PolisherInput,
+  settings: StepSettings,
+): Promise<AgentCall<PolisherResult>> {
+  return structuredCall(open, {
+    step: "polisher",
+    tag: POLISHER_TAG,
+    schema: polisherResultSchemaFor(input.findings),
+    agent: agentFor(settings),
+    prompt: await polisherPrompt(input),
+  });
+}
+
+/** A result retry of the polisher's, as the implementer's is. */
+async function retryPolisher(
+  open: OpenSandbox,
+  findings: readonly Finding[],
+  retry: ResultRetry,
+  settings: StepSettings,
+): Promise<AgentCall<PolisherResult>> {
+  return structuredCall(open, {
+    step: "polisher",
+    tag: POLISHER_TAG,
+    schema: polisherResultSchemaFor(findings),
+    agent: agentFor(settings, ["--resume", retry.session]),
+    prompt: resultRetryPrompt(POLISHER_TAG, retry),
   });
 }
 

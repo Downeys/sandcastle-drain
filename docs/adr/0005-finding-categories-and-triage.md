@@ -41,6 +41,8 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   - starts fresh
   - may refactor within the story's changes, but never adds scope
   - answers each routed finding with a disposition: `fixed`, or `declined` with a reason
+  - must answer every routed finding exactly once. A result that misses a finding, answers one twice, or names an id that wasn't routed fails its schema, and gets a result retry that says which.
+  - can't say it fixed a finding without a commit: a `fixed` disposition while no commit of its step reached the story branch makes the story need a human ([ADR 0004](0004-story-pipeline-and-loop-limits.md))
 - **Deferred and declined findings** go into the feature's pull request description, so a person decides. In `branch` mode they go into the drain summary instead.
 
 Results are structured:
@@ -51,6 +53,8 @@ Results are structured:
   - A finding's `file`, `lines` and `evidence` may be missing or `null`, its `suggestedFix` is `""` when missing, and a missing `previous` is `[]`. So a finding that lacks evidence is dropped by triage, not by the schema.
   - drain makes a finding's `file` a path from the repo's root, with `/` between folders, even when the lens gives its lens copy's absolute path.
 - The polisher returns `{dispositions: [{findingId, outcome, reason}], subject}`. The `subject` is optional, and only the feature review uses it, as the subject of its squash commit ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
+  - A disposition's `outcome` is `fixed` or `declined`, and its `reason` isn't blank for either.
+  - drain checks the coverage only once the result's types are right, so a result of the wrong shape is told about its shape first.
 
 ## Considered options
 

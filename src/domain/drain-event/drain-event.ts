@@ -6,6 +6,7 @@ import type { ImplementerResult } from "../implementer-result/implementer-result
 import type { Lens } from "../lens/lens.ts";
 import type { LensResult } from "../lens-result/lens-result.ts";
 import type { NotApplicableLens } from "../lenses-that-apply/types/not-applicable-lens.ts";
+import type { PolisherResult } from "../polisher-result/polisher-result.ts";
 import type { SetupRun } from "../setup-run/setup-run.ts";
 import type { StepSettings } from "../step-settings/step-settings.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
@@ -125,6 +126,14 @@ export type DrainEvent =
       readonly call: AgentCall<LensResult>;
     }
   | {
+      /** As the implementer's, for one of the polisher's agent calls. */
+      readonly kind: "agent-call-ended";
+      readonly story: StoryHeading;
+      readonly step: "polisher";
+      readonly settings: StepSettings;
+      readonly call: AgentCall<PolisherResult>;
+    }
+  | {
       /** The ledger didn't take a line, and the drain carries on. */
       readonly kind: "ledger-not-written";
       readonly story: StoryHeading;
@@ -154,6 +163,13 @@ export type DrainEvent =
       readonly story: StoryHeading;
       readonly step: Lens;
       readonly call: AgentCallOutcome<LensResult>;
+    }
+  | {
+      /** As the implementer's, for the polisher's step. */
+      readonly kind: "step-ended";
+      readonly story: StoryHeading;
+      readonly step: "polisher";
+      readonly call: AgentCallOutcome<PolisherResult>;
     }
   | {
       /**

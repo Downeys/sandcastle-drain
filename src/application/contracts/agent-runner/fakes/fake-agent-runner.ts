@@ -1,8 +1,10 @@
 import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../../../domain/agent-call-outcome/agent-call-outcome.ts";
+import type { Finding } from "../../../../domain/finding/finding.ts";
 import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
 import type { Lens } from "../../../../domain/lens/lens.ts";
 import type { LensResult } from "../../../../domain/lens-result/lens-result.ts";
+import type { PolisherResult } from "../../../../domain/polisher-result/polisher-result.ts";
 import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
 import type { Check } from "../../../../domain/check/check.ts";
 import type { CheckTier } from "../../../../domain/types/check-tier.ts";
@@ -15,6 +17,7 @@ import type { ImplementerInput } from "../types/implementer-input.ts";
 import type { LensCopies } from "../types/lens-copies.ts";
 import type { LensCopiesAddition } from "../types/lens-copies-addition.ts";
 import type { LensInput } from "../types/lens-input.ts";
+import type { PolisherInput } from "../types/polisher-input.ts";
 import type { ResultRetry } from "../types/result-retry.ts";
 import type { SandboxOpening } from "../types/sandbox-opening.ts";
 
@@ -23,7 +26,8 @@ import type { SandboxOpening } from "../types/sandbox-opening.ts";
  * took, or the error it throws. A call given as an outcome alone takes the
  * default figures. Its session is then a `no-result` outcome's own, or else
  * the one the call resumes, or else `session-<story id>` for the
- * implementer and `fixer-session-<story id>` for the fixer.
+ * implementer, `fixer-session-<story id>` for the fixer and
+ * `polisher-session-<story id>` for the polisher.
  */
 type ScriptedCall<R> = AgentCall<R> | AgentCallOutcome<R> | Error;
 
@@ -61,6 +65,12 @@ type ScriptedStory =
        * that resumes it. Defaults to none.
        */
       readonly fixer?: readonly ScriptedCall<null>[];
+      /**
+       * The polisher's agent calls, in order: its first, then each result
+       * retry. Defaults to none. The fake replays them as they are, and
+       * checks no dispositions against the findings.
+       */
+      readonly polisher?: readonly ScriptedCall<PolisherResult>[];
       /**
        * Each lens's agent calls, in order: its first, then each result
        * retry. A lens with none scripted finds nothing.
@@ -104,6 +114,19 @@ type FakeAgentRunnerCall =
       readonly kind: "fixer-resumed";
       readonly story: string;
       readonly resume: FixerResume;
+      readonly settings: StepSettings;
+    }
+  | {
+      readonly kind: "polished";
+      readonly story: string;
+      readonly input: PolisherInput;
+      readonly settings: StepSettings;
+    }
+  | {
+      readonly kind: "polisher-retried";
+      readonly story: string;
+      readonly findings: readonly Finding[];
+      readonly retry: ResultRetry;
       readonly settings: StepSettings;
     }
   | {
@@ -170,6 +193,7 @@ export class FakeAgentRunner implements AgentRunner {
     this.#calls.push({ kind: "opened", story: story.id, branch: story.branch });
     const retries = [...(scripted.retries ?? [])];
     const fixes = [...(scripted.fixer ?? [])];
+    const polishes = [...(scripted.polisher ?? [])];
     // The sandbox's agent calls and check runs, numbered as the sandcastle
     // agent runner numbers them.
     let runs = 0;
@@ -191,6 +215,15 @@ export class FakeAgentRunner implements AgentRunner {
       if (next === undefined) {
         throw new Error(
           `The fake agent runner has no fixer call scripted for ${story.id}.`,
+        );
+      }
+      return next;
+    };
+    const nextPolish = (): ScriptedCall<PolisherResult> => {
+      const next = polishes.shift();
+      if (next === undefined) {
+        throw new Error(
+          `The fake agent runner has no polisher call scripted for ${story.id}.`,
         );
       }
       return next;
@@ -240,6 +273,29 @@ export class FakeAgentRunner implements AgentRunner {
             settings,
           });
           return replay(nextFix(), "fixer", resume.session);
+        },
+        runPolisher: async (input, settings) => {
+          this.#calls.push({
+            kind: "polished",
+            story: story.id,
+            input,
+            settings,
+          });
+          return replay(
+            nextPolish(),
+            "polisher",
+            `polisher-session-${story.id}`,
+          );
+        },
+        retryPolisher: async (findings, retry, settings) => {
+          this.#calls.push({
+            kind: "polisher-retried",
+            story: story.id,
+            findings,
+            retry,
+            settings,
+          });
+          return replay(nextPolish(), "polisher", retry.session);
         },
         checks: new FakeCheckRunner({
           story: story.id,

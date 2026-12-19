@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run each ready story's setup and implementer with its step settings, through sandcastle with a stub `claude`, run the full checks and the fixer until they pass, review each green story with its lenses in parallel and triage their findings, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, and record every agent call and check run in the drain's [ledger](#the-ledger). Until the polisher arrives, a story whose lenses route a finding to it needs a human. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run each ready story's setup and implementer with its step settings, through sandcastle with a stub `claude`, run the full checks and the fixer until they pass, review each green story with its lenses in parallel and triage their findings, have the polisher resolve the findings routed to it and run the full checks and the fixer again, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, and record every agent call and check run in the drain's [ledger](#the-ledger). Until the re-review arrives, nothing reviews the polisher's work. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -236,7 +236,7 @@ Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and
 - `outcome` is what drain made of the agent call: `returned`, `no-result`, `failed`, `ended-early` or `out-of-step`. `terminalReason` is the reason Claude Code gave for stopping.
 - A figure drain couldn't read, such as the tokens of an agent call that was cut off, is `null`.
 - `transcript` is the path, in the drain's folder, of the agent call's raw stream.
-- `leftovers` is the path, in the drain's folder, of a patch of what the agent call left behind, or `null` if it left nothing: the files the implementer or the fixer didn't commit, or all that a lens changed in its lens copy.
+- `leftovers` is the path, in the drain's folder, of a patch of what the agent call left behind, or `null` if it left nothing: the files the implementer, the fixer or the polisher didn't commit, or all that a lens changed in its lens copy.
 - `label` is the drain's experiment label, from `drain run --label <name>`, which `drain report` compares drains by.
 
 A check run's line, spread out the same way:

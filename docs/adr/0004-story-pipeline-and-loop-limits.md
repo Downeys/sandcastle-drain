@@ -29,6 +29,10 @@ A short loop of implement-then-review produces work that is ready for polish, no
    - A story that is still red needs a human and isn't merged.
 3. **Review round.** The applicable lenses review the story's changes in parallel, read-only, each in its own lens copy (see [Lenses in parallel](#lenses-in-parallel)). Triage routes their findings ([ADR 0005](0005-finding-categories-and-triage.md)).
 4. **Polish.** If anything was routed, the polisher resolves it in a fresh session, and then the fix loop runs again.
+   - The polisher works in the story's clone, as the implementer and the fixer do. Its prompt holds the routed findings, the story, the story's changes that the lenses reviewed, and the fast checks. It answers each finding with a disposition ([ADR 0005](0005-finding-categories-and-triage.md)).
+   - A polisher call that fails, ends early, ends out of step, or has no valid result after its retries makes the story need a human, and no check runs after it.
+   - A `fixed` disposition while no commit of the polisher's step reached the story branch counts as `needs-human`, as `done` with no commits does for the implementer.
+   - The fix loop after the polish starts fresh: a new fixer session, its own 5 fixer runs, and its full checks' rounds counted from 0 again. A story still red after it needs a human.
 5. **Re-review.**
    - There are at most two re-reviews, and each covers only what changed since the previous round.
    - Conventions and security always re-run. Any other lens re-runs only if it had findings routed in the previous round, and then it sees its own earlier findings.
@@ -75,6 +79,8 @@ After the last story, the **feature review** runs once over the whole feature (`
   - The state holds the story, its story run's number, its story branch, each completed step with its outcome and the session of its last agent call, and how the story run ended. It's in `.sandcastle-drain/runs/story-runs/<feature>/<story>/<n>.json`, a file for each story run, numbered from 1 for each story. It's kept outside any drain's folder, since a story run can outlast its drain.
     - Each round of the fix loop's full checks is a step of its own. It holds its round, each check's outcome and the round's failure fingerprint, so a resumed fix loop can tell a repeat of the last round. Each fixer step holds the round its agent call starts, its outcome and its session, which the next round's fixer call resumes.
     - Each review round is one step, saved once after every lens has settled, since a step can't be saved while another is being saved. It holds its round, the story's `head` on the host that the lenses reviewed, the `sandboxHead` their lens copies started from, each lens's last agent call with its outcome and session, and where triage routed the findings: to the polisher, deferred, or dropped with the reason. A resumed review round runs again from the start.
+    - The polisher's step holds the review round it answers, its last agent call's outcome and session, and its declined findings, each whole with its reason. It's saved whatever the call came to, so the declined findings outlive a story that needs a human.
+    - The fix loop after a polish counts its rounds from 0 again, so a resume tells the two fix loops apart by the polisher's step between them.
   - drain saves it three times:
     - when the story run starts, before its story branch is cut, with no steps, so a story that needs a human before any step still has a state
     - after each step

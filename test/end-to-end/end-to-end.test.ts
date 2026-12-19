@@ -119,7 +119,8 @@ const LENS_USAGE: ModelUsage = {
 
 /**
  * What the ledger's lenses report, as each lens's agent prints it: findings
- * that triage only defers or drops, so the story still drains.
+ * that triage defers or drops, and two that it routes to the polisher, which
+ * fixes one and declines the other, so the story still drains.
  */
 const LENS_FINDINGS = {
   completeness: [
@@ -154,6 +155,15 @@ const LENS_FINDINGS = {
       file: "notes.txt",
       evidence: null,
     },
+    {
+      // Routed to the polisher, which declines it.
+      category: "convention",
+      summary: "ledger.txt's line has no full stop, as the repo's lines do.",
+      file: "ledger.txt",
+      lines: "1",
+      evidence: { source: "code", quote: "one line per agent call" },
+      suggestedFix: "End the line with a full stop.",
+    },
   ],
   security: [
     {
@@ -162,8 +172,48 @@ const LENS_FINDINGS = {
       file: "ledger.txt",
       evidence: { source: "code", quote: "one line per agent call" },
     },
+    {
+      // Routed to the polisher, which fixes it.
+      category: "security",
+      summary:
+        "totals.csv takes a story's id unquoted, so a comma adds a column.",
+      file: "totals.csv",
+      lines: "2",
+      evidence: { source: "code", quote: "ledger,120" },
+      suggestedFix: "Quote each story's id.",
+    },
   ],
 } as const;
+
+/** Text that the polisher's prompt holds. */
+const POLISHER_TEXT = "You are the polisher";
+
+/** The session the ledger's polisher reports. */
+const POLISHER_SESSION = "9015e55a-5e55-4c4e-8f00-00000000000a";
+
+/** What the ledger's polisher took. */
+const POLISHER_USAGE: ModelUsage = {
+  inputTokens: 640,
+  outputTokens: 5_120,
+  cacheReadInputTokens: 80_000,
+  cacheCreationInputTokens: 10_240,
+  costUSD: 0.75,
+};
+
+/** The ledger's polisher's answers to the two findings routed to it. */
+const DISPOSITIONS = [
+  {
+    findingId: "conventions-3",
+    outcome: "declined",
+    reason:
+      "The line's text is the story's own, so a full stop would change it.",
+  },
+  {
+    findingId: "security-2",
+    outcome: "fixed",
+    reason: "Each story's id is quoted.",
+  },
+] as const;
 
 /** The session the ledger's fixer reports. */
 const FIXER_SESSION = "f12e5e55-1ed9-4c4e-8f00-000000000006";
@@ -292,6 +342,26 @@ test(
             model_usage_since_last_result: { [MODEL]: FIXER_USAGE },
           },
         },
+        {
+          promptContains: POLISHER_TEXT,
+          commits: [
+            {
+              message: "fix(ledger): quote each story's id",
+              files: { "polished.txt": "Quoted each story's id.\n" },
+            },
+          ],
+          sessionId: POLISHER_SESSION,
+          stream: [
+            {
+              text: `Polished.\n\n<polisher-result>\n${JSON.stringify({ dispositions: DISPOSITIONS })}\n</polisher-result>`,
+            },
+          ],
+          result: {
+            num_turns: 6,
+            modelUsage: { [MODEL]: POLISHER_USAGE },
+            model_usage_since_last_result: { [MODEL]: POLISHER_USAGE },
+          },
+        },
         ...REVIEWING.map((lens) => ({
           promptContains: lensText(lens),
           sessionId: LENS_SESSIONS[lens],
@@ -378,9 +448,13 @@ test(
         "ledger: conventions lens's agent call: <time>, 108,800 tokens, ~$0.50",
         "ledger: security lens's agent call: <time>, 108,800 tokens, ~$0.50",
         "ledger: completeness lens returned 2 findings",
-        "ledger: conventions lens returned 2 findings",
-        "ledger: security lens returned 1 finding",
-        "ledger: review round 1: 0 findings for the polisher, 3 deferred, 2 dropped",
+        "ledger: conventions lens returned 3 findings",
+        "ledger: security lens returned 2 findings",
+        "ledger: review round 1: 2 findings for the polisher, 3 deferred, 2 dropped",
+        "ledger: polisher started (claude-opus-5-5, effort high)",
+        "ledger: polisher's agent call: <time>, 96,000 tokens, ~$0.75",
+        "ledger: polisher fixed 1 finding and declined 1, with 1 commit",
+        "ledger: full check fixed passed, <time>",
         "ledger: drained",
         "report: started on story/accounting/report",
         "report: setup passed, <time>",
@@ -413,9 +487,13 @@ test(
     expect(await repo.git("show", "feature/accounting:totals.csv")).toBe(
       "story,tokens\r\nledger,120",
     );
-    // The fixer's commit, which made the full check pass, landed too.
+    // The fixer's commit, which made the full check pass, landed too, and
+    // so did the polisher's.
     expect(await repo.git("show", "feature/accounting:fixed.txt")).toBe(
       "Fixed.",
+    );
+    expect(await repo.git("show", "feature/accounting:polished.txt")).toBe(
+      "Quoted each story's id.",
     );
     // No lens's commit or file reached the story or the feature.
     expect(
@@ -427,10 +505,17 @@ test(
         "lens-scratch.txt",
       ),
     ).toBe("");
-    // The story branch has the implementer's commit, then the fixer's.
+    // The story branch has the implementer's commit, then the fixer's, then
+    // the polisher's.
     expect(
       await repo.git("log", "--format=%s", "main..story/accounting/ledger"),
-    ).toBe("fix(ledger): add fixed.txt\nfeat(ledger): record every agent call");
+    ).toBe(
+      [
+        "fix(ledger): quote each story's id",
+        "fix(ledger): add fixed.txt",
+        "feat(ledger): record every agent call",
+      ].join("\n"),
+    );
     expect(await repo.git("show", "story/accounting/ledger:ledger.txt")).toBe(
       "one line per agent call",
     );
@@ -443,7 +528,7 @@ test(
 
     // The lenses run at once, so each invocation is found by its prompt.
     const invocations = await stub.invocations();
-    expect(invocations).toHaveLength(7);
+    expect(invocations).toHaveLength(8);
     const invocationWith = (...texts: string[]) => {
       const found = invocations.find(({ prompt }) =>
         texts.every((text) => prompt.includes(text)),
@@ -486,9 +571,30 @@ test(
         check: true,
       });
     }
+    // The polisher ran in the story's clone, with every tool, and its prompt
+    // held the story, both findings routed to it, the changes and the fast
+    // check.
+    const polisher = invocationWith(POLISHER_TEXT);
+    expect({
+      cwd: polisher.cwd,
+      disallowed: flagValue(polisher.args, "--disallowedTools"),
+      criterion: polisher.prompt.includes("- It works."),
+      findings: ["conventions-3", "security-2"].map((id) =>
+        polisher.prompt.includes(`<finding id="${id}">`),
+      ),
+      change: polisher.prompt.includes("+one line per agent call"),
+      fastCheck: polisher.prompt.includes("- `ledger`: `test -f ledger.txt`"),
+    }).toEqual({
+      cwd: path.join(root, "s", "ledger", "repo"),
+      disallowed: undefined,
+      criterion: true,
+      findings: [true, true],
+      change: true,
+      fastCheck: true,
+    });
     // Every implementer's agent call, the result retry's included, ran with
     // the implementer's settings: config.yaml's over the defaults. The fixer
-    // ran with its defaults.
+    // and the polisher ran with their defaults.
     const hooks = {
       PreCompact: [{ hooks: [{ type: "command", command: PRE_COMPACT_HOOK }] }],
     };
@@ -516,6 +622,7 @@ test(
       completeness: stepFlags(invocationWith(lensText("completeness")).args),
       conventions: stepFlags(invocationWith(lensText("conventions")).args),
       security: stepFlags(invocationWith(lensText("security")).args),
+      polisher: stepFlags(polisher.args),
       report: stepFlags(invocationWith(IMPLEMENTER_TEXT, REPORT_TEXT).args),
     }).toEqual({
       implementer: implementerSettings,
@@ -524,6 +631,7 @@ test(
       completeness: lensSettings("high"),
       conventions: lensSettings("high"),
       security: lensSettings("max"),
+      polisher: fixerSettings,
       report: implementerSettings,
     });
 
@@ -704,6 +812,29 @@ test(
       },
       {
         ...each,
+        story: "ledger",
+        step: "polisher",
+        effort: "high",
+        tokens: {
+          input: 640,
+          output: 5_120,
+          cacheRead: 80_000,
+          cacheWrite: 10_240,
+        },
+        costUsd: 0.75,
+        turns: 6,
+        outcome: "returned",
+        transcript: "ledger/9-polisher.transcript.jsonl",
+      },
+      {
+        ...checkRun,
+        outcome: "passed",
+        exitCode: 0,
+        fingerprint: null,
+        output: "ledger/10-full-fixed.log",
+      },
+      {
+        ...each,
         story: "report",
         tokens: {
           input: 2_048,
@@ -726,7 +857,8 @@ test(
       [lines[5], 4],
       [lines[6], 4],
       [lines[7], 4],
-      [lines[8], 5],
+      [lines[8], 6],
+      [lines[10], 5],
     ] as const) {
       const transcript = await drainFile(pathOf(line, "transcript"));
       const last: unknown = JSON.parse(
@@ -738,6 +870,7 @@ test(
       "FAIL fixed.txt is missing\n",
     );
     expect(await drainFile(pathOf(lines[4], "output"))).toBe("");
+    expect(await drainFile(pathOf(lines[9], "output"))).toBe("");
     expect(
       await repo.git(
         "ls-tree",
@@ -821,7 +954,8 @@ test(
         {
           step: "review-round",
           round: 1,
-          head: await repo.git("rev-parse", "story/accounting/ledger"),
+          // The story branch's tip before the polisher's commit.
+          head: await repo.git("rev-parse", "story/accounting/ledger~1"),
           // The clone's ids differ from the host's, since sandcastle brings
           // commits home with git am.
           sandboxHead: anyCommit,
@@ -834,7 +968,7 @@ test(
               commits: 0,
             },
           })),
-          polisher: [],
+          polisher: [savedOf("conventions")[2], savedOf("security")[1]],
           deferred: [
             savedOf("completeness")[0],
             savedOf("conventions")[0],
@@ -844,6 +978,30 @@ test(
             { finding: savedOf("completeness")[1], because: "suggestion" },
             { finding: savedOf("conventions")[1], because: "no-evidence" },
           ],
+        },
+        {
+          step: "polisher",
+          round: 1,
+          session: POLISHER_SESSION,
+          outcome: {
+            kind: "returned",
+            result: { dispositions: DISPOSITIONS },
+            commits: 1,
+          },
+          // The finding it declined, whole, with its reason.
+          declined: [
+            {
+              finding: savedOf("conventions")[2],
+              reason: DISPOSITIONS[0].reason,
+            },
+          ],
+        },
+        {
+          // The fix loop after the polish counts its rounds from 0 again.
+          step: "full-checks",
+          round: 0,
+          checks: [{ check: "fixed", outcome: { kind: "passed" } }],
+          fingerprint: null,
         },
       ],
       outcome: {
