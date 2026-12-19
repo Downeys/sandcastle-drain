@@ -4495,7 +4495,7 @@ test.each<{
   reason: string;
 }>([
   {
-    name: "its fix loop fails the same way after the fixer",
+    name: "fix loop fails the same way after the fixer",
     script: {
       kind: "opens",
       lenses: { security: [found(DEFECT)] },
@@ -4514,7 +4514,7 @@ test.each<{
       "the fixer's run 1 left the full checks failing the same way: tests",
   },
   {
-    name: "its polisher gives no valid result after its 2 result retries",
+    name: "polisher gives no valid result after its 2 result retries",
     script: {
       kind: "opens",
       lenses: { security: [found(DEFECT)] },
@@ -4523,7 +4523,7 @@ test.each<{
     reason: "the polisher's reply has no <polisher-result> block",
   },
   {
-    name: "its polisher says it fixed a finding with no commit",
+    name: "polisher says it fixed a finding with no commit",
     script: {
       kind: "opens",
       lenses: { security: [found(DEFECT)] },
@@ -4533,7 +4533,7 @@ test.each<{
       "the polisher said it fixed 1 finding, but no commit reached its branch",
   },
   {
-    name: "its setup fails",
+    name: "setup fails",
     script: {
       kind: "opens",
       lenses: { security: [found(DEFECT)] },
@@ -4543,7 +4543,7 @@ test.each<{
     reason: "its setup failed (exit 254): npm ERR! code ENOENT",
   },
   {
-    name: "its lens copies can't be added",
+    name: "lens copies can't be added",
     script: {
       kind: "opens",
       lensCopies: {
@@ -4554,7 +4554,7 @@ test.each<{
       "its lens copies couldn't be added: fatal: '/s/_feature-review/lenses/security' already exists",
   },
   {
-    name: "a lens's agent call fails",
+    name: "security lens's agent call fails",
     script: {
       kind: "opens",
       lenses: {
@@ -4567,7 +4567,7 @@ test.each<{
       "the security lens's agent call failed: claude-code exited with code 1",
   },
   {
-    name: "its sandbox doesn't open",
+    name: "sandbox doesn't open",
     script: { kind: "unavailable", reason: "Docker isn't running" },
     reason: "its sandbox didn't open: Docker isn't running",
   },
@@ -4620,6 +4620,36 @@ test.each<{
     ).toBe(script.kind === "opens" ? "closed" : undefined);
   },
 );
+
+test("lands nothing when the feature review's polisher declines every finding with no commit, and its checks pass", async () => {
+  const git = new FakeGit();
+  const agentRunner = runnerFor({
+    ledger: opens(done("Recorded every agent call."), commitsEach(git)),
+    [FEATURE_REVIEW_SANDBOX]: {
+      kind: "opens",
+      lenses: { security: [found(DEFECT)] },
+      polisher: [polished([declinedIt(DEFECT)], 0)],
+    },
+  });
+  let ledgerSquash: string | undefined;
+
+  const result = await drain({ git, agentRunner }, (event) => {
+    if (event.kind === "story-run-ended") {
+      ledgerSquash = git.tipOf("feature/accounting");
+    }
+  });
+
+  expect(
+    agentRunner.calls
+      .filter((call) => call.story === FEATURE_REVIEW_SANDBOX)
+      .map(callName)
+      .slice(-3),
+  ).toEqual(["polished", "full tests", "closed"]);
+  expect(git.tipOf("feature/accounting")).toBe(ledgerSquash);
+  expect(result).toMatchObject({
+    featureReview: { outcome: { kind: "nothing-to-land" } },
+  });
+});
 
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
