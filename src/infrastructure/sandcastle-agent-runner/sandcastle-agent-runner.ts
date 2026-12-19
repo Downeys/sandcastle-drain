@@ -924,7 +924,7 @@ async function storyCheck(
 ): Promise<string | undefined> {
   const commits = end.kind === "ran" ? end.run.commits.length : 0;
   if (commits > 0) {
-    return `sandcastle brought ${commits === 1 ? "a commit" : `${commits} commits`} from its run to the story branch`;
+    return `sandcastle brought ${commits === 1 ? "a commit" : `${commits} commits`} from its run to the sandbox's branch`;
   }
   const difference = await treeCheck(open);
   if (difference !== undefined) return difference;
@@ -941,7 +941,7 @@ async function storyCheck(
   const named = paths.slice(0, PATHS_NAMED).join(", ");
   const more =
     paths.length > PATHS_NAMED ? ` and ${paths.length - PATHS_NAMED} more` : "";
-  return `it changed the story's clone: ${named}${more}`;
+  return `it changed the sandbox's clone: ${named}${more}`;
 }
 
 /**
@@ -995,7 +995,7 @@ function syncFailure(error: Error): string {
  */
 async function treeCheck(open: OpenSandbox): Promise<string | undefined> {
   const host = await hostTree(open.root, open.branch);
-  if (host === undefined) return "the story branch is gone from the host";
+  if (host === undefined) return "the sandbox's branch is gone from the host";
   const sandbox = await mustExec(
     open.sandbox,
     "git rev-parse --verify 'HEAD^{tree}'",
@@ -1003,7 +1003,7 @@ async function treeCheck(open: OpenSandbox): Promise<string | undefined> {
   );
   const sandboxTree = sandbox.trim();
   if (host === sandboxTree) return undefined;
-  return `the story branch's tree is ${host.slice(0, SHORT_ID)} on the host and ${sandboxTree.slice(0, SHORT_ID)} in the sandbox`;
+  return `the sandbox's branch has tree ${host.slice(0, SHORT_ID)} on the host and ${sandboxTree.slice(0, SHORT_ID)} in the sandbox`;
 }
 
 /** The tree of a branch on the host, or undefined if there's no such branch. */

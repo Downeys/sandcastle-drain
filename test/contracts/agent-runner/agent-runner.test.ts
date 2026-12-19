@@ -713,7 +713,7 @@ const scenarios: readonly Scenario[] = [
     outcome: {
       kind: "out-of-step",
       reason:
-        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox. The sandbox's commits since it opened are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
+        "the sandbox's branch has tree 4b825dc on the host and 9d1c2e7 in the sandbox. The sandbox's commits since it opened are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
     },
     expected: { kind: "out-of-step", reason: anyText },
   },
@@ -1038,7 +1038,7 @@ const fixerScenarios: readonly FixerScenario[] = [
     outcome: {
       kind: "out-of-step",
       reason:
-        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+        "the sandbox's branch has tree 4b825dc on the host and 9d1c2e7 in the sandbox",
     },
     expected: { kind: "out-of-step", reason: anyText },
   },
@@ -3338,7 +3338,7 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
     {
       name: "writes into the story's clone",
       call: { uncommitted: { "../../repo/sneaky.txt": "sneaky\n" } },
-      reason: textContaining("sneaky.txt"),
+      reason: textContaining("it changed the sandbox's clone: sneaky.txt"),
     },
     {
       name: "moves the story branch",
@@ -3347,10 +3347,12 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
         git: [["update-ref", `refs/heads/${STORY_BRANCH}`, "HEAD"]],
       },
       // sandcastle brings the commit to the host.
-      reason: textContaining("sandcastle brought a commit from its run"),
+      reason: textContaining(
+        "sandcastle brought a commit from its run to the sandbox's branch",
+      ),
     },
   ])(
-    "a lens that $name leaves the story out of step",
+    "a lens that $name leaves its branch out of step",
     async ({ call, reason }) => {
       const { runner } = await sandcastleRunner([
         {

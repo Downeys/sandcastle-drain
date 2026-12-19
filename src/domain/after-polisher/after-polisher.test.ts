@@ -55,8 +55,11 @@ test.each<[string, AgentCallOutcome<PolisherResult>, string]>([
   ],
   [
     "ended out of step",
-    { kind: "out-of-step", reason: "the story branch is gone from the host" },
-    "the polisher's work isn't all on the host: the story branch is gone from the host",
+    {
+      kind: "out-of-step",
+      reason: "the sandbox's branch is gone from the host",
+    },
+    "the polisher's work isn't all on the host: the sandbox's branch is gone from the host",
   ],
   [
     "has no result after its result retries",

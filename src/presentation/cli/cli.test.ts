@@ -25,7 +25,7 @@ const SETTINGS: StepSettings = {
 };
 const STORY_BRANCH = "story/accounting/ledger";
 const REASON =
-  "the implementer's work isn't all on the host: the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox";
+  "the implementer's work isn't all on the host: the sandbox's branch has tree 3f2a1c9 on the host and 8b7e6d5 in the sandbox";
 
 test("says which model and effort a step starts with", async () => {
   const stdout = await stdoutOf([
@@ -112,7 +112,7 @@ test("says when a story's implementer ended out of step with the host, and why t
       call: {
         kind: "out-of-step",
         reason:
-          "the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox",
+          "the sandbox's branch has tree 3f2a1c9 on the host and 8b7e6d5 in the sandbox",
       },
     },
     {
@@ -666,7 +666,10 @@ test.each<[string, DrainFeatureEvent, string]>([
       kind: "step-ended",
       story: LEDGER,
       step: "security",
-      call: { kind: "out-of-step", reason: "it changed the story's clone: x" },
+      call: {
+        kind: "out-of-step",
+        reason: "it changed the sandbox's clone: x",
+      },
     },
     "ledger: security lens left its branch out of step",
   ],

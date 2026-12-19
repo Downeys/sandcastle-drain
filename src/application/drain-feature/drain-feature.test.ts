@@ -461,7 +461,7 @@ test("a story whose sandbox ended out of step with the host needs a human, and l
     ledger: opens({
       kind: "out-of-step",
       reason:
-        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+        "the sandbox's branch has tree 4b825dc on the host and 9d1c2e7 in the sandbox",
     }),
   });
 
@@ -474,7 +474,7 @@ test("a story whose sandbox ended out of step with the host needs a human, and l
         outcome: {
           kind: "needs-human",
           reason:
-            "the implementer's work isn't all on the host: the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+            "the implementer's work isn't all on the host: the sandbox's branch has tree 4b825dc on the host and 9d1c2e7 in the sandbox",
         },
       },
     ],
@@ -1599,10 +1599,13 @@ test.each<{
   {
     name: "ended out of step",
     calls: [
-      { kind: "out-of-step", reason: "the story branch is gone from the host" },
+      {
+        kind: "out-of-step",
+        reason: "the sandbox's branch is gone from the host",
+      },
     ],
     reason:
-      "the polisher's work isn't all on the host: the story branch is gone from the host",
+      "the polisher's work isn't all on the host: the sandbox's branch is gone from the host",
   },
   {
     name: "gave no valid result after its 2 result retries",
@@ -2248,11 +2251,11 @@ test.each<{
     calls: [
       {
         kind: "out-of-step",
-        reason: "it changed the story's clone: sneaky.txt",
+        reason: "it changed the sandbox's clone: sneaky.txt",
       },
     ],
     reason:
-      "the security lens left its branch out of step: it changed the story's clone: sneaky.txt",
+      "the security lens left its branch out of step: it changed the sandbox's clone: sneaky.txt",
   },
   {
     name: "gave no valid result after its 2 result retries",
@@ -2790,8 +2793,11 @@ test.each<[string, AgentCallOutcome<null>, string]>([
   ],
   [
     "ended out of step with the host",
-    { kind: "out-of-step", reason: "the story branch is gone from the host" },
-    "the fixer's work isn't all on the host: the story branch is gone from the host",
+    {
+      kind: "out-of-step",
+      reason: "the sandbox's branch is gone from the host",
+    },
+    "the fixer's work isn't all on the host: the sandbox's branch is gone from the host",
   ],
 ])(
   "a story whose fixer's agent call %s needs a human, who learns why, and no check runs after it",
@@ -3107,9 +3113,9 @@ test.each<[string, AgentCallOutcome<ImplementerResult>, string]>([
     {
       kind: "out-of-step",
       reason:
-        "the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+        "the sandbox's branch has tree 4b825dc on the host and 9d1c2e7 in the sandbox",
     },
-    "the implementer's work isn't all on the host: the story branch's tree is 4b825dc on the host and 9d1c2e7 in the sandbox",
+    "the implementer's work isn't all on the host: the sandbox's branch has tree 4b825dc on the host and 9d1c2e7 in the sandbox",
   ],
 ])(
   "a result retry that %s ends the retries, and the story needs a human, who gets its reason",

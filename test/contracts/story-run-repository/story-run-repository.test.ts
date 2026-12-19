@@ -387,7 +387,7 @@ const roundTrips: readonly {
     steps: [
       implemented({
         kind: "out-of-step",
-        reason: "the story branch is gone from the host",
+        reason: "the sandbox's branch is gone from the host",
       }),
     ],
   },
@@ -476,7 +476,7 @@ const roundTrips: readonly {
       TESTS_FAIL,
       fixed(1, {
         kind: "out-of-step",
-        reason: "the story branch is gone from the host",
+        reason: "the sandbox's branch is gone from the host",
       }),
     ],
   },
