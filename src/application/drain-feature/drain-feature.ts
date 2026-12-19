@@ -11,8 +11,14 @@ import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-o
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { waitingOn } from "../../domain/waiting-on/waiting-on.ts";
 import type { Story } from "../../domain/story/story.ts";
+import type { Changes } from "../../domain/changes/changes.ts";
 import type { Config } from "../../domain/config/config.ts";
+import type { Disposition } from "../../domain/disposition/disposition.ts";
 import type { StoryHeading } from "../../domain/drain-event/types/story-heading.ts";
+import { earlierFindings } from "../../domain/earlier-findings/earlier-findings.ts";
+import type { Finding } from "../../domain/finding/finding.ts";
+import { lensesThatApply } from "../../domain/lenses-that-apply/lenses-that-apply.ts";
+import { reReview } from "../../domain/re-review/re-review.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
@@ -513,8 +519,13 @@ async function runStory(
 
 /**
  * A story's steps after an implementer that's done (ADR 0004): the fix loop,
- * then a review round, and when the round routes findings to the polisher,
- * the polish and a fresh fix loop, with its own fixer runs and session.
+ * then a review round, and when the round sends findings to the polisher,
+ * the polish and a fresh fix loop, with its own fixer runs and session. Then
+ * up to two re-reviews, each of what changed since the previous round, each
+ * followed in turn by its polish and fix loop. The review ends with a round
+ * that sends the polisher nothing, after the last re-review's fix loop, or
+ * when nothing changed since the previous round.
+ *
  * Gives back `green` once the full checks pass after the last step, or why
  * the story needs a human.
  */
@@ -550,41 +561,87 @@ async function fixReviewAndPolish(
   };
   const fixed = await fixLoop(sandbox, loop);
   if (fixed.kind === "needs-human") return fixed;
-  // Lenses can't change the story, so the polisher gets the changes they
-  // reviewed.
-  const changes = await git.changes(storyBranch, featureBranch);
-  const review = await reviewRound(sandbox, {
-    story,
-    changes,
-    latest: fixed.latest,
-    config,
-    state,
-    onEvent,
+  // The story's whole changes bound the polisher's work, and triage's design
+  // rule, in every round. Lenses can't change the story, so in round 1 they
+  // are the changes the lenses review.
+  let storyChanges = await git.changes(storyBranch, featureBranch);
+  let lensChanges = storyChanges;
+  let lenses = lensesThatApply(config.lenses, {
+    changedFiles: pathsOf(storyChanges),
+    uiFiles: config.uiFiles,
   });
-  switch (review.kind) {
-    case "reviewed":
-      return { kind: "green" };
-    case "needs-human":
-      return review;
-    case "polish":
-      break;
-    default:
-      throw new Error(
-        `A review round's end of an unknown kind: ${JSON.stringify(review satisfies never)}`,
-      );
+  let latest = fixed.latest;
+  // What the previous round sent to the polisher, and its answers.
+  let previous: {
+    readonly routed: readonly Finding[];
+    readonly dispositions: readonly Disposition[];
+  } = { routed: [], dispositions: [] };
+  // Every finding the lenses returned in earlier rounds, by which each
+  // lens's ids carry on.
+  const reported: Finding[] = [];
+  for (let round = 1; ;) {
+    const review = await reviewRound(sandbox, {
+      story,
+      round,
+      lenses,
+      changes: lensChanges,
+      storyFiles: pathsOf(storyChanges),
+      earlierOf: (lens) =>
+        earlierFindings(lens, previous.routed, previous.dispositions),
+      numberFrom: (lens) =>
+        1 + reported.filter((finding) => finding.lens === lens).length,
+      latest,
+      config,
+      state,
+      onEvent,
+    });
+    switch (review.kind) {
+      case "reviewed":
+        return { kind: "green" };
+      case "needs-human":
+        return review;
+      case "polish":
+        break;
+      default:
+        throw new Error(
+          `A review round's end of an unknown kind: ${JSON.stringify(review satisfies never)}`,
+        );
+    }
+    reported.push(...review.reported);
+    const polished = await polish(sandbox, {
+      story,
+      findings: review.findings,
+      round,
+      changes: storyChanges,
+      config,
+      state,
+      onEvent,
+    });
+    if (polished.kind === "needs-human") return polished;
+    const refixed = await fixLoop(sandbox, loop);
+    if (refixed.kind === "needs-human") return refixed;
+    const next = reReview({
+      lenses: config.lenses,
+      previous: { round, routed: review.findings },
+    });
+    if (next.kind === "reviewed") return { kind: "green" };
+    // The host's commit ids differ from the sandbox's, so the changes are
+    // the host's since the round's tip, and the lenses are told the
+    // sandbox's commit that the round reviewed as their base.
+    const since = await git.changesSince(storyBranch, review.head);
+    if (since.files.length === 0) return { kind: "green" };
+    storyChanges = await git.changes(storyBranch, featureBranch);
+    lensChanges = { ...since, base: review.sandboxHead };
+    lenses = next;
+    latest = refixed.latest;
+    previous = { routed: review.findings, dispositions: polished.dispositions };
+    round = next.round;
   }
-  const polished = await polish(sandbox, {
-    story,
-    findings: review.findings,
-    round: review.round,
-    changes,
-    config,
-    state,
-    onEvent,
-  });
-  if (polished.kind === "needs-human") return polished;
-  const refixed = await fixLoop(sandbox, loop);
-  return refixed.kind === "green" ? { kind: "green" } : refixed;
+}
+
+/** The paths of the files that changes hold. */
+function pathsOf(changes: Changes): readonly string[] {
+  return changes.files.map(({ path }) => path);
 }
 
 /**

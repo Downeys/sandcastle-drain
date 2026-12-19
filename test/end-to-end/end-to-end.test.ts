@@ -118,9 +118,9 @@ const LENS_USAGE: ModelUsage = {
 };
 
 /**
- * What the ledger's lenses report, as each lens's agent prints it: findings
- * that triage defers or drops, and two that it routes to the polisher, which
- * fixes one and declines the other, so the story still drains.
+ * What the ledger's lenses report in its first review round, as each lens's
+ * agent prints it: findings that triage defers or drops, and two that it
+ * routes to the polisher, which fixes one and declines the other.
  */
 const LENS_FINDINGS = {
   completeness: [
@@ -183,6 +183,24 @@ const LENS_FINDINGS = {
       suggestedFix: "Quote each story's id.",
     },
   ],
+} as const;
+
+/**
+ * The lenses that review the ledger again, after the polisher's commit: the
+ * session each reports, and its answer to its finding that went to the
+ * polisher. They find nothing new, so the story drains. Completeness doesn't
+ * re-run, since none of its findings went to the polisher.
+ */
+const RE_REVIEWING = {
+  conventions: {
+    session: "1e45e55a-5e55-4c4e-8f00-00000000000b",
+    // The polisher declined it, so it stays with a person: it isn't reopened.
+    previous: [{ id: "conventions-3", resolved: false }],
+  },
+  security: {
+    session: "1e45e55a-5e55-4c4e-8f00-00000000000c",
+    previous: [{ id: "security-2", resolved: true }],
+  },
 } as const;
 
 /** Text that the polisher's prompt holds. */
@@ -388,6 +406,24 @@ test(
             model_usage_since_last_result: { [MODEL]: LENS_USAGE },
           },
         })),
+        // The review round after the polish: each lens's second call.
+        ...Object.entries(RE_REVIEWING).map(
+          ([lens, { session, previous }]) => ({
+            promptContains: lensText(lens),
+            matchesBefore: 1,
+            sessionId: session,
+            stream: [
+              {
+                text: `Reviewed again.\n\n<lens-result>\n${JSON.stringify({ findings: [], previous })}\n</lens-result>`,
+              },
+            ],
+            result: {
+              num_turns: 4,
+              modelUsage: { [MODEL]: LENS_USAGE },
+              model_usage_since_last_result: { [MODEL]: LENS_USAGE },
+            },
+          }),
+        ),
         {
           promptContains: [IMPLEMENTER_TEXT, REPORT_TEXT],
           stream: [
@@ -455,6 +491,14 @@ test(
         "ledger: polisher's agent call: <time>, 96,000 tokens, ~$0.75",
         "ledger: polisher fixed 1 finding and declined 1, with 1 commit",
         "ledger: full check fixed passed, <time>",
+        "ledger: review round 2: conventions and security (completeness doesn't re-run: none of its findings went to the polisher; ui-ux doesn't re-run: none of its findings went to the polisher)",
+        "ledger: conventions lens started (claude-opus-5-5, effort high)",
+        "ledger: security lens started (claude-opus-5-5, effort max)",
+        "ledger: conventions lens's agent call: <time>, 108,800 tokens, ~$0.50",
+        "ledger: security lens's agent call: <time>, 108,800 tokens, ~$0.50",
+        "ledger: conventions lens returned no findings",
+        "ledger: security lens returned no findings",
+        "ledger: review round 2: 0 findings for the polisher, 0 deferred, 0 dropped",
         "ledger: drained",
         "report: started on story/accounting/report",
         "report: setup passed, <time>",
@@ -528,7 +572,7 @@ test(
 
     // The lenses run at once, so each invocation is found by its prompt.
     const invocations = await stub.invocations();
-    expect(invocations).toHaveLength(8);
+    expect(invocations).toHaveLength(10);
     const invocationWith = (...texts: string[]) => {
       const found = invocations.find(({ prompt }) =>
         texts.every((text) => prompt.includes(text)),
@@ -571,6 +615,53 @@ test(
         check: true,
       });
     }
+    // The review round after the polish ran conventions and security again,
+    // each in its lens copy, in a new session, with its editing tools taken
+    // away. Each was told the files changed since the commit the first round
+    // reviewed, and its finding that went to the polisher, with what the
+    // polisher did with it.
+    const toldAgain = (lens: string) => {
+      const [, again] = invocations.filter(({ prompt }) =>
+        prompt.includes(lensText(lens)),
+      );
+      if (again === undefined) {
+        throw new Error(`The ${lens} lens didn't run again.`);
+      }
+      return again;
+    };
+    const reReviewed = Object.keys(RE_REVIEWING).map((lens) => {
+      const { cwd, args, prompt } = toldAgain(lens);
+      return {
+        cwd,
+        resumed: flagValue(args, "--resume"),
+        disallowed: flagValue(args, "--disallowedTools"),
+        reviewed: /which reviewed commit `([0-9a-f]{40})`/u.exec(prompt)?.[1],
+        files: prompt.match(/^- `[^`]+`: (?:\+\d+ -\d+|binary)$/gmu),
+        change: prompt.includes("+Quoted each story's id."),
+        // Round 1 reviewed ledger.txt's line, so its diff isn't given again.
+        reviewedChange: prompt.includes("+one line per agent call"),
+        earlier: ["conventions-3", "security-2"].filter((id) =>
+          prompt.includes(`<finding id="${id}">`),
+        ),
+        polisher: DISPOSITIONS.filter(({ outcome, reason }) =>
+          prompt.includes(`The polisher ${outcome} it: ${reason}`),
+        ).map(({ findingId }) => findingId),
+      };
+    });
+    const commit: unknown = expect.stringMatching(/^[0-9a-f]{40}$/u);
+    expect(reReviewed).toEqual(
+      Object.entries(RE_REVIEWING).map(([lens, { previous }]) => ({
+        cwd: path.join(root, "s", "ledger", "lenses", lens),
+        resumed: undefined,
+        disallowed: "Edit,Write,NotebookEdit",
+        reviewed: commit,
+        files: ["- `polished.txt`: +1 -0"],
+        change: true,
+        reviewedChange: false,
+        earlier: previous.map(({ id }) => id),
+        polisher: previous.map(({ id }) => id),
+      })),
+    );
     // The polisher ran in the story's clone, with every tool, and its prompt
     // held the story, both findings routed to it, the changes and the fast
     // check.
@@ -622,6 +713,8 @@ test(
       completeness: stepFlags(invocationWith(lensText("completeness")).args),
       conventions: stepFlags(invocationWith(lensText("conventions")).args),
       security: stepFlags(invocationWith(lensText("security")).args),
+      conventionsAgain: stepFlags(toldAgain("conventions").args),
+      securityAgain: stepFlags(toldAgain("security").args),
       polisher: stepFlags(polisher.args),
       report: stepFlags(invocationWith(IMPLEMENTER_TEXT, REPORT_TEXT).args),
     }).toEqual({
@@ -631,6 +724,8 @@ test(
       completeness: lensSettings("high"),
       conventions: lensSettings("high"),
       security: lensSettings("max"),
+      conventionsAgain: lensSettings("high"),
+      securityAgain: lensSettings("max"),
       polisher: fixerSettings,
       report: implementerSettings,
     });
@@ -725,14 +820,16 @@ test(
     };
     const lines = await ledgerLines(runs);
     // The lenses' lines come in the order their agent calls ended.
+    const byTranscript = (round: unknown[]) =>
+      round.toSorted((a, b) =>
+        pathOf(a, "transcript").localeCompare(pathOf(b, "transcript")),
+      );
     expect([
       ...lines.slice(0, 5),
-      ...lines
-        .slice(5, 8)
-        .toSorted((a, b) =>
-          pathOf(a, "transcript").localeCompare(pathOf(b, "transcript")),
-        ),
-      ...lines.slice(8),
+      ...byTranscript(lines.slice(5, 8)),
+      ...lines.slice(8, 10),
+      ...byTranscript(lines.slice(10, 12)),
+      ...lines.slice(12),
     ]).toEqual([
       {
         ...each,
@@ -834,6 +931,17 @@ test(
         output: "ledger/10-full-fixed.log",
       },
       {
+        ...lensLine,
+        step: "conventions",
+        transcript: "ledger/11-conventions.transcript.jsonl",
+      },
+      {
+        ...lensLine,
+        step: "security",
+        effort: "max",
+        transcript: "ledger/12-security.transcript.jsonl",
+      },
+      {
         ...each,
         story: "report",
         tokens: {
@@ -858,7 +966,9 @@ test(
       [lines[6], 4],
       [lines[7], 4],
       [lines[8], 6],
-      [lines[10], 5],
+      [lines[10], 4],
+      [lines[11], 4],
+      [lines[12], 5],
     ] as const) {
       const transcript = await drainFile(pathOf(line, "transcript"));
       const last: unknown = JSON.parse(
@@ -957,8 +1067,9 @@ test(
           // The story branch's tip before the polisher's commit.
           head: await repo.git("rev-parse", "story/accounting/ledger~1"),
           // The clone's ids differ from the host's, since sandcastle brings
-          // commits home with git am.
-          sandboxHead: anyCommit,
+          // commits home with git am. This is the commit the next round told
+          // its lenses this one reviewed.
+          sandboxHead: reReviewed[0]?.reviewed,
           lenses: REVIEWING.map((lens) => ({
             lens,
             session: LENS_SESSIONS[lens],
@@ -1004,6 +1115,29 @@ test(
           checks: [{ check: "fixed", outcome: { kind: "passed" } }],
           fingerprint: null,
         },
+        {
+          // The review round after the polish, which found nothing new.
+          step: "review-round",
+          round: 2,
+          // The story branch's tip: the polisher's commit.
+          head: await repo.git("rev-parse", "story/accounting/ledger"),
+          sandboxHead: anyCommit,
+          lenses: Object.entries(RE_REVIEWING).map(
+            ([lens, { session, previous }]) => ({
+              lens,
+              session,
+              outcome: {
+                kind: "returned",
+                result: { findings: [], previous },
+                commits: 0,
+              },
+            }),
+          ),
+          polisher: [],
+          deferred: [],
+          dropped: [],
+          reopened: [],
+        },
       ],
       outcome: {
         kind: "drained",
@@ -1011,6 +1145,12 @@ test(
         subject: LEDGER_SUBJECT,
       },
     });
+    // Round 2's lens copies were cut from the sandbox's commit after the
+    // polish, not round 1's.
+    const sandboxHeads = (states["accounting/ledger/1.json"] ?? "").match(
+      /"sandboxHead": "[0-9a-f]{40}"/gu,
+    );
+    expect(new Set(sandboxHeads).size).toBe(2);
     const anySession: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/u);
     expect(JSON.parse(states["accounting/report/1.json"] ?? "")).toEqual({
       feature: "accounting",
@@ -1042,8 +1182,8 @@ test(
       },
     });
 
-    // drain added the lens copies before any lens ran, and removed them once
-    // every lens had ended.
+    // In each review round, drain added the lens copies before any lens ran,
+    // and removed them once every lens had ended.
     const commands = (await readFile(path.join(root, "exec.log"), "utf8"))
       .trimEnd()
       .split("\n")
@@ -1060,6 +1200,11 @@ test(
       ...REVIEWING.map(() => "add"),
       ...REVIEWING.map(() => "lens"),
       ...REVIEWING.map(() => "remove"),
+      "prune",
+      // Again for the review round after the polish.
+      ...Object.keys(RE_REVIEWING).map(() => "add"),
+      ...Object.keys(RE_REVIEWING).map(() => "lens"),
+      ...Object.keys(RE_REVIEWING).map(() => "remove"),
       "prune",
     ]);
 

@@ -2,6 +2,7 @@ import { afterPolisher } from "../../../domain/after-polisher/after-polisher.ts"
 import type { Changes } from "../../../domain/changes/changes.ts";
 import type { Config } from "../../../domain/config/config.ts";
 import { declinedFindings } from "../../../domain/declined-findings/declined-findings.ts";
+import type { Disposition } from "../../../domain/disposition/disposition.ts";
 import type { StoryHeading } from "../../../domain/drain-event/types/story-heading.ts";
 import type { Finding } from "../../../domain/finding/finding.ts";
 import type { Story } from "../../../domain/story/story.ts";
@@ -13,12 +14,12 @@ import { withResultRetries } from "./with-result-retries.ts";
 
 /**
  * The polisher's step (GLOSSARY.md, ADR 0004, ADR 0005): a fresh session
- * that resolves the findings a review round routed to it, within the story's
+ * that resolves the findings a review round sent to it, within the story's
  * changes, with its result retries. Its step is saved whatever it came to,
  * with the findings it declined, so they outlive a story that needs a human.
  *
- * Gives back whether the story was polished, and goes on to the fix loop, or
- * why it needs a human.
+ * Gives back the polisher's dispositions once the story is polished, and
+ * goes on to the fix loop, or why it needs a human.
  */
 export async function polish(
   sandbox: StorySandbox,
@@ -32,18 +33,28 @@ export async function polish(
     onEvent,
   }: {
     readonly story: Story;
-    /** The findings that triage routed to the polisher, in its order. */
+    /**
+     * The findings the review round sent to the polisher: those triage
+     * routed to it, in its order, then the reopened ones.
+     */
     readonly findings: readonly Finding[];
-    /** The review round that routed them. */
+    /** The review round that sent them. */
     readonly round: number;
-    /** The story's changes that the round's lenses reviewed. */
+    /**
+     * The story's changes since it left the feature branch, the bounds of
+     * its work, in a re-review too.
+     */
     readonly changes: Changes;
     readonly config: Config;
     readonly state: StoryRunState;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<
-  | { readonly kind: "polished" }
+  | {
+      readonly kind: "polished";
+      /** The polisher's answer to each finding, as its result gives them. */
+      readonly dispositions: readonly Disposition[];
+    }
   | { readonly kind: "needs-human"; readonly reason: string }
 > {
   const heading: StoryHeading = { id: story.id, title: story.title };
@@ -91,5 +102,10 @@ export async function polish(
         ? declinedFindings(findings, outcome.result.dispositions)
         : [],
   });
-  return afterPolisher(outcome);
+  const next = afterPolisher(outcome);
+  if (next.kind === "needs-human") return next;
+  // A story is polished only after a call that returned.
+  const dispositions =
+    outcome.kind === "returned" ? outcome.result.dispositions : [];
+  return { kind: "polished", dispositions };
 }
