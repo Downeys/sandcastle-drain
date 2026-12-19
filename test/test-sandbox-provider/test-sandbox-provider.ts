@@ -3,9 +3,10 @@
 // folder on the host, so sandcastle's real sync runs on Windows, macOS and
 // Linux (docs/features/walking-skeleton/01-stub-claude.md).
 import { execFile, spawn } from "node:child_process";
-import { access, copyFile, cp, mkdir, rm } from "node:fs/promises";
+import { access, copyFile, cp, mkdir, rename, rm } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
   createIsolatedSandboxProvider,
@@ -31,7 +32,7 @@ export async function createTestSandboxProvider(options: {
   const shell = await hostShell();
   await mkdir(path.join(root, "home"), { recursive: true });
   // Every story's sandbox shares one HOME, and so one global git config.
-  const oneAtATime = queue();
+  const setGlobalGitConfig = globalGitConfigWriter();
 
   return {
     root,
@@ -47,7 +48,7 @@ export async function createTestSandboxProvider(options: {
             root,
             story,
             stubBinDir,
-            oneAtATime,
+            setGlobalGitConfig,
             ...(onExec === undefined ? {} : { onExec }),
           }),
       }),
@@ -59,10 +60,48 @@ export async function createTestSandboxProvider(options: {
  * which it runs before every agent call. Git refuses to set it while another
  * command holds its lock, so agent calls that run in parallel collide.
  * Stage 3's provider runs these one at a time with `flock` (ADR 0003). Git
- * for Windows has no `flock`, so this provider queues them instead. A
- * sandcastle upgrade that words them otherwise brings the collisions back.
+ * for Windows has no `flock`, so this provider queues them instead. It also
+ * runs each one once, since on Windows a read of the file fails while one of
+ * them replaces it. A sandcastle upgrade that words them otherwise brings the
+ * collisions back.
  */
 const GLOBAL_GIT_CONFIG = "git config --global ";
+
+/**
+ * Sets the global git config with a command, given its text and how to run it.
+ * Its result is the run's.
+ */
+type GlobalGitConfigWriter = (
+  command: string,
+  run: () => Promise<ExecResult>,
+) => Promise<ExecResult>;
+
+/**
+ * Runs each command that sets the global git config once, and different
+ * commands one at a time. On Windows, git fails to read the global git
+ * config while another command replaces it, and every agent call in a story's
+ * sandbox sends the same commands. A command that an earlier one sent waits
+ * for that run and gets its result, so once a story's first agent call has
+ * set it, nothing replaces the file while the others read it. A run that
+ * fails is forgotten, so the next command like it runs again.
+ */
+function globalGitConfigWriter(): GlobalGitConfigWriter {
+  const oneAtATime = queue();
+  const runs = new Map<string, Promise<ExecResult>>();
+  return (command, run) => {
+    const earlier = runs.get(command);
+    if (earlier !== undefined) return earlier;
+    const result = oneAtATime(run);
+    runs.set(command, result);
+    const forget = () => {
+      if (runs.get(command) === result) runs.delete(command);
+    };
+    result.then(({ exitCode }) => {
+      if (exitCode !== 0) forget();
+    }, forget);
+    return result;
+  };
+}
 
 /** Runs the tasks it's given one at a time, in the order it's given them. */
 type Queue = <T>(task: () => Promise<T>) => Promise<T>;
@@ -83,10 +122,11 @@ async function openStory(options: {
   readonly story: string;
   readonly stubBinDir: string;
   /** Runs the commands that set the global git config, for every story. */
-  readonly oneAtATime: Queue;
+  readonly setGlobalGitConfig: GlobalGitConfigWriter;
   readonly onExec?: (command: string) => void;
 }): Promise<IsolatedSandboxHandle> {
-  const { shell, root, story, stubBinDir, oneAtATime, onExec } = options;
+  const { shell, root, story, stubBinDir, setGlobalGitConfig, onExec } =
+    options;
   const storyDir = path.join(root, "s", story);
   const claudeDir = path.join(storyDir, "claude");
   await mkdir(claudeDir, { recursive: true });
@@ -107,13 +147,17 @@ async function openStory(options: {
     return result.stdout.trim();
   };
 
+  // sandcastle clones the story branch here. Commands default to the story's
+  // folder instead: on Windows, sandcastle's `rm -rf <worktreePath>` fails
+  // from a shell that is inside it.
+  const worktreePath = forwardSlashes(path.join(storyDir, "repo"));
+  const cloneSwap = swapCloneCommand(worktreePath);
+
   return {
-    // sandcastle clones the story branch here. Commands default to the story's
-    // folder instead: on Windows, sandcastle's `rm -rf <worktreePath>` fails
-    // from a shell that is inside it.
-    worktreePath: forwardSlashes(path.join(storyDir, "repo")),
+    worktreePath,
     exec: async (command, execOptions) => {
       onExec?.(command);
+      if (command === cloneSwap) return swapClone(worktreePath);
       const runOptions: RunOptions = {
         ...(execOptions?.cwd === undefined
           ? {}
@@ -126,7 +170,7 @@ async function openStory(options: {
           : { stdin: execOptions.stdin }),
       };
       return command.startsWith(GLOBAL_GIT_CONFIG)
-        ? oneAtATime(() => run(command, runOptions))
+        ? setGlobalGitConfig(command, () => run(command, runOptions))
         : run(command, runOptions);
     },
     copyIn: async (hostPath, sandboxPath) => {
@@ -147,6 +191,72 @@ async function openStory(options: {
         retryDelay: 100,
       }),
   };
+}
+
+/**
+ * How sandcastle 0.19 swaps the fresh clone it makes when it opens a sandbox
+ * into place, given the sandbox's worktree. On Windows, a virus scan or the
+ * indexer may hold that clone for a moment, and `mv` fails at once on a
+ * folder that another process holds. So the provider does the swap itself,
+ * and retries. A sandcastle upgrade that words it otherwise brings the flake
+ * back, and the guard test fails.
+ */
+const swapCloneCommand = (worktreePath: string): string =>
+  `rm -rf "${worktreePath}" && mv "${worktreePath}_clone" "${worktreePath}"`;
+
+/**
+ * Swaps `<worktreePath>_clone` into place, as `swapCloneCommand` does, and
+ * reports how it went as that command would.
+ */
+async function swapClone(worktreePath: string): Promise<ExecResult> {
+  try {
+    await rm(worktreePath, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+    await renameRetrying(`${worktreePath}_clone`, worktreePath);
+    return { stdout: "", stderr: "", exitCode: 0 };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { stdout: "", stderr: message, exitCode: 1 };
+  }
+}
+
+/**
+ * How many times a rename that finds its folder locked is retried, after
+ * waits that double from the first: about 5 s in all.
+ */
+const RENAME_RETRIES = 9;
+
+/** The wait before a locked rename's first retry, in milliseconds. */
+const FIRST_RETRY_MS = 10;
+
+/** The codes of a file system error for a file that another process holds. */
+const LOCKED = ["EPERM", "EACCES", "EBUSY"];
+
+/** Renames a folder, and retries while another process holds it. */
+async function renameRetrying(from: string, to: string): Promise<void> {
+  for (let retry = 0; ; retry += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      if (retry === RENAME_RETRIES || !isLocked(error)) throw error;
+      await sleep(FIRST_RETRY_MS * 2 ** retry);
+    }
+  }
+}
+
+/** Whether a file system error says another process holds the file. */
+function isLocked(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    LOCKED.includes(error.code)
+  );
 }
 
 /**
