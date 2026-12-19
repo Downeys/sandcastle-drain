@@ -173,6 +173,7 @@ export async function reviewRound(
   const next = afterReviewRound({
     lenses: steps.map(({ lens, outcome }) => ({ lens, call: outcome })),
     triage: routed,
+    reopened: [],
   });
   switch (next.kind) {
     case "reviewed":

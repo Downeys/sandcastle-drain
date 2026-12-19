@@ -8,8 +8,9 @@ import { resultProblemText } from "../utils/result-problem-text.ts";
 
 /**
  * What a story run does once every lens of a review round has settled
- * (ADR 0004): the review ends when the round routed nothing to the
- * polisher, or the polisher resolves what it routed.
+ * (ADR 0004): the review ends when the round sends nothing to the polisher,
+ * or the polisher resolves what triage routed to it, then the reopened
+ * findings.
  *
  * Any lens with a problem makes the story need a human, whatever the others
  * found: an agent call that failed, ended early or left the story out of
@@ -19,6 +20,7 @@ import { resultProblemText } from "../utils/result-problem-text.ts";
 export function afterReviewRound({
   lenses,
   triage,
+  reopened,
 }: {
   /**
    * Each lens's last agent call, after its result retries, in the config's
@@ -28,8 +30,13 @@ export function afterReviewRound({
     readonly lens: Lens;
     readonly call: AgentCallOutcome<LensResult>;
   }[];
-  /** Where triage routed the findings of the lenses that returned. */
+  /** Where triage routed the new findings of the lenses that returned. */
   readonly triage: Triage;
+  /**
+   * The reopened findings (GLOSSARY.md) of the lenses that returned, in the
+   * config's order of lenses.
+   */
+  readonly reopened: readonly Finding[];
 }):
   | { readonly kind: "reviewed" }
   | { readonly kind: "polish"; readonly findings: readonly Finding[] }
@@ -45,8 +52,7 @@ export function afterReviewRound({
   if (problems.length > 0) {
     return { kind: "needs-human", reason: problems.join("; ") };
   }
-  if (triage.polisher.length > 0) {
-    return { kind: "polish", findings: triage.polisher };
-  }
+  const findings = [...triage.polisher, ...reopened];
+  if (findings.length > 0) return { kind: "polish", findings };
   return { kind: "reviewed" };
 }
