@@ -29,6 +29,7 @@ test("gives each finding drain's id and the lens that ran, numbered from 1 in th
         previous: [{ id: "security-1", resolved: true }],
       },
       COPY,
+      { from: 1 },
     ),
   ).toStrictEqual({
     findings: [
@@ -54,6 +55,23 @@ test("gives each finding drain's id and the lens that ran, numbered from 1 in th
   });
 });
 
+test("numbers the findings on from the lens's first number in its round", () => {
+  const { findings } = lensResultFrom(
+    "security",
+    {
+      findings: [
+        { category: "defect", summary: "Wrong." },
+        { category: "test gap", summary: "Untested." },
+      ],
+      previous: [],
+    },
+    COPY,
+    { from: 3 },
+  );
+
+  expect(findings.map(({ id }) => id)).toEqual(["security-3", "security-4"]);
+});
+
 test.each([
   ["a path from the repo's root", "src/ledger.ts"],
   ["a path in the lens copy", `${COPY}/src/ledger.ts`],
@@ -71,6 +89,7 @@ test.each([
       previous: [],
     },
     COPY,
+    { from: 1 },
   ).findings;
 
   expect(finding?.file).toBe("src/ledger.ts");
@@ -84,6 +103,7 @@ test("gives lines given as a number as text", () => {
       previous: [],
     },
     COPY,
+    { from: 1 },
   ).findings;
 
   expect(finding?.lines).toBe("12");

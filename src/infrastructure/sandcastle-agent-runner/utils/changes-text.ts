@@ -6,15 +6,26 @@ import { singleQuoted } from "./single-quoted.ts";
 const DIFF_BUDGET = 100_000;
 
 /**
- * A story's changes, for a lens's or the polisher's prompt: its base commit
- * and every changed file with its counts, then each file's whole diff, in
- * the changes' order, while it fits in what is left of 100,000 characters. A diff that doesn't
- * fit is skipped, never cut, and listed with the `git diff` command that
- * prints it. So a lockfile can't crowd out the code.
+ * A story's changes, for a lens's or the polisher's prompt: their base
+ * commit and every changed file with its counts, then each file's whole
+ * diff, in the changes' order, while it fits in what is left of 100,000
+ * characters. A diff that doesn't fit is skipped, never cut, and listed with
+ * the `git diff` command that prints it. So a lockfile can't crowd out the
+ * code.
+ *
+ * `since` says what the base is: `base` for the story's changes since it
+ * left the feature branch, and `previous-round` for a re-review's, since the
+ * commit the previous review round reviewed.
  */
-export function changesText({ base, files }: Changes): string {
+export function changesText(
+  { base, files }: Changes,
+  { since }: { readonly since: "base" | "previous-round" },
+): string {
+  const previousRound = `the previous review round, which reviewed commit \`${base}\``;
   if (files.length === 0) {
-    return `The story changed no files since its base commit, ${base}.`;
+    return since === "base"
+      ? `The story changed no files since its base commit, ${base}.`
+      : `The story changed no files since ${previousRound}.`;
   }
   const given: string[] = [];
   const skipped: string[] = [];
@@ -28,7 +39,9 @@ export function changesText({ base, files }: Changes): string {
     }
   }
   const parts = [
-    `The story changed these files since its base commit, ${base}:`,
+    since === "base"
+      ? `The story changed these files since its base commit, ${base}:`
+      : `Since ${previousRound}, the story changed these files:`,
     files.map((file) => `- \`${file.path}\`: ${countsOf(file)}`).join("\n"),
   ];
   if (given.length > 0) {

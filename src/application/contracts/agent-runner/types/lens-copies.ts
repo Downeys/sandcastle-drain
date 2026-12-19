@@ -20,9 +20,11 @@ export type LensCopies = {
   /** The sandbox's commit that each copy was cut from. */
   readonly sandboxHead: string;
   /**
-   * Runs a lens on the story's changes, in its copy, with the lens's step
-   * settings, and reads its structured result. Throws for a lens that has no
-   * copy.
+   * Runs a lens on the changes it's told of, in its copy, in a new session,
+   * with the lens's step settings, and reads its structured result: its
+   * findings numbered from `input.numberFrom`, and a `previous` that must
+   * answer each of `input.earlier` exactly once. Throws for a lens that has
+   * no copy.
    */
   readonly runLens: (
     lens: Lens,
@@ -31,10 +33,12 @@ export type LensCopies = {
   ) => Promise<AgentCall<LensResult>>;
   /**
    * A result retry (GLOSSARY.md) of a lens's agent call, in the lens's copy,
-   * as the implementer's is.
+   * as the implementer's is. `input` is what the lens was told, against
+   * which its result is read again.
    */
   readonly retryLens: (
     lens: Lens,
+    input: LensInput,
     retry: ResultRetry,
     settings: StepSettings,
   ) => Promise<AgentCall<LensResult>>;

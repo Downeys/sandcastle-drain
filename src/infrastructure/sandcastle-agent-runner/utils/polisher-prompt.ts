@@ -14,7 +14,9 @@ export async function polisherPrompt(input: PolisherInput): Promise<string> {
     storyTitle: input.story.title,
     storyText: input.story.text,
     findings: findingsText(input.findings),
-    changes: changesText(input.changes),
+    // The polisher works within the story's whole changes, in a re-review
+    // too.
+    changes: changesText(input.changes, { since: "base" }),
     fastChecks: fastChecksText(input.fastChecks),
   });
 }

@@ -10,6 +10,7 @@ import type { LensResult } from "../../../domain/lens-result/lens-result.ts";
 import { lensesThatApply } from "../../../domain/lenses-that-apply/lenses-that-apply.ts";
 import type { Story } from "../../../domain/story/story.ts";
 import { triage } from "../../../domain/triage/triage.ts";
+import type { LensInput } from "../../contracts/agent-runner/types/lens-input.ts";
 import type { StorySandbox } from "../../contracts/agent-runner/types/story-sandbox.ts";
 import { RESULT_RETRIES } from "../constants/result-retries.ts";
 import type { DrainFeatureEvent } from "../types/drain-feature-event.ts";
@@ -99,7 +100,14 @@ export async function reviewRound(
       settings: config.steps.lenses[lens],
     });
   }
-  const input = { story, changes, fullChecks: latest };
+  const input: LensInput = {
+    story,
+    round,
+    changes,
+    fullChecks: latest,
+    numberFrom: 1,
+    earlier: [],
+  };
   // Every lens settles before the copies go, so none is removed under a
   // running agent.
   const settled = await Promise.allSettled(
@@ -107,7 +115,7 @@ export async function reviewRound(
       const settings = config.steps.lenses[lens];
       const { outcome, session } = await withResultRetries(
         () => copies.runLens(lens, input, settings),
-        (retry) => copies.retryLens(lens, retry, settings),
+        (retry) => copies.retryLens(lens, input, retry, settings),
         {
           onCall: (call) => {
             onEvent({

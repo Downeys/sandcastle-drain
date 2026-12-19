@@ -1197,6 +1197,7 @@ test("reviews a story whose full checks pass with each lens that applies, in the
 
   const input = {
     story: story(1, "ledger", "ready"),
+    round: 1,
     changes: {
       base: commits.base,
       head: commits.head,
@@ -1221,6 +1222,8 @@ test("reviews a story whose full checks pass with each lens that applies, in the
         log: "ledger/2-full-tests.log",
       },
     ],
+    numberFrom: 1,
+    earlier: [],
   };
   expect(agentRunner.calls.slice(3)).toEqual([
     {
@@ -1325,7 +1328,7 @@ test("drains a story whose lenses report only findings that triage defers or dro
     step: "review-round",
     round: 1,
     head,
-    sandboxHead: "sandbox-head-ledger",
+    sandboxHead: "sandbox-head-ledger-1",
     lenses: [
       {
         lens: "completeness",
@@ -1902,6 +1905,10 @@ test("retries a lens's missing result in its session, in its lens copy, with the
 
   const result = await drain({ agentRunner }, (event) => events.push(event));
 
+  const told = agentRunner.calls.flatMap((call) =>
+    call.kind === "lens-ran" && call.lens === "security" ? [call.input] : [],
+  );
+  expect(told).toHaveLength(1);
   expect({
     retried: agentRunner.calls.filter(({ kind }) => kind === "lens-retried"),
     events: events.filter((event) => event.kind === "result-retry-started"),
@@ -1912,6 +1919,8 @@ test("retries a lens's missing result in its session, in its lens copy, with the
         kind: "lens-retried",
         story: "ledger",
         lens: "security",
+        // What its first call was told, against which its result is read.
+        input: told[0],
         retry: {
           session: "lens-session-ledger-security",
           problem: { kind: "missing" },
@@ -3761,7 +3770,7 @@ function quietReview(
       step: "review-round",
       round: 1,
       head: anyCommit,
-      sandboxHead: `sandbox-head-${storyId}`,
+      sandboxHead: `sandbox-head-${storyId}-1`,
       lenses: QUIET_LENSES.map((lens) => ({
         lens,
         outcome: nothing,
