@@ -670,12 +670,17 @@ async function fixReviewAndPolish(
       lenses: config.lenses,
       previous: { round, routed: review.findings },
     });
-    if (next.kind === "reviewed") return { kind: "green", latest };
+    // The fix loop after the polish ran the full checks last.
+    if (next.kind === "reviewed") {
+      return { kind: "green", latest: refixed.latest };
+    }
     // The host's commit ids differ from the sandbox's, so the changes are
     // the host's since the round's tip, and the lenses are told the
     // sandbox's commit that the round reviewed as their base.
     const since = await git.changesSince(storyBranch, review.head);
-    if (since.files.length === 0) return { kind: "green", latest };
+    if (since.files.length === 0) {
+      return { kind: "green", latest: refixed.latest };
+    }
     storyChanges = await git.changes(storyBranch, featureBranch);
     lensChanges = { ...since, base: review.sandboxHead };
     lenses = next;

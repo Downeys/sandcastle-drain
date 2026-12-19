@@ -4270,6 +4270,86 @@ test.each<{
   },
 );
 
+test.each<{
+  when: string;
+  deps: (git: FakeGit) => {
+    readonly tracker?: FakeTracker;
+    readonly agentRunner: FakeAgentRunner;
+  };
+  /** The log of the full check run the lenses are told. */
+  log: string;
+}>([
+  {
+    when: "its review round 1 sent the polisher nothing",
+    deps: () => ({ agentRunner: ledgerDrains() }),
+    log: "ledger/2-full-tests.log",
+  },
+  {
+    when: "its last re-review's findings were polished and checked",
+    deps: (git) => {
+      const defects = [1, 2, 3].map((n) => finding("security", n, "defect"));
+      return {
+        agentRunner: runnerFor({
+          ledger: {
+            ...opens(done("Recorded every agent call."), commitsEach(git)),
+            lenses: { security: defects.map((defect) => found(defect)) },
+            polisher: defects.map((defect) => polished([fixedIt(defect)])),
+          },
+        }),
+      };
+    },
+    // The fix loop's after the third polish, the sandbox's run 15.
+    log: "ledger/15-full-tests.log",
+  },
+  {
+    when: "nothing changed since its review round",
+    deps: (git) => ({
+      agentRunner: runnerFor({
+        ledger: {
+          ...opens(done("Recorded every agent call."), (step) => {
+            if (step === "implementer") {
+              git.commit("story/accounting/ledger", { "ledger.txt": "1\n" });
+            }
+          }),
+          lenses: { security: [found(DEFECT)] },
+          polisher: [polished([declinedIt(DEFECT)], 0)],
+        },
+      }),
+    }),
+    // The fix loop's after the polish, the sandbox's run 7.
+    log: "ledger/7-full-tests.log",
+  },
+  {
+    when: "a story after it needed a human",
+    deps: () => ({
+      tracker: new FakeTracker([
+        feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
+      ]),
+      agentRunner: runnerFor({
+        ledger: opens(done("Recorded every agent call.")),
+        report: opens(asks("Which currency should totals use?")),
+      }),
+    }),
+    log: "ledger/2-full-tests.log",
+  },
+])(
+  "tells the feature review's lenses the last full check runs of the last story the drain drained, when $when",
+  async ({ deps, log }) => {
+    const git = new FakeGit();
+    const { agentRunner, ...rest } = deps(git);
+
+    await drain({ git, agentRunner, ...rest });
+
+    expect(
+      agentRunner.calls.flatMap((call) =>
+        call.kind === "lens-ran" && call.story === FEATURE_REVIEW_SANDBOX
+          ? [call.input.fullChecks.map((run) => run.log)]
+          : [],
+      ),
+    ).toEqual(QUIET_LENSES.map(() => [log]));
+  },
+);
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
