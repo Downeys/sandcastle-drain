@@ -175,7 +175,7 @@ Every applicable lens reviewing a story's changes once.
 _Avoid_: pass, iteration
 
 **Changes**:
-What a branch holds that the branch it was cut from doesn't, file by file: a story branch against its feature branch, or, for the feature review, the feature branch against `main`.
+What a branch holds that the branch it was cut from doesn't, file by file: a story branch against its feature branch, or, for the feature review, the feature branch against `main`. A re-review's changes are a story branch's since the commit the previous review round reviewed.
 _Avoid_: diff (for the concept), changeset, delta
 
 **Re-review**:
