@@ -7,6 +7,7 @@ import { HostGit } from "./infrastructure/host-git/host-git.ts";
 import { JsonLinesLedger } from "./infrastructure/json-lines-ledger/json-lines-ledger.ts";
 import { JsonStoryRunRepository } from "./infrastructure/json-story-run-repository/json-story-run-repository.ts";
 import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
+import { MarkdownDrainSummaryWriter } from "./infrastructure/markdown-drain-summary-writer/markdown-drain-summary-writer.ts";
 import { RUNS_FOLDER } from "./infrastructure/constants/runs-folder.ts";
 import { SandcastleAgentRunner } from "./infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
 import type { SandboxProviderFactory } from "./infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
@@ -33,8 +34,8 @@ export async function main(
 
   const root = process.cwd();
   const drain = drainId(new Date());
-  // The drain's folder: its ledger, and its story runs' transcripts and
-  // patches.
+  // The drain's folder: its ledger, its drain summary, and its story runs'
+  // transcripts and patches.
   const drainFolder = path.join(root, RUNS_FOLDER, drain);
   const config = new YamlConfigSource({ root });
   const tracker = new LocalTracker({ root, now: () => new Date() });
@@ -52,12 +53,25 @@ export async function main(
     file: path.join(drainFolder, "ledger.jsonl"),
   });
   const storyRuns = new JsonStoryRunRepository({ root });
+  const summaries = new MarkdownDrainSummaryWriter({
+    root,
+    file: path.join(drainFolder, "summary.md"),
+  });
 
   return runCli(argv, {
     drainFeature: (feature, onEvent) =>
       drainFeature(
         feature,
-        { config, tracker, git, agentRunner, drain, ledger, storyRuns },
+        {
+          config,
+          tracker,
+          git,
+          agentRunner,
+          drain,
+          ledger,
+          storyRuns,
+          summaries,
+        },
         onEvent,
       ),
     stdout: process.stdout,

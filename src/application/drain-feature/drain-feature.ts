@@ -5,6 +5,8 @@ import { drainNote } from "../../domain/drain-note/drain-note.ts";
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
 import type { CheckRun } from "../../domain/check-run/check-run.ts";
+import { drainSummaryOf } from "../../domain/drain-summary-of/drain-summary-of.ts";
+import type { ConsideredStory } from "../../domain/drain-summary-of/types/considered-story.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
 import { squashCommitFor } from "../../domain/squash-commit-for/squash-commit-for.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
@@ -23,6 +25,7 @@ import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
 import type { ConfigSource } from "../contracts/config-source/config-source.ts";
+import type { DrainSummaryWriter } from "../contracts/drain-summary-writer/drain-summary-writer.ts";
 import type { Git } from "../contracts/git/git.ts";
 import type { Ledger } from "../contracts/ledger/ledger.ts";
 import type { StoryRunRepository } from "../contracts/story-run-repository/story-run-repository.ts";
@@ -65,6 +68,12 @@ import { withResultRetries } from "./utils/with-result-retries.ts";
  * Each agent call gets a line in the ledger, through a subscriber the drain
  * doesn't wait on either (ADR 0008), until it ends: before it returns or
  * throws, it waits for the ledger's writes still running.
+ *
+ * Once those writes have ended, a drain that ran to its end writes its drain
+ * summary (GLOSSARY.md, ADR 0008), from its story runs, its ledger lines and
+ * its feature review, and the result says where it is. A summary that can't
+ * be written stops the drain. A drain that stops partway, or ends before any
+ * story, writes none.
  */
 export async function drainFeature(
   slug: string,
@@ -76,6 +85,7 @@ export async function drainFeature(
     drain,
     ledger,
     storyRuns,
+    summaries,
   }: {
     readonly config: ConfigSource;
     readonly tracker: Tracker;
@@ -85,6 +95,7 @@ export async function drainFeature(
     readonly drain: string;
     readonly ledger: Ledger;
     readonly storyRuns: StoryRunRepository;
+    readonly summaries: DrainSummaryWriter;
   },
   onEvent: (event: DrainFeatureEvent) => void,
 ): Promise<DrainFeatureResult> {
@@ -193,8 +204,9 @@ export async function drainFeature(
     onEvent(event);
     subscriber.hear(event);
   };
+  let ran: Awaited<ReturnType<typeof runStories>>;
   try {
-    return await runStories(feature, ready, {
+    ran = await runStories(feature, ready, {
       featureBranch,
       brought,
       config: configRead.config,
@@ -206,14 +218,27 @@ export async function drainFeature(
     });
   } finally {
     // Also when a story run throws, so every line comes before the drain's
-    // last word.
+    // last word, and the summary comes after the ledger is whole.
     await subscriber.settled();
   }
+  const { path } = await summaries.write(
+    drainSummaryOf({
+      drain,
+      feature: heading,
+      featureBranch,
+      considered: ran.considered,
+      featureReview: ran.result.featureReview,
+      ledger: subscriber.lines(),
+    }),
+  );
+  return { ...ran.result, drainSummary: path };
 }
 
 /**
  * Gives each ready story, in drain order, a story run, or skips it. Then,
- * once a story has drained in this drain, reviews the whole feature.
+ * once a story has drained in this drain, reviews the whole feature. Gives
+ * back what the drain came to, and each story it considered, in drain order,
+ * for the drain summary.
  */
 async function runStories(
   feature: Feature,
@@ -238,7 +263,13 @@ async function runStories(
     readonly storyRuns: StoryRunRepository;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
-): Promise<DrainFeatureResult> {
+): Promise<{
+  readonly result: Omit<
+    Extract<DrainFeatureResult, { kind: "finished" }>,
+    "drainSummary"
+  >;
+  readonly considered: readonly ConsideredStory[];
+}> {
   const { slug } = feature;
   const heading = { slug, title: feature.title };
   onEvent({
@@ -252,6 +283,7 @@ async function runStories(
   const titles = new Map(feature.stories.map(({ id, title }) => [id, title]));
   const runs = [];
   const skipped: { story: StoryHeading; reason: SkipReason }[] = [];
+  const considered: ConsideredStory[] = [];
   // Each story's status as this drain moves it, so a story waits on what
   // became of the stories before it.
   const current = new Map<string, StoryStatus>(
@@ -272,6 +304,7 @@ async function runStories(
     const skip = (reason: SkipReason): void => {
       onEvent({ kind: "story-skipped", story: storyHeading, reason });
       skipped.push({ story: storyHeading, reason });
+      considered.push({ kind: "skipped", story: storyHeading, reason });
     };
 
     const waiting = waitingOn(story, storiesNow());
@@ -352,6 +385,13 @@ async function runStories(
       outcome,
     });
     runs.push({ story: storyHeading, storyBranch, outcome });
+    considered.push({
+      kind: "ran",
+      story: storyHeading,
+      storyBranch,
+      outcome,
+      steps: state.steps(),
+    });
     if (latest !== undefined) lastDrained = latest;
   }
   const reviewed =
@@ -366,12 +406,15 @@ async function runStories(
           onEvent,
         });
   return {
-    kind: "finished",
-    feature: heading,
-    featureBranch,
-    storyRuns: runs,
-    skipped,
-    ...(reviewed === undefined ? {} : { featureReview: reviewed }),
+    result: {
+      kind: "finished",
+      feature: heading,
+      featureBranch,
+      storyRuns: runs,
+      skipped,
+      ...(reviewed === undefined ? {} : { featureReview: reviewed }),
+    },
+    considered,
   };
 }
 
@@ -708,6 +751,7 @@ function savedAsItGoes(
     completed: (step) =>
       save({ ...storyRun, steps: [...storyRun.steps, step] }),
     ended: (outcome) => save({ ...storyRun, outcome }),
+    steps: () => storyRun.steps,
   };
 }
 

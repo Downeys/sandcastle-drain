@@ -24,6 +24,8 @@ const SETTINGS: StepSettings = {
   compactAt: 200_000,
 };
 const STORY_BRANCH = "story/accounting/ledger";
+/** Where a drain's summary is, from the repo's root, as Windows gives it. */
+const DRAIN_SUMMARY = ".sandcastle-drain\\runs\\2026-12-14T103205Z\\summary.md";
 const REASON =
   "the implementer's work isn't all on the host: the sandbox's branch has tree 3f2a1c9 on the host and 8b7e6d5 in the sandbox";
 
@@ -134,6 +136,7 @@ test("says when a story's implementer ended out of step with the host, and why t
       },
     ],
     skipped: [],
+    drainSummary: DRAIN_SUMMARY,
   };
   const stdout: string[] = [];
   const stderr: string[] = [];
@@ -1090,5 +1093,6 @@ function finished(
         on: [{ story: REPORT, status: "needs-human" }],
       },
     })),
+    drainSummary: DRAIN_SUMMARY,
   };
 }

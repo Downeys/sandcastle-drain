@@ -7,4 +7,6 @@ export type StoryRunState = {
   readonly completed: (step: CompletedStep) => Promise<void>;
   /** Saves the story run with how it ended. */
   readonly ended: (outcome: StoryRunOutcome) => Promise<void>;
+  /** The steps the story run has completed, in order, as last saved. */
+  readonly steps: () => readonly CompletedStep[];
 };
