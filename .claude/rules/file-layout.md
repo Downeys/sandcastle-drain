@@ -26,7 +26,7 @@ Files are laid out by concept ([ADR 0010](../../docs/adr/0010-concept-folders-gr
    - `utils/`: helper functions used only inside the folder that holds `utils/`
    - `config/`: setup and settings files
    - `fakes/`: a contract's in-memory fake
-   - `fixtures/`: test data files
+   - `fixtures/`: test data files, and `.ts` builders of test data
    - `prompts/`: an agent's prompt templates, in Markdown
 
    Kind folders hold only files. A new kind goes in this list and in the check, in the same change. A concept named like a kind, such as **Config** in `src/domain/work/config/`, is told apart by its main file, `config.ts`.
