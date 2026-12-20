@@ -18,6 +18,7 @@ const LAYERS =
 const TESTS = "[.]test[.]ts$";
 const VITEST = "^node_modules/(vitest|@vitest)/";
 const FAKES = "^src/.+/fakes/";
+const FIXTURES = "^src/.+/fixtures/";
 
 export default {
   forbidden: [
@@ -64,10 +65,10 @@ export default {
       },
     },
     {
-      name: "only-tests-import-vitest-and-fakes",
+      name: "only-tests-import-vitest-fakes-and-fixtures",
       severity: "error",
-      from: { path: "^src/", pathNot: [TESTS, FAKES] },
-      to: { path: [VITEST, FAKES] },
+      from: { path: "^src/", pathNot: [TESTS, FAKES, FIXTURES] },
+      to: { path: [VITEST, FAKES, FIXTURES] },
     },
   ],
   required: [

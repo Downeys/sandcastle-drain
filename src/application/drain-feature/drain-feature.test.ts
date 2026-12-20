@@ -1,14 +1,10 @@
 import { expect, test } from "vitest";
 import type { AgentCall } from "../../domain/agents/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
-import type { ResultProblem } from "../../domain/agents/agent-call-outcome/types/result-problem.ts";
 import type { ImplementerResult } from "../../domain/agents/implementer-result/implementer-result.ts";
 import type { Category } from "../../domain/review/category/category.ts";
-import type { Check } from "../../domain/checks/check/check.ts";
 import type { Config } from "../../domain/work/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
-import type { Disposition } from "../../domain/review/disposition/disposition.ts";
-import type { Feature } from "../../domain/work/feature/feature.ts";
 import type { Finding } from "../../domain/review/finding/finding.ts";
 import { LENSES } from "../../domain/agents/lens/constants/lenses.ts";
 import type { Lens } from "../../domain/agents/lens/lens.ts";
@@ -29,22 +25,41 @@ import { FakeLedger } from "../contracts/ledger/fakes/fake-ledger.ts";
 import { FakeStoryRunRepository } from "../contracts/story-run-repository/fakes/fake-story-run-repository.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { FEATURE_REVIEW_SANDBOX } from "../feature-review/constants/feature-review-sandbox.ts";
+import { agentCall } from "../fixtures/agent-call.ts";
+import { asks } from "../fixtures/asks.ts";
+import { callName } from "../fixtures/call-name.ts";
+import { commitsEach } from "../fixtures/commits-each.ts";
+import { configWith } from "../fixtures/config-with.ts";
+import { declinedIt } from "../fixtures/declined-it.ts";
+import { DEFECT } from "../fixtures/defect.ts";
+import { done } from "../fixtures/done.ts";
+import { failing } from "../fixtures/failing.ts";
+import { feature } from "../fixtures/feature.ts";
+import { finding } from "../fixtures/finding.ts";
+import { FIXED } from "../fixtures/fixed.ts";
+import { fixedIt } from "../fixtures/fixed-it.ts";
+import { fixerCall } from "../fixtures/fixer-call.ts";
+import { found } from "../fixtures/found.ts";
+import { landEarlier } from "../fixtures/land-earlier.ts";
+import { LINT } from "../fixtures/lint.ts";
+import { noResult } from "../fixtures/no-result.ts";
+import { PASSING } from "../fixtures/passing.ts";
+import { polished } from "../fixtures/polished.ts";
+import { polisherNoResult } from "../fixtures/polisher-no-result.ts";
+import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
+import { quietRound } from "../fixtures/quiet-round.ts";
+import { SESSION } from "../fixtures/session.ts";
+import { story } from "../fixtures/story.ts";
+import { TESTS } from "../fixtures/tests.ts";
+import { TESTS_PASS } from "../fixtures/tests-pass.ts";
+import { TYPES } from "../fixtures/types.ts";
 import { drainFeature } from "./drain-feature.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 
 // A test.each table below uses these as the file loads.
 
-/**
- * The lenses that review a story under the fake config's defaults: all but
- * UI/UX, which has no UI globs.
- */
-const QUIET_LENSES = ["completeness", "conventions", "security"] as const;
-
 /** Any commit's id. */
 const anyCommit: unknown = expect.any(String);
-
-/** A defect the security lens found, which triage routes to the polisher. */
-const DEFECT = finding("security", 1, "defect");
 
 test("says drain has no sandbox yet, with the feature's ready stories in drain order and no others", async () => {
   const tracker = new FakeTracker([
@@ -235,7 +250,7 @@ test("runs the implementer's agent call, and each of its result retries, with th
     maxBudgetUsd: 2.5,
     compactAt: 250_000,
   };
-  const config = configWith({
+  const config = configSourceWith({
     steps: { ...DEFAULT_STEPS, implementer: settings },
   });
   const agentRunner = runnerFor({
@@ -993,7 +1008,7 @@ test("tells the implementer the config's fast checks, in order", async () => {
   const agentRunner = ledgerDrains();
 
   await drain({
-    config: configWith({
+    config: configSourceWith({
       checks: { fast, full: [{ name: "tests", command: "npm test" }] },
     }),
     agentRunner,
@@ -1053,7 +1068,7 @@ test("runs the config's setup in a story's sandbox once, before its implementer,
   const events: DrainFeatureEvent[] = [];
 
   await drain(
-    { config: configWith({ setup: "npm ci" }), agentRunner },
+    { config: configSourceWith({ setup: "npm ci" }), agentRunner },
     (event) => events.push(event),
   );
 
@@ -1124,7 +1139,7 @@ test.each([
     const storyRuns = new FakeStoryRunRepository();
 
     const result = await drain({
-      config: configWith({ setup: "npm ci" }),
+      config: configSourceWith({ setup: "npm ci" }),
       agentRunner,
       storyRuns,
     });
@@ -1160,7 +1175,9 @@ test("runs every full check, in the config's order, after an implementer that's 
   const agentRunner = ledgerDrains();
 
   const result = await drain({
-    config: configWith({ checks: { fast: [LINT], full: [TYPES, TESTS] } }),
+    config: configSourceWith({
+      checks: { fast: [LINT], full: [TYPES, TESTS] },
+    }),
     agentRunner,
   });
 
@@ -1198,7 +1215,7 @@ test("reviews a story whose full checks pass with each lens that applies, in the
   });
 
   const result = await drain({
-    config: configWith({
+    config: configSourceWith({
       lenses: ["security", "completeness"],
       steps: {
         ...DEFAULT_STEPS,
@@ -1293,7 +1310,11 @@ test.each([
     const events: DrainFeatureEvent[] = [];
 
     await drain(
-      { config: configWith({ uiFiles: ["src/ui/**"] }), git, agentRunner },
+      {
+        config: configSourceWith({ uiFiles: ["src/ui/**"] }),
+        git,
+        agentRunner,
+      },
       (event) => events.push(event),
     );
 
@@ -1449,7 +1470,7 @@ test("tells the polisher the findings routed to it, in the config's order of the
   });
 
   await drain({
-    config: configWith({
+    config: configSourceWith({
       checks: { fast: [LINT, TYPES], full: [TESTS] },
       steps: { ...DEFAULT_STEPS, polisher },
     }),
@@ -1913,7 +1934,7 @@ test("re-runs conventions, security and each lens the polisher got a finding of,
   const events: DrainFeatureEvent[] = [];
 
   await drain(
-    { config: configWith({ uiFiles: ["src/ui/**"] }), git, agentRunner },
+    { config: configSourceWith({ uiFiles: ["src/ui/**"] }), git, agentRunner },
     (event) => events.push(event),
   );
 
@@ -2490,7 +2511,7 @@ test("drains a story that no lens reviews, with no review round, when the config
   const events: DrainFeatureEvent[] = [];
 
   const result = await drain(
-    { config: configWith({ lenses: ["ui-ux"] }), agentRunner, storyRuns },
+    { config: configSourceWith({ lenses: ["ui-ux"] }), agentRunner, storyRuns },
     (event) => events.push(event),
   );
 
@@ -2626,7 +2647,7 @@ test("runs the fixer with its step settings when a full check fails, telling it 
   });
 
   const result = await drain({
-    config: configWith({
+    config: configSourceWith({
       checks: { fast: [], full: [TYPES, TESTS] },
       steps: { ...DEFAULT_STEPS, fixer },
     }),
@@ -2760,7 +2781,7 @@ test("a story whose full checks fail the same way after a fixer call needs a hum
   });
 
   const result = await drain({
-    config: configWith({ checks: { fast: [], full: [TYPES, TESTS] } }),
+    config: configSourceWith({ checks: { fast: [], full: [TYPES, TESTS] } }),
     git,
     agentRunner,
   });
@@ -3434,7 +3455,7 @@ test("records a line in the ledger for every agent call, result retries and fail
   const ledger = new FakeLedger();
 
   await drain({
-    config: configWith({
+    config: configSourceWith({
       steps: { ...DEFAULT_STEPS, implementer: IMPLEMENTER },
     }),
     tracker: new FakeTracker([
@@ -3539,7 +3560,7 @@ test("reports each agent call as it ends, result retries included, with the step
 
   await drain(
     {
-      config: configWith({
+      config: configSourceWith({
         steps: { ...DEFAULT_STEPS, implementer: IMPLEMENTER },
       }),
       agentRunner: runnerFor({
@@ -3699,13 +3720,6 @@ test("waits for the ledger's writes before it stops on an error, so the lines of
   expect(stoppedWhileHeld).toBe(false);
   expect(ledger.lines.map(({ outcome }) => outcome)).toEqual(["no-result"]);
 });
-
-/** The full checks' round after the implementer, as the fake config's `tests` passes. */
-const TESTS_PASS: Extract<CompletedStep, { step: "full-checks" }> = {
-  step: "full-checks",
-  round: 0,
-  checks: [{ check: "tests", outcome: { kind: "passed" } }],
-};
 
 /** The ledger story's first story run, as it starts. */
 const LEDGER_RUN: StoryRun = {
@@ -4242,7 +4256,7 @@ test.each<{
     when: "the config names no lens but UI/UX",
     deps: () =>
       Promise.resolve({
-        config: configWith({ lenses: ["ui-ux"] }),
+        config: configSourceWith({ lenses: ["ui-ux"] }),
         agentRunner: ledgerDrains(),
       }),
   },
@@ -4396,7 +4410,7 @@ test.each([
     const events: DrainFeatureEvent[] = [];
 
     const result = await drain(
-      { config: configWith({ setup: "npm ci" }), git, agentRunner },
+      { config: configSourceWith({ setup: "npm ci" }), git, agentRunner },
       (event) => events.push(event),
     );
 
@@ -4600,7 +4614,7 @@ test.each<{
     let ledgerSquash: string | undefined;
 
     const result = await drain(
-      { config: configWith(config ?? {}), git, agentRunner },
+      { config: configSourceWith(config ?? {}), git, agentRunner },
       (event) => {
         events.push(event);
         if (event.kind === "story-run-ended") {
@@ -5144,87 +5158,6 @@ function opens(
   } as const;
 }
 
-/** An implementer that is done, with one commit. */
-function done(
-  summary: string,
-  subject?: string,
-): Extract<AgentCallOutcome<ImplementerResult>, { kind: "returned" }> {
-  return {
-    kind: "returned",
-    result: {
-      outcome: { kind: "done" },
-      criteria: [],
-      summary,
-      ...(subject === undefined ? {} : { subject }),
-    },
-    commits: 1,
-  };
-}
-
-/**
- * Lands a story's work on the accounting feature branch as an earlier drain
- * did, cutting the branch from main if it's missing.
- */
-async function landEarlier(
-  git: FakeGit,
-  id: string,
-  summary: string,
-): Promise<void> {
-  const storyBranch = `story/accounting/${id}`;
-  await git.createBranch("feature/accounting", "main");
-  await git.createBranch(storyBranch, "feature/accounting");
-  git.commit(storyBranch, { [`${id}.txt`]: "1\n" });
-  await git.squashBranch(storyBranch, "feature/accounting", {
-    kind: "story",
-    story: id,
-    subject: `feat(${id}): drain ${id}`,
-    summary,
-  });
-}
-
-const LINT: Check = { name: "lint", command: "npm run lint" };
-const TYPES: Check = { name: "types", command: "npm run typecheck" };
-/** The fake config source's own full check. */
-const TESTS: Check = { name: "tests", command: "npm test" };
-
-/** A check run, as the fake check runner takes it, that passes. */
-const PASSING = { exitCode: 0, output: "" } as const;
-
-/** A check run, as the fake check runner takes it, that fails. */
-function failing(exitCode: number, output: string) {
-  return { exitCode, output } as const;
-}
-
-/** A fixer's agent call that made a commit. */
-const FIXED: AgentCallOutcome<null> = {
-  kind: "returned",
-  result: null,
-  commits: 1,
-};
-
-/**
- * The fixer's agent call, the sandbox's `n`th run, which came to this
- * outcome, in this session if it reported one.
- */
-function fixerCall(
-  n: number,
-  outcome: AgentCallOutcome<null>,
-  session?: string,
-): AgentCall<null> {
-  return {
-    outcome,
-    startedAt: `2026-12-14T10:4${n}:00.000Z`,
-    durationMs: n * 1_000,
-    tokens: { input: n, output: n * 10, cacheRead: n * 100, cacheWrite: 0 },
-    costUsd: n / 4,
-    turns: n * 2,
-    terminalReason: "completed",
-    compactions: 0,
-    transcript: `ledger/${n}-fixer.transcript.jsonl`,
-    ...(session === undefined ? {} : { session }),
-  };
-}
-
 /**
  * A fake agent runner on which the ledger story's implementer is done, its
  * full check `tests` fails, the fixer commits a fix, and `tests` passes.
@@ -5258,6 +5191,7 @@ function quietReview(storyId: string, from: number) {
     sandbox: storyId,
     from,
     uiUx: "no-ui-globs",
+    head: anyCommit,
   });
 }
 
@@ -5273,6 +5207,7 @@ function quietFeatureReview(from = 1) {
     sandbox: FEATURE_REVIEW_SANDBOX,
     from,
     uiUx: "not-in-feature-review",
+    head: anyCommit,
   });
   const featureReviewBranch = "feature-review/accounting";
   const nothingToLand = { kind: "nothing-to-land" } as const;
@@ -5297,130 +5232,6 @@ function quietFeatureReview(from = 1) {
       declined: [],
     },
   };
-}
-
-/**
- * A quiet review round under the fake config's defaults, a story's or the
- * feature review's, whose lenses all find nothing. Its lenses' agent calls
- * are the sandbox's runs `from` to `from + 2`.
- */
-function quietRound({
-  heading,
-  sandbox,
-  from,
-  uiUx,
-}: {
-  /** The story's heading, or `null` for the feature review. */
-  readonly heading: { readonly id: string; readonly title: string } | null;
-  /** The sandbox's id, which names its transcripts. */
-  readonly sandbox: string;
-  readonly from: number;
-  /** Why UI/UX doesn't review. */
-  readonly uiUx: "no-ui-globs" | "not-in-feature-review";
-}): {
-  /** The fake agent runner's calls, by their kind. */
-  readonly calls: readonly string[];
-  /** The round's events, all but its agent calls'. */
-  readonly events: readonly DrainFeatureEvent[];
-  /** Its lenses' step events and agent calls' events, as `<kind> <step>`. */
-  readonly steps: readonly string[];
-  /** Its agent calls' ledger lines, as `<step> <transcript>`. */
-  readonly transcripts: readonly string[];
-  /** The step it saves. */
-  readonly step: unknown;
-} {
-  const nothing = {
-    kind: "returned",
-    result: { findings: [], previous: [] },
-    commits: 0,
-  } as const;
-  const routed = { polisher: [], deferred: [], dropped: [] };
-  return {
-    calls: [
-      "lens-copies-added",
-      ...QUIET_LENSES.map(() => "lens-ran"),
-      "lens-copies-removed",
-    ],
-    events: [
-      {
-        kind: "review-round-started",
-        story: heading,
-        round: 1,
-        lenses: QUIET_LENSES,
-        notApplicable: [{ lens: "ui-ux", because: uiUx }],
-      },
-      ...QUIET_LENSES.map((lens): DrainFeatureEvent => ({
-        kind: "step-started",
-        story: heading,
-        step: lens,
-        settings: DEFAULT_STEPS.lenses[lens],
-      })),
-      ...QUIET_LENSES.map((lens): DrainFeatureEvent => ({
-        kind: "step-ended",
-        story: heading,
-        step: lens,
-        call: nothing,
-      })),
-      {
-        kind: "review-round-ended",
-        story: heading,
-        round: 1,
-        triage: routed,
-        reopened: [],
-      },
-    ],
-    steps: ["step-started", "agent-call-ended", "step-ended"].flatMap((kind) =>
-      QUIET_LENSES.map((lens) => `${kind} ${lens}`),
-    ),
-    transcripts: QUIET_LENSES.map(
-      (lens, index) =>
-        `${lens} ${sandbox}/${from + index}-${lens}.transcript.jsonl`,
-    ),
-    step: {
-      step: "review-round",
-      round: 1,
-      head: anyCommit,
-      sandboxHead: `sandbox-head-${sandbox}-1`,
-      lenses: QUIET_LENSES.map((lens) => ({
-        lens,
-        outcome: nothing,
-        session: `lens-session-${sandbox}-${lens}`,
-      })),
-      ...routed,
-      reopened: [],
-    },
-  };
-}
-
-/**
- * A lens's finding, numbered as drain numbers it, about `ledger.txt` unless
- * it names another file, and with evidence unless it's unproven.
- */
-function finding(
-  lens: Lens,
-  n: number,
-  category: Category,
-  {
-    file = "ledger.txt",
-    proven = true,
-  }: { file?: string; proven?: boolean } = {},
-): Finding {
-  return {
-    id: `${lens}-${n}`,
-    lens,
-    category,
-    summary: `The ${lens} lens's finding ${n}.`,
-    file,
-    ...(proven
-      ? { evidence: { source: "code", quote: "lines.slice(0, -1)" } }
-      : {}),
-    suggestedFix: "",
-  };
-}
-
-/** A lens's agent call that returned these findings. */
-function found(...findings: Finding[]): AgentCallOutcome<LensResult> {
-  return { kind: "returned", result: { findings, previous: [] }, commits: 0 };
 }
 
 /**
@@ -5452,56 +5263,6 @@ function costNear(usd: number): unknown {
   return expect.closeTo(usd, 5);
 }
 
-/** The polisher's agent call that answered so, with this many commits. */
-function polished(
-  dispositions: readonly Disposition[],
-  commits = 1,
-): AgentCallOutcome<PolisherResult> {
-  return { kind: "returned", result: { dispositions }, commits };
-}
-
-/** The polisher's disposition that it fixed this finding. */
-function fixedIt({ id }: Finding): Disposition {
-  return { findingId: id, outcome: "fixed", reason: `Fixed ${id}.` };
-}
-
-/** The polisher's disposition that it declined this finding. */
-function declinedIt({ id }: Finding): Disposition {
-  return {
-    findingId: id,
-    outcome: "declined",
-    reason: `${id} would add scope.`,
-  };
-}
-
-/** The polisher's agent call with no `<polisher-result>` block. */
-function polisherNoResult(): Extract<
-  AgentCallOutcome<PolisherResult>,
-  { kind: "no-result" }
-> {
-  return {
-    kind: "no-result",
-    problem: { kind: "missing" },
-    commits: 0,
-    session: "polisher-session-ledger",
-  };
-}
-
-/**
- * Commits a file on the ledger story's branch each time an agent call runs:
- * `ledger.txt` for the first, then `polished.txt` with the call's number.
- */
-function commitsEach(git: FakeGit): () => void {
-  let calls = 0;
-  return () => {
-    calls += 1;
-    git.commit(
-      "story/accounting/ledger",
-      calls === 1 ? { "ledger.txt": "1\n" } : { "polished.txt": `${calls}\n` },
-    );
-  };
-}
-
 /** Whether an event is about the polisher's step. */
 function isPolisherEvent(event: DrainFeatureEvent): boolean {
   return "step" in event && event.step === "polisher";
@@ -5517,53 +5278,8 @@ function lensNoResult(): AgentCallOutcome<LensResult> {
   };
 }
 
-/** A fake agent runner's call by its kind, and a check run by its tier and check. */
-function callName(call: FakeAgentRunner["calls"][number]): string {
-  return call.kind === "check-ran"
-    ? `${call.tier} ${call.check.name}`
-    : call.kind;
-}
-
-/** The session every implementer in these tests reports. */
-const SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000001";
-
 /** Another session. */
 const LATER_SESSION = "5e55a0b1-1ed9-4c4e-8f00-000000000002";
-
-/** An agent call whose result drain can't use, with this many commits. */
-function noResult(
-  problem: ResultProblem,
-  commits = 1,
-): Extract<AgentCallOutcome<ImplementerResult>, { kind: "no-result" }> {
-  return { kind: "no-result", problem, commits, session: SESSION };
-}
-
-/**
- * The implementer's `n`th agent call in its story's sandbox, which came to
- * this outcome, with figures that grow with `n`.
- */
-function agentCall(
-  storyId: string,
-  n: number,
-  outcome: AgentCallOutcome<ImplementerResult>,
-): AgentCall<ImplementerResult> {
-  return {
-    outcome,
-    startedAt: `2026-12-14T10:3${n}:00.000Z`,
-    durationMs: n * 1_000,
-    tokens: {
-      input: n,
-      output: n * 10,
-      cacheRead: n * 100,
-      cacheWrite: n * 1_000,
-    },
-    costUsd: n / 4,
-    turns: n * 2,
-    terminalReason: "completed",
-    compactions: n - 1,
-    transcript: `${storyId}/${n}-implementer.transcript.jsonl`,
-  };
-}
 
 /** The report story's implementer, cut off before its `result` event. */
 const CUT_OFF: AgentCall<ImplementerResult> = {
@@ -5573,19 +5289,6 @@ const CUT_OFF: AgentCall<ImplementerResult> = {
   compactions: 1,
   transcript: "report/1-implementer.transcript.jsonl",
 };
-
-/** An implementer that asks a person a question. */
-function asks(question: string): AgentCallOutcome<ImplementerResult> {
-  return {
-    kind: "returned",
-    result: {
-      outcome: { kind: "needs-human", question },
-      criteria: [],
-      summary: "Stopped to ask.",
-    },
-    commits: 0,
-  };
-}
 
 /**
  * Drains the accounting feature. Unless the test gives its own, the config
@@ -5613,24 +5316,6 @@ function drain(
   );
 }
 
-/**
- * A config source whose config is the fake's own, with each of these in
- * place of its default: every step's defaults, no setup, no fast check, the
- * full check `tests`, every lens and no UI globs.
- */
-function configWith(config: Partial<Config>): FakeConfigSource {
-  return new FakeConfigSource({
-    kind: "read",
-    config: {
-      checks: { fast: [], full: [{ name: "tests", command: "npm test" }] },
-      lenses: LENSES,
-      uiFiles: [],
-      steps: DEFAULT_STEPS,
-      ...config,
-    },
-  });
-}
-
 /** The status of each story in the tracker now. */
 function statusesOf(
   tracker: FakeTracker,
@@ -5639,29 +5324,7 @@ function statusesOf(
   return stories.map(({ source }) => tracker.statusOf(source));
 }
 
-function feature(stories: readonly Story[]): Feature {
-  return {
-    slug: "accounting",
-    title: "Accounting",
-    description: "Keep count.",
-    stories,
-  };
-}
-
-function story(
-  number: number,
-  id: string,
-  status: StoryStatus,
-  dependencies: readonly string[] = [],
-): Story {
-  return {
-    id,
-    number,
-    title: `Story ${id}`,
-    status,
-    dependencies,
-    text: `## Acceptance criteria\n\n- ${id} works`,
-    acceptanceCriteria: [`${id} works`],
-    source: `accounting/${String(number).padStart(2, "0")}-${id}.md`,
-  };
+/** A config source whose config is the fake's own, with each of these in place of its default. */
+function configSourceWith(config: Partial<Config>): FakeConfigSource {
+  return new FakeConfigSource({ kind: "read", config: configWith(config) });
 }

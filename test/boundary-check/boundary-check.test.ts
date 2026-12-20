@@ -31,11 +31,17 @@ const legalOnion: Record<string, string> = {
     import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
     export const runStory = (runner: AgentRunner, story: Story) => runner.run(story);
   `,
+  "src/application/fixtures/ledger.ts": `
+    import type { Story } from "../../domain/work/story/story.ts";
+    import { fakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
+    export const ledger: [Story, typeof fakeAgentRunner] = [{ slug: "ledger" }, fakeAgentRunner];
+  `,
   "src/application/run-story/run-story.test.ts": `
     import { test } from "vitest";
     import { fakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
+    import { ledger } from "../fixtures/ledger.ts";
     import { runStory } from "./run-story.ts";
-    export const t = [test, fakeAgentRunner, runStory];
+    export const t = [test, fakeAgentRunner, ledger, runStory];
   `,
   "src/infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts": `
     import { spawn } from "node:child_process";
@@ -114,7 +120,7 @@ const breaks = [
     `,
   },
   {
-    rule: "only-tests-import-vitest-and-fakes",
+    rule: "only-tests-import-vitest-fakes-and-fixtures",
     file: "src/infrastructure/sandcastle-agent-runner/imports-fake.ts",
     source: `
       import { fakeAgentRunner } from "../../application/contracts/agent-runner/fakes/fake-agent-runner.ts";
@@ -122,7 +128,15 @@ const breaks = [
     `,
   },
   {
-    rule: "only-tests-import-vitest-and-fakes",
+    rule: "only-tests-import-vitest-fakes-and-fixtures",
+    file: "src/application/run-story/imports-fixture.ts",
+    source: `
+      import { ledger } from "../fixtures/ledger.ts";
+      export const story = ledger;
+    `,
+  },
+  {
+    rule: "only-tests-import-vitest-fakes-and-fixtures",
     file: "src/presentation/cli/imports-vitest.ts",
     source: `
       import { test } from "vitest";
