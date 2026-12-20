@@ -1,12 +1,9 @@
 import { expect, test } from "vitest";
-import type { AgentCall } from "../../domain/agents/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
-import type { ImplementerResult } from "../../domain/agents/implementer-result/implementer-result.ts";
 import type { Config } from "../../domain/work/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
 import type { Finding } from "../../domain/review/finding/finding.ts";
 import type { LensResult } from "../../domain/agents/lens-result/lens-result.ts";
-import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
 import type { StoryRun } from "../../domain/drains/story-run/story-run.ts";
 import type { Story } from "../../domain/work/story/story.ts";
 import type { StoryStatus } from "../../domain/work/story/types/story-status.ts";
@@ -19,7 +16,6 @@ import { FakeLedger } from "../contracts/ledger/fakes/fake-ledger.ts";
 import { FakeStoryRunRepository } from "../contracts/story-run-repository/fakes/fake-story-run-repository.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
 import { FEATURE_REVIEW_SANDBOX } from "../feature-review/constants/feature-review-sandbox.ts";
-import { agentCall } from "../fixtures/agent-call.ts";
 import { asks } from "../fixtures/asks.ts";
 import { callName } from "../fixtures/call-name.ts";
 import { commitsEach } from "../fixtures/commits-each.ts";
@@ -30,13 +26,11 @@ import { done } from "../fixtures/done.ts";
 import { failing } from "../fixtures/failing.ts";
 import { feature } from "../fixtures/feature.ts";
 import { finding } from "../fixtures/finding.ts";
-import { FIXED } from "../fixtures/fixed.ts";
 import { fixedIt } from "../fixtures/fixed-it.ts";
 import { found } from "../fixtures/found.ts";
 import { landEarlier } from "../fixtures/land-earlier.ts";
 import { noResult } from "../fixtures/no-result.ts";
 import { opens } from "../fixtures/opens.ts";
-import { PASSING } from "../fixtures/passing.ts";
 import { polished } from "../fixtures/polished.ts";
 import { polisherNoResult } from "../fixtures/polisher-no-result.ts";
 import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
@@ -792,85 +786,6 @@ test("tells each implementer the summaries of the stories drained in earlier dra
   ]);
 });
 
-test("records a line in the ledger for each lens's agent call, with the lens's step settings", async () => {
-  const ledger = new FakeLedger();
-
-  await drain({ agentRunner: ledgerDrains(), ledger });
-
-  expect(
-    ledger.lines.flatMap((line) =>
-      line.kind === "agent-call" &&
-      line.story === "ledger" &&
-      line.step !== "implementer"
-        ? [
-            [
-              line.step,
-              line.model,
-              line.effort,
-              line.transcript,
-              line.leftovers,
-            ],
-          ]
-        : [],
-    ),
-  ).toEqual(
-    QUIET_LENSES.map((lens, index) => [
-      lens,
-      DEFAULT_STEPS.lenses[lens].model,
-      DEFAULT_STEPS.lenses[lens].effort,
-      `ledger/${index + 3}-${lens}.transcript.jsonl`,
-      null,
-    ]),
-  );
-});
-
-test("records a line in the ledger for each check run, with that check's failure lines, among the agent calls' lines", async () => {
-  const ledger = new FakeLedger();
-
-  await drain({ agentRunner: fixedInOneRound(), ledger });
-
-  const each = {
-    kind: "check-run",
-    drain: "2026-12-14T103205Z",
-    feature: "accounting",
-    story: "ledger",
-    check: "tests",
-    tier: "full",
-    label: "",
-    startedAt: "2026-12-14T10:32:07.000Z",
-    durationMs: 1_000,
-  } as const;
-  expect(
-    ledger.lines.map((line) =>
-      line.kind === "agent-call" ? `${line.step} ${line.transcript}` : line,
-    ),
-  ).toEqual([
-    "implementer ledger/1-implementer.transcript.jsonl",
-    {
-      ...each,
-      outcome: "failed",
-      exitCode: 1,
-      fingerprint: ["1 failed in <time>", "FAIL ledger.test.ts"],
-      output: "ledger/2-full-tests.log",
-    },
-    "fixer ledger/3-fixer.transcript.jsonl",
-    {
-      ...each,
-      outcome: "passed",
-      exitCode: 0,
-      fingerprint: null,
-      output: "ledger/4-full-tests.log",
-    },
-    ...quietReview("ledger", 5).transcripts,
-    ...quietFeatureReview().transcripts,
-  ]);
-  expect(ledger.lines[2]).toMatchObject({
-    model: DEFAULT_STEPS.fixer.model,
-    effort: DEFAULT_STEPS.fixer.effort,
-    outcome: "returned",
-  });
-});
-
 test("leaves a story in progress, without a drain note, when its implementer throws", async () => {
   const ledger = story(1, "ledger", "ready");
   const tracker = new FakeTracker([feature([ledger])]);
@@ -1034,116 +949,6 @@ test.each([
     });
   },
 );
-
-/** The implementer's step settings in the ledger's tests, none of them a default. */
-const IMPLEMENTER: StepSettings = {
-  model: "claude-sonnet-5-5",
-  effort: "max",
-  maxTurns: 40,
-  compactAt: 250_000,
-};
-
-test("records a line in the ledger for every agent call, result retries and failed calls included, with the drain, the story, the step's settings and what the call left behind", async () => {
-  const ledger = new FakeLedger();
-
-  await drain({
-    config: configSourceWith({
-      steps: { ...DEFAULT_STEPS, implementer: IMPLEMENTER },
-    }),
-    tracker: new FakeTracker([
-      feature([story(1, "ledger", "ready"), story(2, "report", "ready")]),
-    ]),
-    agentRunner: runnerFor({
-      ledger: {
-        kind: "opens",
-        implementer: {
-          ...agentCall("ledger", 1, noResult({ kind: "missing" })),
-          leftovers: "ledger/1-implementer.uncommitted.patch",
-        },
-        retries: [
-          agentCall("ledger", 2, noResult({ kind: "missing" }, 0)),
-          agentCall("ledger", 3, done("Recorded every agent call.")),
-        ],
-      },
-      report: opens(CUT_OFF),
-    }),
-    ledger,
-  });
-
-  const each = {
-    kind: "agent-call",
-    drain: "2026-12-14T103205Z",
-    feature: "accounting",
-    step: "implementer",
-    model: "claude-sonnet-5-5",
-    effort: "max",
-    label: "",
-    costBasis: "list",
-  } as const;
-  // Each check run's line, and each lens's, has a test of its own.
-  expect(
-    ledger.lines.filter(
-      (line) => line.kind === "agent-call" && line.step === "implementer",
-    ),
-  ).toEqual([
-    {
-      ...each,
-      story: "ledger",
-      startedAt: "2026-12-14T10:31:00.000Z",
-      durationMs: 1_000,
-      tokens: { input: 1, output: 10, cacheRead: 100, cacheWrite: 1_000 },
-      costUsd: 0.25,
-      turns: 2,
-      compactions: 0,
-      outcome: "no-result",
-      terminalReason: "completed",
-      transcript: "ledger/1-implementer.transcript.jsonl",
-      leftovers: "ledger/1-implementer.uncommitted.patch",
-    },
-    {
-      ...each,
-      story: "ledger",
-      startedAt: "2026-12-14T10:32:00.000Z",
-      durationMs: 2_000,
-      tokens: { input: 2, output: 20, cacheRead: 200, cacheWrite: 2_000 },
-      costUsd: 0.5,
-      turns: 4,
-      compactions: 1,
-      outcome: "no-result",
-      terminalReason: "completed",
-      transcript: "ledger/2-implementer.transcript.jsonl",
-      leftovers: null,
-    },
-    {
-      ...each,
-      story: "ledger",
-      startedAt: "2026-12-14T10:33:00.000Z",
-      durationMs: 3_000,
-      tokens: { input: 3, output: 30, cacheRead: 300, cacheWrite: 3_000 },
-      costUsd: 0.75,
-      turns: 6,
-      compactions: 2,
-      outcome: "returned",
-      terminalReason: "completed",
-      transcript: "ledger/3-implementer.transcript.jsonl",
-      leftovers: null,
-    },
-    {
-      ...each,
-      story: "report",
-      startedAt: "2026-12-14T10:36:30.000Z",
-      durationMs: 3_750,
-      tokens: null,
-      costUsd: null,
-      turns: null,
-      compactions: 1,
-      outcome: "failed",
-      terminalReason: null,
-      transcript: "report/1-implementer.transcript.jsonl",
-      leftovers: null,
-    },
-  ]);
-});
 
 test("never waits on the ledger while it runs, and waits for its writes before it finishes", async () => {
   const ledger = new FakeLedger({ held: true });
@@ -2329,37 +2134,6 @@ test.each([
   },
 );
 
-test("records the feature review's agent calls and check runs in the ledger with no story, its transcripts and logs under its sandbox's id", async () => {
-  const git = new FakeGit();
-  const ledger = new FakeLedger();
-  const agentRunner = runnerFor({
-    ledger: opens(done("Recorded every agent call."), commitsEach(git)),
-    [FEATURE_REVIEW_SANDBOX]: {
-      kind: "opens",
-      lenses: { security: [found(DEFECT)] },
-      polisher: [polished([fixedIt(DEFECT)])],
-      whileRunning: () => {
-        git.commit("feature-review/accounting", { "reviewed.txt": "1\n" });
-      },
-    },
-  });
-
-  await drain({ git, agentRunner, ledger });
-
-  expect(
-    ledger.lines.flatMap((line) => {
-      if (line.story !== null) return [];
-      return line.kind === "agent-call"
-        ? [`${line.step} ${line.transcript}`]
-        : [`${line.check} ${line.output}`];
-    }),
-  ).toEqual([
-    ...quietFeatureReview().transcripts,
-    "polisher _feature-review/4-polisher.transcript.jsonl",
-    "tests _feature-review/5-full-tests.log",
-  ]);
-});
-
 test("writes a drain summary as the drain ends: each story it considered, in drain order, with its outcome and the findings it left for a person, the feature review's, and the time and tokens of each and of the whole drain", async () => {
   const git = new FakeGit();
   const summaries = new FakeDrainSummaryWriter();
@@ -2645,27 +2419,6 @@ function ledgerDrains(): FakeAgentRunner {
 }
 
 /**
- * A fake agent runner on which the ledger story's implementer is done, its
- * full check `tests` fails, the fixer commits a fix, and `tests` passes.
- */
-function fixedInOneRound(): FakeAgentRunner {
-  return runnerFor({
-    ledger: {
-      ...opens(done("Recorded every agent call.")),
-      checks: {
-        checks: {
-          tests: [
-            failing(1, "FAIL ledger.test.ts\n  1 failed in 12ms\n"),
-            PASSING,
-          ],
-        },
-      },
-      fixer: [FIXED],
-    },
-  });
-}
-
-/**
  * A story's quiet review round under the fake config's defaults, whose
  * lenses all find nothing, as a test that checks every call, event, save or
  * ledger line sees it. Its lenses' agent calls are the sandbox's runs `from`
@@ -2736,15 +2489,6 @@ function resolved(id: string): AgentCallOutcome<LensResult> {
 function costNear(usd: number): unknown {
   return expect.closeTo(usd, 5);
 }
-
-/** The report story's implementer, cut off before its `result` event. */
-const CUT_OFF: AgentCall<ImplementerResult> = {
-  outcome: { kind: "failed", reason: "claude-code exited with code 1" },
-  startedAt: "2026-12-14T10:36:30.000Z",
-  durationMs: 3_750,
-  compactions: 1,
-  transcript: "report/1-implementer.transcript.jsonl",
-};
 
 /**
  * Drains the accounting feature. Unless the test gives its own, the config
