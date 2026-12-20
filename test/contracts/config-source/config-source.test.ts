@@ -6,10 +6,10 @@ import { describe, expect, test } from "vitest";
 import { stringify } from "yaml";
 import type { ConfigSource } from "../../../src/application/contracts/config-source/config-source.ts";
 import { FakeConfigSource } from "../../../src/application/contracts/config-source/fakes/fake-config-source.ts";
-import type { Check } from "../../../src/domain/check/check.ts";
-import type { Config } from "../../../src/domain/config/config.ts";
-import type { StepSettings } from "../../../src/domain/step-settings/step-settings.ts";
-import type { Effort } from "../../../src/domain/step-settings/types/effort.ts";
+import type { Check } from "../../../src/domain/checks/check/check.ts";
+import type { Config } from "../../../src/domain/work/config/config.ts";
+import type { StepSettings } from "../../../src/domain/agents/step-settings/step-settings.ts";
+import type { Effort } from "../../../src/domain/agents/step-settings/types/effort.ts";
 import { YamlConfigSource } from "../../../src/infrastructure/yaml-config-source/yaml-config-source.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
 

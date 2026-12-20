@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { Finding } from "../../../domain/finding/finding.ts";
+import type { Finding } from "../../../domain/review/finding/finding.ts";
 import { parseTagged } from "./parse-tagged.ts";
 import { polisherResultSchemaFor } from "./polisher-result-schema-for.ts";
 

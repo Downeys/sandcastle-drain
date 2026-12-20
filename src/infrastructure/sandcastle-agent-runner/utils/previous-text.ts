@@ -1,4 +1,4 @@
-import type { EarlierFinding } from "../../../domain/types/earlier-finding.ts";
+import type { EarlierFinding } from "../../../domain/review/re-review/types/earlier-finding.ts";
 import { findingsText } from "./findings-text.ts";
 
 /**

@@ -1,6 +1,6 @@
-import type { FeatureReviewOutcome } from "../../../domain/feature-review-outcome/feature-review-outcome.ts";
-import type { Finding } from "../../../domain/finding/finding.ts";
-import type { DeclinedFinding } from "../../../domain/types/declined-finding.ts";
+import type { FeatureReviewOutcome } from "../../../domain/review/feature-review-outcome/feature-review-outcome.ts";
+import type { Finding } from "../../../domain/review/finding/finding.ts";
+import type { DeclinedFinding } from "../../../domain/review/declined-finding/declined-finding.ts";
 
 /**
  * What the feature review (GLOSSARY.md, ADR 0004) came to, and the findings

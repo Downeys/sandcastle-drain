@@ -1,5 +1,5 @@
-import type { Check } from "../../../../domain/check/check.ts";
-import type { CheckRun } from "../../../../domain/check-run/check-run.ts";
+import type { Check } from "../../../../domain/checks/check/check.ts";
+import type { CheckRun } from "../../../../domain/checks/check-run/check-run.ts";
 import type { StoryOrFeature } from "./story-or-feature.ts";
 
 /**

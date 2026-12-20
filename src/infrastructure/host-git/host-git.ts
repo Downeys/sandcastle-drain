@@ -6,9 +6,9 @@ import type { BranchMerge } from "../../application/contracts/git/types/branch-m
 import type { BranchRename } from "../../application/contracts/git/types/branch-rename.ts";
 import type { BranchSquash } from "../../application/contracts/git/types/branch-squash.ts";
 import type { LandedStory } from "../../application/contracts/git/types/landed-story.ts";
-import type { Changes } from "../../domain/changes/changes.ts";
-import type { ChangedFile } from "../../domain/changes/types/changed-file.ts";
-import type { SquashCommit } from "../../domain/squash-commit/squash-commit.ts";
+import type { Changes } from "../../domain/review/changes/changes.ts";
+import type { ChangedFile } from "../../domain/review/changes/types/changed-file.ts";
+import type { SquashCommit } from "../../domain/delivery/squash-commit/squash-commit.ts";
 
 const run = promisify(execFile);
 

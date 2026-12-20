@@ -9,17 +9,17 @@ import manifest from "../../package.json" with { type: "json" };
 const repo = path.resolve(import.meta.dirname, "..", "..");
 
 // A small onion whose imports all follow ADR 0002's dependency rule, laid out
-// as ADR 0009 lays out files.
+// as ADR 0010 lays out files.
 const legalOnion: Record<string, string> = {
-  "src/domain/story/story.ts":
+  "src/domain/work/story/story.ts":
     "export type Story = { readonly slug: string };\n",
-  "src/domain/story/story.test.ts": `
+  "src/domain/work/story/story.test.ts": `
     import { test } from "vitest";
     import type { Story } from "./story.ts";
     export const t: [typeof test, Story?] = [test];
   `,
   "src/application/contracts/agent-runner/agent-runner.ts": `
-    import type { Story } from "../../../domain/story/story.ts";
+    import type { Story } from "../../../domain/work/story/story.ts";
     export type AgentRunner = { run(story: Story): Promise<void> };
   `,
   "src/application/contracts/agent-runner/fakes/fake-agent-runner.ts": `
@@ -27,7 +27,7 @@ const legalOnion: Record<string, string> = {
     export const fakeAgentRunner: AgentRunner = { run: async () => {} };
   `,
   "src/application/run-story/run-story.ts": `
-    import type { Story } from "../../domain/story/story.ts";
+    import type { Story } from "../../domain/work/story/story.ts";
     import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
     export const runStory = (runner: AgentRunner, story: Story) => runner.run(story);
   `,
@@ -67,15 +67,15 @@ const legalOnion: Record<string, string> = {
 const breaks = [
   {
     rule: "domain-imports-only-domain",
-    file: "src/domain/story/imports-application.ts",
+    file: "src/domain/work/story/imports-application.ts",
     source: `
-      import type { AgentRunner } from "../../application/contracts/agent-runner/agent-runner.ts";
+      import type { AgentRunner } from "../../../application/contracts/agent-runner/agent-runner.ts";
       export type Runner = AgentRunner;
     `,
   },
   {
     rule: "domain-tests-import-domain-and-vitest",
-    file: "src/domain/story/imports-node.test.ts",
+    file: "src/domain/work/story/imports-node.test.ts",
     source: `
       import { readFile } from "node:fs/promises";
       export const read = readFile;
@@ -109,7 +109,7 @@ const breaks = [
     rule: "presentation-imports-application-and-libraries",
     file: "src/presentation/cli/imports-domain.ts",
     source: `
-      import type { Story } from "../../domain/story/story.ts";
+      import type { Story } from "../../domain/work/story/story.ts";
       export type Shown = Story;
     `,
   },

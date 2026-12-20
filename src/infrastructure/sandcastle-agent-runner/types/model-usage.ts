@@ -1,4 +1,4 @@
-import type { Tokens } from "../../../domain/types/tokens.ts";
+import type { Tokens } from "../../../domain/accounting/tokens/tokens.ts";
 
 /**
  * Each model's tokens and cost at list prices, by the model's name, as a

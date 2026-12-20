@@ -1,4 +1,4 @@
-import type { LedgerLine } from "../../../../domain/ledger-line/ledger-line.ts";
+import type { LedgerLine } from "../../../../domain/accounting/ledger-line/ledger-line.ts";
 import type { Ledger } from "../ledger.ts";
 import type { LedgerWrite } from "../types/ledger-write.ts";
 

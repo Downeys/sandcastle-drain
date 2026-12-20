@@ -1,5 +1,5 @@
-import { DEFAULT_STEPS } from "../../../../domain/config/constants/default-steps.ts";
-import { LENSES } from "../../../../domain/lens/constants/lenses.ts";
+import { DEFAULT_STEPS } from "../../../../domain/work/config/constants/default-steps.ts";
+import { LENSES } from "../../../../domain/agents/lens/constants/lenses.ts";
 import type { ConfigSource } from "../config-source.ts";
 import type { ConfigRead } from "../types/config-read.ts";
 

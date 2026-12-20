@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { FakeLedger } from "../../../src/application/contracts/ledger/fakes/fake-ledger.ts";
 import type { Ledger } from "../../../src/application/contracts/ledger/ledger.ts";
-import type { LedgerLine } from "../../../src/domain/ledger-line/ledger-line.ts";
+import type { LedgerLine } from "../../../src/domain/accounting/ledger-line/ledger-line.ts";
 import { JsonLinesLedger } from "../../../src/infrastructure/json-lines-ledger/json-lines-ledger.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
 

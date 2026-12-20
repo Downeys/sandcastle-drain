@@ -10,10 +10,10 @@ import {
 import type * as z from "zod";
 import type { ConfigSource } from "../../application/contracts/config-source/config-source.ts";
 import type { ConfigRead } from "../../application/contracts/config-source/types/config-read.ts";
-import type { Check } from "../../domain/check/check.ts";
-import type { Config } from "../../domain/config/config.ts";
-import { DEFAULT_STEPS } from "../../domain/config/constants/default-steps.ts";
-import { LENSES } from "../../domain/lens/constants/lenses.ts";
+import type { Check } from "../../domain/checks/check/check.ts";
+import type { Config } from "../../domain/work/config/config.ts";
+import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
+import { LENSES } from "../../domain/agents/lens/constants/lenses.ts";
 import { isMissing } from "../utils/is-missing.ts";
 import { CONFIG_FILE } from "./constants/config-file.ts";
 import { CONFIG_FILE_SCHEMA } from "./constants/config-file-schema.ts";

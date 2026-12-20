@@ -1,5 +1,5 @@
-import type { SkipReason } from "../../../domain/drain-event/types/skip-reason.ts";
-import type { StoryRunOutcome } from "../../../domain/story-run-outcome/story-run-outcome.ts";
+import type { SkipReason } from "../../../domain/drains/drain-event/types/skip-reason.ts";
+import type { StoryRunOutcome } from "../../../domain/drains/story-run-outcome/story-run-outcome.ts";
 import type { Problem } from "../../types/problem.ts";
 import type { FeatureReviewResult } from "./feature-review-result.ts";
 

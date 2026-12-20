@@ -8,9 +8,9 @@ import { FakeTracker } from "../../../src/application/contracts/tracker/fakes/fa
 import type { Tracker } from "../../../src/application/contracts/tracker/tracker.ts";
 import type { StatusUpdate } from "../../../src/application/contracts/tracker/types/status-update.ts";
 import type { Problem } from "../../../src/application/types/problem.ts";
-import { drainOrder } from "../../../src/domain/drain-order/drain-order.ts";
-import type { Story } from "../../../src/domain/story/story.ts";
-import type { StoryStatus } from "../../../src/domain/story/types/story-status.ts";
+import { drainOrder } from "../../../src/domain/drains/drain-order/drain-order.ts";
+import type { Story } from "../../../src/domain/work/story/story.ts";
+import type { StoryStatus } from "../../../src/domain/work/story/types/story-status.ts";
 import { LocalTracker } from "../../../src/infrastructure/local-tracker/local-tracker.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
 

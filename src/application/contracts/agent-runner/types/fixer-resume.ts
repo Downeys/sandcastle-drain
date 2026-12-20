@@ -1,4 +1,4 @@
-import type { CheckRun } from "../../../../domain/check-run/check-run.ts";
+import type { CheckRun } from "../../../../domain/checks/check-run/check-run.ts";
 
 /**
  * What a later fixer call in a fix loop resumes, and what it is told

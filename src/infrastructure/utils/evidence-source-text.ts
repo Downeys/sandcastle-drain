@@ -1,4 +1,4 @@
-import type { Evidence } from "../../domain/finding/types/evidence.ts";
+import type { Evidence } from "../../domain/review/finding/types/evidence.ts";
 
 /**
  * Where a finding's evidence is quoted from, after "quoted from", such as

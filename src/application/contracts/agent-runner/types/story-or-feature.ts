@@ -1,4 +1,4 @@
-import type { Story } from "../../../../domain/story/story.ts";
+import type { Story } from "../../../../domain/work/story/story.ts";
 
 /**
  * What an agent works on: a story, on its story branch, or in the feature

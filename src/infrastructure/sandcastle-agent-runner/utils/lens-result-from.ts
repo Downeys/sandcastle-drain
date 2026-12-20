@@ -1,8 +1,8 @@
 import type * as z from "zod";
-import type { ReportedFinding } from "../../../domain/finding/types/reported-finding.ts";
-import { identifiedFindings } from "../../../domain/identified-findings/identified-findings.ts";
-import type { Lens } from "../../../domain/lens/lens.ts";
-import type { LensResult } from "../../../domain/lens-result/lens-result.ts";
+import type { ReportedFinding } from "../../../domain/review/finding/types/reported-finding.ts";
+import { identifiedFindings } from "../../../domain/review/finding/identified-findings.ts";
+import type { Lens } from "../../../domain/agents/lens/lens.ts";
+import type { LensResult } from "../../../domain/agents/lens-result/lens-result.ts";
 import type { LENS_RESULT_SCHEMA } from "../constants/lens-result-schema.ts";
 
 /**

@@ -1,4 +1,4 @@
-import type { Tokens } from "../../../domain/types/tokens.ts";
+import type { Tokens } from "../../../domain/accounting/tokens/tokens.ts";
 import type { ModelUsage } from "../types/model-usage.ts";
 import type { ResultEvent } from "../types/result-event.ts";
 

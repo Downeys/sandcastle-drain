@@ -1,7 +1,18 @@
-// The layout check (ADR 0009, .claude/rules/file-layout.md). It reads files as
+// The layout check (ADR 0010, .claude/rules/file-layout.md). It reads files as
 // prettier formats them, where every top-level export starts a line.
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+
+/** The domain's groups, one for each section of GLOSSARY.md. */
+const DOMAIN_GROUPS = [
+  "work",
+  "drains",
+  "agents",
+  "checks",
+  "review",
+  "delivery",
+  "accounting",
+];
 
 /** The folders a concept's other files go in, by kind. They hold only files. */
 const KINDS: ReadonlySet<string> = new Set([
@@ -15,8 +26,9 @@ const KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /** The layer folders, the grouping folders and test/: they hold only folders. */
-const FOLDERS_ONLY =
-  /^(?:src\/(?:domain|application|infrastructure|presentation)|src\/application\/contracts|test|test\/contracts)$/;
+const FOLDERS_ONLY = new RegExp(
+  `^(?:src/(?:domain|application|infrastructure|presentation)|src/domain/(?:${DOMAIN_GROUPS.join("|")})|src/application/contracts|test|test/contracts)$`,
+);
 
 /** A top-level export of one name, such as `export type Story =`. */
 const DECLARATION =
@@ -33,25 +45,47 @@ export async function checkFileLayout(root: string): Promise<string[]> {
   return problems.flat().toSorted();
 }
 
-async function checkFolder(root: string, folder: string): Promise<string[]> {
+async function checkFolder(
+  root: string,
+  folder: string,
+  inKind = false,
+): Promise<string[]> {
   const entries = await readdir(path.join(root, folder), {
     withFileTypes: true,
   });
-  // A concept named like a kind, such as Config, holds its own main file.
   const name = path.posix.basename(folder);
-  const isKind =
-    KINDS.has(name) &&
-    !entries.some((entry) => entry.isFile() && entry.name === `${name}.ts`);
+  const main = `${name}.ts`;
+  const hasMain = entries.some(
+    (entry) => entry.isFile() && entry.name === main,
+  );
+  // A concept named like a kind, such as Config, holds its own main file.
+  const isKind = KINDS.has(name) && !hasMain;
+  const isConcept =
+    folder.startsWith("src/") && !FOLDERS_ONLY.test(folder) && !isKind;
+  // A folder in a kind folder is already a break of its own.
+  const missingMain =
+    isConcept && !inKind && !hasMain
+      ? [`${folder}: is a concept folder without its main file, ${main}`]
+      : [];
   const problems = await Promise.all(
     entries
       .filter((entry) => entry.name !== "node_modules")
       .map(async (entry) => {
         const file = `${folder}/${entry.name}`;
         if (entry.isDirectory()) {
-          const nested = isKind
-            ? [`${file}: is a folder in a kind folder, which holds only files`]
-            : [];
-          return [...nested, ...(await checkFolder(root, file))];
+          const misplaced = [
+            ...(isKind
+              ? [
+                  `${file}: is a folder in a kind folder, which holds only files`,
+                ]
+              : []),
+            ...(folder === "src/domain" && !DOMAIN_GROUPS.includes(entry.name)
+              ? [
+                  `${file}: is a folder in src/domain/, which holds only the groups of GLOSSARY.md's sections`,
+                ]
+              : []),
+          ];
+          return [...misplaced, ...(await checkFolder(root, file, isKind))];
         }
         const reasons = [
           ...placement(folder, entry.name),
@@ -62,7 +96,7 @@ async function checkFolder(root: string, folder: string): Promise<string[]> {
         return reasons.map((reason) => `${file}: ${reason}`);
       }),
   );
-  return problems.flat();
+  return [...missingMain, ...problems.flat()];
 }
 
 /** A TypeScript file other than a test, whose exports the rules count. */

@@ -1,7 +1,7 @@
-import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
-import type { Lens } from "../../../../domain/lens/lens.ts";
-import type { LensResult } from "../../../../domain/lens-result/lens-result.ts";
-import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
+import type { AgentCall } from "../../../../domain/agents/agent-call/agent-call.ts";
+import type { Lens } from "../../../../domain/agents/lens/lens.ts";
+import type { LensResult } from "../../../../domain/agents/lens-result/lens-result.ts";
+import type { StepSettings } from "../../../../domain/agents/step-settings/step-settings.ts";
 import type { LensInput } from "./lens-input.ts";
 import type { ResultRetry } from "./result-retry.ts";
 

@@ -1,9 +1,9 @@
-import { afterPolisher } from "../../../domain/after-polisher/after-polisher.ts";
-import type { Changes } from "../../../domain/changes/changes.ts";
-import type { Config } from "../../../domain/config/config.ts";
-import { declinedFindings } from "../../../domain/declined-findings/declined-findings.ts";
-import type { Disposition } from "../../../domain/disposition/disposition.ts";
-import type { Finding } from "../../../domain/finding/finding.ts";
+import { afterPolisher } from "../../../domain/agents/polisher-result/after-polisher.ts";
+import type { Changes } from "../../../domain/review/changes/changes.ts";
+import type { Config } from "../../../domain/work/config/config.ts";
+import { declinedFindings } from "../../../domain/review/declined-finding/declined-findings.ts";
+import type { Disposition } from "../../../domain/review/disposition/disposition.ts";
+import type { Finding } from "../../../domain/review/finding/finding.ts";
 import type { StoryOrFeature } from "../../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../../contracts/agent-runner/types/story-sandbox.ts";
 import { RESULT_RETRIES } from "../constants/result-retries.ts";

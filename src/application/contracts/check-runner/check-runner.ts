@@ -1,7 +1,7 @@
-import type { Check } from "../../../domain/check/check.ts";
-import type { CheckRun } from "../../../domain/check-run/check-run.ts";
-import type { SetupRun } from "../../../domain/setup-run/setup-run.ts";
-import type { CheckTier } from "../../../domain/types/check-tier.ts";
+import type { Check } from "../../../domain/checks/check/check.ts";
+import type { CheckRun } from "../../../domain/checks/check-run/check-run.ts";
+import type { SetupRun } from "../../../domain/checks/setup-run/setup-run.ts";
+import type { CheckTier } from "../../../domain/checks/check-tier/check-tier.ts";
 
 /**
  * Runs the target repo's setup and checks in one story's sandbox, on the

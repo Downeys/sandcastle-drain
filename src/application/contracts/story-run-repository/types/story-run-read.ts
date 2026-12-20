@@ -1,4 +1,4 @@
-import type { StoryRun } from "../../../../domain/story-run/story-run.ts";
+import type { StoryRun } from "../../../../domain/drains/story-run/story-run.ts";
 
 /**
  * A story's latest story run, as it was last saved, or none, or why it can't

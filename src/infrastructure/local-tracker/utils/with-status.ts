@@ -1,6 +1,6 @@
 import { isScalar, parseDocument } from "yaml";
-import { STORY_STATUSES } from "../../../domain/story/constants/story-statuses.ts";
-import type { StoryStatus } from "../../../domain/story/types/story-status.ts";
+import { STORY_STATUSES } from "../../../domain/work/story/constants/story-statuses.ts";
+import type { StoryStatus } from "../../../domain/work/story/types/story-status.ts";
 import { FRONTMATTER_FENCE } from "../constants/frontmatter-fence.ts";
 import { frontmatter } from "./frontmatter.ts";
 

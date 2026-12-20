@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { DISPOSITION_OUTCOMES } from "../../../domain/disposition/constants/disposition-outcomes.ts";
+import { DISPOSITION_OUTCOMES } from "../../../domain/review/disposition/constants/disposition-outcomes.ts";
 
 const text = z.string().trim().min(1);
 

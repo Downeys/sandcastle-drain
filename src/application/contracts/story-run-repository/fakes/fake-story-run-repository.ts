@@ -1,4 +1,4 @@
-import type { StoryRun } from "../../../../domain/story-run/story-run.ts";
+import type { StoryRun } from "../../../../domain/drains/story-run/story-run.ts";
 import type { StoryRunRepository } from "../story-run-repository.ts";
 import type { StoryRunRead } from "../types/story-run-read.ts";
 

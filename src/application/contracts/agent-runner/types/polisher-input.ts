@@ -1,6 +1,6 @@
-import type { Changes } from "../../../../domain/changes/changes.ts";
-import type { Check } from "../../../../domain/check/check.ts";
-import type { Finding } from "../../../../domain/finding/finding.ts";
+import type { Changes } from "../../../../domain/review/changes/changes.ts";
+import type { Check } from "../../../../domain/checks/check/check.ts";
+import type { Finding } from "../../../../domain/review/finding/finding.ts";
 import type { StoryOrFeature } from "./story-or-feature.ts";
 
 /**

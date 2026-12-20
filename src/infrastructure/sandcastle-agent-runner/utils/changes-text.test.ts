@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { Changes } from "../../../domain/changes/changes.ts";
-import type { ChangedFile } from "../../../domain/changes/types/changed-file.ts";
+import type { Changes } from "../../../domain/review/changes/changes.ts";
+import type { ChangedFile } from "../../../domain/review/changes/types/changed-file.ts";
 import { changesText } from "./changes-text.ts";
 
 const BASE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";

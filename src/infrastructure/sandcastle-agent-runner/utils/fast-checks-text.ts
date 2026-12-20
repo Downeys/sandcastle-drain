@@ -1,4 +1,4 @@
-import type { Check } from "../../../domain/check/check.ts";
+import type { Check } from "../../../domain/checks/check/check.ts";
 import { checksText } from "./checks-text.ts";
 
 /**

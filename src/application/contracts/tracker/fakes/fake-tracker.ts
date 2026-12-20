@@ -1,6 +1,6 @@
-import type { Feature } from "../../../../domain/feature/feature.ts";
-import type { Story } from "../../../../domain/story/story.ts";
-import type { StoryStatus } from "../../../../domain/story/types/story-status.ts";
+import type { Feature } from "../../../../domain/work/feature/feature.ts";
+import type { Story } from "../../../../domain/work/story/story.ts";
+import type { StoryStatus } from "../../../../domain/work/story/types/story-status.ts";
 import type { Problem } from "../../../types/problem.ts";
 import type { Tracker } from "../tracker.ts";
 import type { FeatureRead } from "../types/feature-read.ts";

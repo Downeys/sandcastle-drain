@@ -1,4 +1,4 @@
-import type { DrainSummary } from "../../../../domain/drain-summary/drain-summary.ts";
+import type { DrainSummary } from "../../../../domain/accounting/drain-summary/drain-summary.ts";
 import type { DrainSummaryWriter } from "../drain-summary-writer.ts";
 
 /**
