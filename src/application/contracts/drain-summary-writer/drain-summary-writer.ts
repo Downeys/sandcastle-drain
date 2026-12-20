@@ -1,4 +1,4 @@
-import type { DrainSummary } from "../../../domain/drain-summary/drain-summary.ts";
+import type { DrainSummary } from "../../../domain/accounting/drain-summary/drain-summary.ts";
 
 /** Writes a drain's summary (GLOSSARY.md, ADR 0008) where a person reads it. */
 export type DrainSummaryWriter = {

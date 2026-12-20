@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
-import type { AgentCallOutcome } from "../../../domain/agent-call-outcome/agent-call-outcome.ts";
-import type { SkipReason } from "../../../domain/drain-event/types/skip-reason.ts";
-import type { DrainSummary } from "../../../domain/drain-summary/drain-summary.ts";
-import type { StepTotals } from "../../../domain/drain-summary/types/step-totals.ts";
-import type { SummarizedFeatureReview } from "../../../domain/drain-summary/types/summarized-feature-review.ts";
-import type { SummarizedStory } from "../../../domain/drain-summary/types/summarized-story.ts";
-import type { Totals } from "../../../domain/drain-summary/types/totals.ts";
-import type { FeatureReviewOutcome } from "../../../domain/feature-review-outcome/feature-review-outcome.ts";
-import type { Step } from "../../../domain/types/step.ts";
+import type { AgentCallOutcome } from "../../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
+import type { SkipReason } from "../../../domain/drains/drain-event/types/skip-reason.ts";
+import type { DrainSummary } from "../../../domain/accounting/drain-summary/drain-summary.ts";
+import type { StepTotals } from "../../../domain/accounting/drain-summary/types/step-totals.ts";
+import type { SummarizedFeatureReview } from "../../../domain/accounting/drain-summary/types/summarized-feature-review.ts";
+import type { SummarizedStory } from "../../../domain/accounting/drain-summary/types/summarized-story.ts";
+import type { Totals } from "../../../domain/accounting/drain-summary/types/totals.ts";
+import type { FeatureReviewOutcome } from "../../../domain/review/feature-review-outcome/feature-review-outcome.ts";
+import type { Step } from "../../../domain/drains/step/step.ts";
 import { drainSummaryMarkdown } from "./drain-summary-markdown.ts";
 
 test("writes a drain whose one story drained with no agent call: its story, that nothing is left for a person, and its time and tokens, each line ending in LF", () => {

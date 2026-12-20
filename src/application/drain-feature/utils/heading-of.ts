@@ -1,4 +1,4 @@
-import type { StoryHeading } from "../../../domain/drain-event/types/story-heading.ts";
+import type { StoryHeading } from "../../../domain/work/story/types/story-heading.ts";
 import type { StoryOrFeature } from "../../contracts/agent-runner/types/story-or-feature.ts";
 
 /**

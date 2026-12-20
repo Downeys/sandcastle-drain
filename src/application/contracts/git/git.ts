@@ -1,5 +1,5 @@
-import type { Changes } from "../../../domain/changes/changes.ts";
-import type { SquashCommit } from "../../../domain/squash-commit/squash-commit.ts";
+import type { Changes } from "../../../domain/review/changes/changes.ts";
+import type { SquashCommit } from "../../../domain/delivery/squash-commit/squash-commit.ts";
 import type { BranchCreation } from "./types/branch-creation.ts";
 import type { BranchMerge } from "./types/branch-merge.ts";
 import type { BranchRename } from "./types/branch-rename.ts";

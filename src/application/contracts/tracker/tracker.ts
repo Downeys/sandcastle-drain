@@ -1,4 +1,4 @@
-import type { Story } from "../../../domain/story/story.ts";
+import type { Story } from "../../../domain/work/story/story.ts";
 import type { FeatureRead } from "./types/feature-read.ts";
 import type { StatusUpdate } from "./types/status-update.ts";
 import type { StatusWrite } from "./types/status-write.ts";

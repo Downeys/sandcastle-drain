@@ -1,6 +1,6 @@
-import type { Category } from "../../../domain/category/category.ts";
-import type { Evidence } from "../../../domain/finding/types/evidence.ts";
-import type { Finding } from "../../../domain/finding/finding.ts";
+import type { Category } from "../../../domain/review/category/category.ts";
+import type { Evidence } from "../../../domain/review/finding/types/evidence.ts";
+import type { Finding } from "../../../domain/review/finding/finding.ts";
 import { evidenceSourceText } from "../../utils/evidence-source-text.ts";
 
 /**

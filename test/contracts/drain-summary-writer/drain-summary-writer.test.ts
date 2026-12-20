@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import type { DrainSummaryWriter } from "../../../src/application/contracts/drain-summary-writer/drain-summary-writer.ts";
 import { FakeDrainSummaryWriter } from "../../../src/application/contracts/drain-summary-writer/fakes/fake-drain-summary-writer.ts";
-import type { DrainSummary } from "../../../src/domain/drain-summary/drain-summary.ts";
+import type { DrainSummary } from "../../../src/domain/accounting/drain-summary/drain-summary.ts";
 import { MarkdownDrainSummaryWriter } from "../../../src/infrastructure/markdown-drain-summary-writer/markdown-drain-summary-writer.ts";
 import { drainSummaryMarkdown } from "../../../src/infrastructure/markdown-drain-summary-writer/utils/drain-summary-markdown.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";

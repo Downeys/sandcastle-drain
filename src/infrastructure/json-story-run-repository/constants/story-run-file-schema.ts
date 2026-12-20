@@ -1,14 +1,14 @@
 import * as z from "zod";
-import { CATEGORIES } from "../../../domain/category/constants/categories.ts";
-import { DISPOSITION_OUTCOMES } from "../../../domain/disposition/constants/disposition-outcomes.ts";
-import { EVIDENCE_SOURCES } from "../../../domain/finding/constants/evidence-sources.ts";
-import type { Finding } from "../../../domain/finding/finding.ts";
-import type { ImplementerResult } from "../../../domain/implementer-result/implementer-result.ts";
-import { LENSES } from "../../../domain/lens/constants/lenses.ts";
-import type { PolisherResult } from "../../../domain/polisher-result/polisher-result.ts";
-import type { StoryRun } from "../../../domain/story-run/story-run.ts";
-import type { CompletedStep } from "../../../domain/story-run/types/completed-step.ts";
-import type { StoryRunOutcome } from "../../../domain/story-run-outcome/story-run-outcome.ts";
+import { CATEGORIES } from "../../../domain/review/category/constants/categories.ts";
+import { DISPOSITION_OUTCOMES } from "../../../domain/review/disposition/constants/disposition-outcomes.ts";
+import { EVIDENCE_SOURCES } from "../../../domain/review/finding/constants/evidence-sources.ts";
+import type { Finding } from "../../../domain/review/finding/finding.ts";
+import type { ImplementerResult } from "../../../domain/agents/implementer-result/implementer-result.ts";
+import { LENSES } from "../../../domain/agents/lens/constants/lenses.ts";
+import type { PolisherResult } from "../../../domain/agents/polisher-result/polisher-result.ts";
+import type { StoryRun } from "../../../domain/drains/story-run/story-run.ts";
+import type { CompletedStep } from "../../../domain/drains/story-run/types/completed-step.ts";
+import type { StoryRunOutcome } from "../../../domain/drains/story-run-outcome/story-run-outcome.ts";
 
 const implementerResult = z
   .object({

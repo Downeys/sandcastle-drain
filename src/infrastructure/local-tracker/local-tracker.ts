@@ -6,8 +6,8 @@ import type { FeatureRead } from "../../application/contracts/tracker/types/feat
 import type { StatusUpdate } from "../../application/contracts/tracker/types/status-update.ts";
 import type { StatusWrite } from "../../application/contracts/tracker/types/status-write.ts";
 import type { Problem } from "../../application/types/problem.ts";
-import { STORY_STATUSES } from "../../domain/story/constants/story-statuses.ts";
-import type { Story } from "../../domain/story/story.ts";
+import { STORY_STATUSES } from "../../domain/work/story/constants/story-statuses.ts";
+import type { Story } from "../../domain/work/story/story.ts";
 import { isMissing } from "../utils/is-missing.ts";
 import { acceptanceCriteria } from "./utils/acceptance-criteria.ts";
 import { frontmatter } from "./utils/frontmatter.ts";

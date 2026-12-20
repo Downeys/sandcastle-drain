@@ -1,4 +1,4 @@
-import type { Config } from "../../../../domain/config/config.ts";
+import type { Config } from "../../../../domain/work/config/config.ts";
 import type { Problem } from "../../../types/problem.ts";
 
 /** A config a config source read, or the problems that stopped it. */

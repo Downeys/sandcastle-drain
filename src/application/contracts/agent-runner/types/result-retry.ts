@@ -1,4 +1,4 @@
-import type { ResultProblem } from "../../../../domain/agent-call-outcome/types/result-problem.ts";
+import type { ResultProblem } from "../../../../domain/agents/agent-call-outcome/types/result-problem.ts";
 
 /** What a result retry (GLOSSARY.md) resumes, and what it sends back. */
 export type ResultRetry = {

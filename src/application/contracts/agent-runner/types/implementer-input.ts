@@ -1,5 +1,5 @@
-import type { Check } from "../../../../domain/check/check.ts";
-import type { Story } from "../../../../domain/story/story.ts";
+import type { Check } from "../../../../domain/checks/check/check.ts";
+import type { Story } from "../../../../domain/work/story/story.ts";
 
 /** What the implementer is told about its story (ADR 0004). */
 export type ImplementerInput = {

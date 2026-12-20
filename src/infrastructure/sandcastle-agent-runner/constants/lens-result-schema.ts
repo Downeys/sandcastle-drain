@@ -1,6 +1,6 @@
 import * as z from "zod";
-import { CATEGORIES } from "../../../domain/category/constants/categories.ts";
-import { EVIDENCE_SOURCES } from "../../../domain/finding/constants/evidence-sources.ts";
+import { CATEGORIES } from "../../../domain/review/category/constants/categories.ts";
+import { EVIDENCE_SOURCES } from "../../../domain/review/finding/constants/evidence-sources.ts";
 
 /**
  * A lens's structured result, as its reply gives it (ADR 0005): findings

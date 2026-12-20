@@ -1,5 +1,5 @@
 import * as z from "zod";
-import type { ImplementerResult } from "../../../domain/implementer-result/implementer-result.ts";
+import type { ImplementerResult } from "../../../domain/agents/implementer-result/implementer-result.ts";
 
 const text = z.string().trim().min(1);
 

@@ -1,9 +1,9 @@
-import type { AgentCall } from "../../../../domain/agent-call/agent-call.ts";
-import type { Finding } from "../../../../domain/finding/finding.ts";
-import type { ImplementerResult } from "../../../../domain/implementer-result/implementer-result.ts";
-import type { Lens } from "../../../../domain/lens/lens.ts";
-import type { PolisherResult } from "../../../../domain/polisher-result/polisher-result.ts";
-import type { StepSettings } from "../../../../domain/step-settings/step-settings.ts";
+import type { AgentCall } from "../../../../domain/agents/agent-call/agent-call.ts";
+import type { Finding } from "../../../../domain/review/finding/finding.ts";
+import type { ImplementerResult } from "../../../../domain/agents/implementer-result/implementer-result.ts";
+import type { Lens } from "../../../../domain/agents/lens/lens.ts";
+import type { PolisherResult } from "../../../../domain/agents/polisher-result/polisher-result.ts";
+import type { StepSettings } from "../../../../domain/agents/step-settings/step-settings.ts";
 import type { CheckRunner } from "../../check-runner/check-runner.ts";
 import type { FixerInput } from "./fixer-input.ts";
 import type { FixerResume } from "./fixer-resume.ts";

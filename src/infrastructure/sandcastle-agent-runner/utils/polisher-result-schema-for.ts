@@ -1,7 +1,7 @@
 import type * as z from "zod";
-import { dispositionProblems } from "../../../domain/disposition-problems/disposition-problems.ts";
-import type { Finding } from "../../../domain/finding/finding.ts";
-import type { PolisherResult } from "../../../domain/polisher-result/polisher-result.ts";
+import { dispositionProblems } from "../../../domain/review/disposition/disposition-problems.ts";
+import type { Finding } from "../../../domain/review/finding/finding.ts";
+import type { PolisherResult } from "../../../domain/agents/polisher-result/polisher-result.ts";
 import { POLISHER_RESULT_SCHEMA } from "../constants/polisher-result-schema.ts";
 
 /**

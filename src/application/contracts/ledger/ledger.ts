@@ -1,4 +1,4 @@
-import type { LedgerLine } from "../../../domain/ledger-line/ledger-line.ts";
+import type { LedgerLine } from "../../../domain/accounting/ledger-line/ledger-line.ts";
 import type { LedgerWrite } from "./types/ledger-write.ts";
 
 /** A drain's ledger (GLOSSARY.md, ADR 0008). */

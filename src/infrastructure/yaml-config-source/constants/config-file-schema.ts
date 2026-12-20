@@ -1,7 +1,7 @@
 import * as z from "zod";
-import { LENSES } from "../../../domain/lens/constants/lenses.ts";
-import { EFFORTS } from "../../../domain/step-settings/constants/efforts.ts";
-import { MIN_COMPACT_AT } from "../../../domain/step-settings/constants/min-compact-at.ts";
+import { LENSES } from "../../../domain/agents/lens/constants/lenses.ts";
+import { EFFORTS } from "../../../domain/agents/step-settings/constants/efforts.ts";
+import { MIN_COMPACT_AT } from "../../../domain/agents/step-settings/constants/min-compact-at.ts";
 
 /** The steps a config file sets, each lens by its name. */
 const STEPS = ["implementer", "fixer", "polisher", ...LENSES];

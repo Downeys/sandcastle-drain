@@ -1,6 +1,6 @@
-import type { StoryHeading } from "../../../domain/drain-event/types/story-heading.ts";
-import { failureFingerprintOf } from "../../../domain/failure-fingerprint-of/failure-fingerprint-of.ts";
-import type { LedgerLine } from "../../../domain/ledger-line/ledger-line.ts";
+import type { StoryHeading } from "../../../domain/work/story/types/story-heading.ts";
+import { failureFingerprintOf } from "../../../domain/checks/failure-fingerprint/failure-fingerprint-of.ts";
+import type { LedgerLine } from "../../../domain/accounting/ledger-line/ledger-line.ts";
 import type { Ledger } from "../../contracts/ledger/ledger.ts";
 import type { DrainFeatureEvent } from "../types/drain-feature-event.ts";
 

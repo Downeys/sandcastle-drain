@@ -1,5 +1,5 @@
 import type { LensInput } from "../../../application/contracts/agent-runner/types/lens-input.ts";
-import type { Lens } from "../../../domain/lens/lens.ts";
+import type { Lens } from "../../../domain/agents/lens/lens.ts";
 import { changesText } from "./changes-text.ts";
 import { filledTemplate } from "./filled-template.ts";
 import { fullChecksText } from "./full-checks-text.ts";

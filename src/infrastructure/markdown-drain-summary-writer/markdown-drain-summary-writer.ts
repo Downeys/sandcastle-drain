@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { DrainSummaryWriter } from "../../application/contracts/drain-summary-writer/drain-summary-writer.ts";
-import type { DrainSummary } from "../../domain/drain-summary/drain-summary.ts";
+import type { DrainSummary } from "../../domain/accounting/drain-summary/drain-summary.ts";
 import { RUNS_FOLDER } from "../constants/runs-folder.ts";
 import { excludeFolders } from "../utils/exclude-folders.ts";
 import { drainSummaryMarkdown } from "./utils/drain-summary-markdown.ts";

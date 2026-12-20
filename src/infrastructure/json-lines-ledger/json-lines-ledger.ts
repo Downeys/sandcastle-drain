@@ -2,7 +2,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Ledger } from "../../application/contracts/ledger/ledger.ts";
 import type { LedgerWrite } from "../../application/contracts/ledger/types/ledger-write.ts";
-import type { LedgerLine } from "../../domain/ledger-line/ledger-line.ts";
+import type { LedgerLine } from "../../domain/accounting/ledger-line/ledger-line.ts";
 
 /**
  * A ledger in a JSON Lines file (ADR 0008), such as a drain's
