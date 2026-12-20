@@ -295,7 +295,7 @@ npm run test:docker  # the tests that need Docker
 npm run build        # compiles to dist/
 ```
 
-`node src/main.ts` runs drain from source, without a build. The code is built test-first, in the layers that [ADR 0002](docs/adr/0002-onion-layers-and-composition-root.md) lays out and the folders of [ADR 0009](docs/adr/0009-a-folder-per-concept.md). [CLAUDE.md](CLAUDE.md) and [.claude/rules/](.claude/rules/) hold the conventions, for people and agents alike.
+`node src/main.ts` runs drain from source, without a build. The code is built test-first, in the layers that [ADR 0002](docs/adr/0002-onion-layers-and-composition-root.md) lays out and the folders of [ADR 0010](docs/adr/0010-concept-folders-grouped-by-glossary-section.md). [CLAUDE.md](CLAUDE.md) and [.claude/rules/](.claude/rules/) hold the conventions, for people and agents alike.
 
 ## License
 
