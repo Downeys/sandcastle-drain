@@ -4,6 +4,7 @@ import type { SkipReason } from "../../domain/drain-event/types/skip-reason.ts";
 import { drainNote } from "../../domain/drain-note/drain-note.ts";
 import { drainOrder } from "../../domain/drain-order/drain-order.ts";
 import type { OrderProblem } from "../../domain/drain-order/types/order-problem.ts";
+import type { CheckRun } from "../../domain/check-run/check-run.ts";
 import type { Feature } from "../../domain/feature/feature.ts";
 import { squashCommitFor } from "../../domain/squash-commit-for/squash-commit-for.ts";
 import type { StoryRun } from "../../domain/story-run/story-run.ts";
@@ -11,7 +12,6 @@ import type { StoryRunOutcome } from "../../domain/story-run-outcome/story-run-o
 import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import { waitingOn } from "../../domain/waiting-on/waiting-on.ts";
 import type { Story } from "../../domain/story/story.ts";
-import type { Changes } from "../../domain/changes/changes.ts";
 import type { Config } from "../../domain/config/config.ts";
 import type { Disposition } from "../../domain/disposition/disposition.ts";
 import type { StoryHeading } from "../../domain/drain-event/types/story-heading.ts";
@@ -33,10 +33,14 @@ import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 import { RESULT_RETRIES } from "./constants/result-retries.ts";
 import type { StoryRunState } from "./types/story-run-state.ts";
+import { featureReview } from "./utils/feature-review.ts";
 import { fixLoop } from "./utils/fix-loop.ts";
+import { keepEarlierAttempt } from "./utils/keep-earlier-attempt.ts";
 import { ledgerSubscriber } from "./utils/ledger-subscriber.ts";
+import { pathsOf } from "./utils/paths-of.ts";
 import { polish } from "./utils/polish.ts";
 import { reviewRound } from "./utils/review-round.ts";
+import { setupFailure } from "./utils/setup-failure.ts";
 import { withResultRetries } from "./utils/with-result-retries.ts";
 
 /**
@@ -48,6 +52,10 @@ import { withResultRetries } from "./utils/with-result-retries.ts";
  * is skipped while a story it depends on isn't drained, or once its status
  * isn't ready. Without an agent runner it stops before git, since drain has
  * no sandbox.
+ *
+ * Once a story has drained in this drain, the feature review (ADR 0004)
+ * reviews the whole feature after the last story, and the result keeps what
+ * it came to.
  *
  * Each story run's state is saved as it starts, after each step and as it
  * ends (ADR 0004), so the next drain can resume it. A save that fails stops
@@ -203,7 +211,10 @@ export async function drainFeature(
   }
 }
 
-/** Gives each ready story, in drain order, a story run, or skips it. */
+/**
+ * Gives each ready story, in drain order, a story run, or skips it. Then,
+ * once a story has drained in this drain, reviews the whole feature.
+ */
 async function runStories(
   feature: Feature,
   ready: readonly Story[],
@@ -246,6 +257,10 @@ async function runStories(
   const current = new Map<string, StoryStatus>(
     feature.stories.map(({ id, status }) => [id, status]),
   );
+  // The latest full check runs of the last story this drain drained. They
+  // ran on the tree the feature branch holds, since nothing else moves the
+  // feature branch during a drain: a move ends a squash as diverged.
+  let lastDrained: readonly CheckRun[] | undefined;
   const storiesNow = () =>
     feature.stories.map((s) => ({
       ...s,
@@ -300,7 +315,7 @@ async function runStories(
     // The feature branch holds every story drained so far, in this drain or
     // an earlier one. A story that has since left the tracker keeps its id.
     const landed = await git.landedStories(featureBranch, "main");
-    const outcome = await runStory(story, storyBranch, {
+    const { outcome, latest } = await runStory(story, storyBranch, {
       feature,
       featureBranch,
       drainedStories: landed.map(({ story: id, summary }) => ({
@@ -337,17 +352,34 @@ async function runStories(
       outcome,
     });
     runs.push({ story: storyHeading, storyBranch, outcome });
+    if (latest !== undefined) lastDrained = latest;
   }
+  const reviewed =
+    lastDrained === undefined
+      ? undefined
+      : await featureReview(feature, {
+          featureBranch,
+          latest: lastDrained,
+          config,
+          git,
+          agentRunner,
+          onEvent,
+        });
   return {
     kind: "finished",
     feature: heading,
     featureBranch,
     storyRuns: runs,
     skipped,
+    ...(reviewed === undefined ? {} : { featureReview: reviewed }),
   };
 }
 
-/** One story run (GLOSSARY.md), on its own story branch and sandbox. */
+/**
+ * One story run (GLOSSARY.md), on its own story branch and sandbox. Gives
+ * back how it ended, and once its work has landed, the latest run of each of
+ * its full checks.
+ */
 async function runStory(
   story: Story,
   storyBranch: string,
@@ -371,7 +403,10 @@ async function runStory(
     readonly state: StoryRunState;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
-): Promise<StoryRunOutcome> {
+): Promise<{
+  readonly outcome: StoryRunOutcome;
+  readonly latest?: readonly CheckRun[];
+}> {
   const heading = { id: story.id, title: story.title };
   const cut = await git.createBranch(storyBranch, featureBranch);
   switch (cut.kind) {
@@ -381,9 +416,11 @@ async function runStory(
       // A story set back to ready starts fresh (ADR 0006).
       const kept = await keepEarlierAttempt(storyBranch, git);
       if (kept.kind === "checked-out") {
-        return needsHuman(
-          `its earlier story branch, ${storyBranch}, is checked out in ${kept.worktree}`,
-        );
+        return {
+          outcome: needsHuman(
+            `its earlier story branch, ${storyBranch}, is checked out in ${kept.worktree}`,
+          ),
+        };
       }
       onEvent({
         kind: "earlier-attempt-kept",
@@ -415,17 +452,22 @@ async function runStory(
     branch: storyBranch,
   });
   if (opening.kind === "unavailable") {
-    return needsHuman(`its sandbox didn't open: ${opening.reason}`);
+    return {
+      outcome: needsHuman(`its sandbox didn't open: ${opening.reason}`),
+    };
   }
   const { sandbox } = opening;
   const settings = config.steps.implementer;
   let outcome: StoryRunOutcome;
+  let latest: readonly CheckRun[] | undefined;
   try {
     if (config.setup !== undefined) {
       const run = await sandbox.checks.runSetup(config.setup);
       onEvent({ kind: "setup-ended", story: heading, run });
       if (run.outcome.kind === "failed") {
-        return needsHuman(setupFailure(run.outcome.exitCode, run.output));
+        return {
+          outcome: needsHuman(setupFailure(run.outcome.exitCode, run.output)),
+        };
       }
     }
     onEvent({
@@ -485,13 +527,17 @@ async function runStory(
         state,
         onEvent,
       });
-      if (after.kind === "needs-human") outcome = needsHuman(after.reason);
+      if (after.kind === "needs-human") {
+        outcome = needsHuman(after.reason);
+      } else {
+        latest = after.latest;
+      }
     }
   } finally {
     // Also when a step throws: the error stops the drain.
     await sandbox.close();
   }
-  if (outcome.kind !== "drained") return outcome;
+  if (outcome.kind !== "drained") return { outcome };
 
   // A story is drained once its work has landed on the feature branch.
   const squash = await git.squashBranch(
@@ -501,15 +547,19 @@ async function runStory(
   );
   switch (squash.kind) {
     case "squashed":
-      return outcome;
+      return { outcome, ...(latest === undefined ? {} : { latest }) };
     case "diverged":
-      return needsHuman(
-        `its work didn't land: ${featureBranch} moved while it ran`,
-      );
+      return {
+        outcome: needsHuman(
+          `its work didn't land: ${featureBranch} moved while it ran`,
+        ),
+      };
     case "checked-out":
-      return needsHuman(
-        `its work didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
-      );
+      return {
+        outcome: needsHuman(
+          `its work didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
+        ),
+      };
     default:
       throw new Error(
         `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
@@ -526,8 +576,8 @@ async function runStory(
  * that sends the polisher nothing, after the last re-review's fix loop, or
  * when nothing changed since the previous round.
  *
- * Gives back `green` once the full checks pass after the last step, or why
- * the story needs a human.
+ * Gives back `green` once the full checks pass after the last step, with
+ * their latest runs, or why the story needs a human.
  */
 async function fixReviewAndPolish(
   sandbox: StorySandbox,
@@ -549,11 +599,11 @@ async function fixReviewAndPolish(
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<
-  | { readonly kind: "green" }
+  | { readonly kind: "green"; readonly latest: readonly CheckRun[] }
   | { readonly kind: "needs-human"; readonly reason: string }
 > {
   const loop = {
-    story,
+    work: { story },
     fullChecks: config.checks.full,
     settings: config.steps.fixer,
     state,
@@ -581,7 +631,7 @@ async function fixReviewAndPolish(
   const reported: Finding[] = [];
   for (let round = 1; ;) {
     const review = await reviewRound(sandbox, {
-      story,
+      work: { story },
       round,
       lenses,
       changes: lensChanges,
@@ -597,7 +647,7 @@ async function fixReviewAndPolish(
     });
     switch (review.kind) {
       case "reviewed":
-        return { kind: "green" };
+        return { kind: "green", latest };
       case "needs-human":
         return review;
       case "polish":
@@ -609,7 +659,7 @@ async function fixReviewAndPolish(
     }
     reported.push(...review.reported);
     const polished = await polish(sandbox, {
-      story,
+      work: { story },
       findings: review.findings,
       round,
       changes: storyChanges,
@@ -624,53 +674,23 @@ async function fixReviewAndPolish(
       lenses: config.lenses,
       previous: { round, routed: review.findings },
     });
-    if (next.kind === "reviewed") return { kind: "green" };
+    // The fix loop after the polish ran the full checks last.
+    if (next.kind === "reviewed") {
+      return { kind: "green", latest: refixed.latest };
+    }
     // The host's commit ids differ from the sandbox's, so the changes are
     // the host's since the round's tip, and the lenses are told the
     // sandbox's commit that the round reviewed as their base.
     const since = await git.changesSince(storyBranch, review.head);
-    if (since.files.length === 0) return { kind: "green" };
+    if (since.files.length === 0) {
+      return { kind: "green", latest: refixed.latest };
+    }
     storyChanges = await git.changes(storyBranch, featureBranch);
     lensChanges = { ...since, base: review.sandboxHead };
     lenses = next;
     latest = refixed.latest;
     previous = { routed: review.findings, dispositions: polished.dispositions };
     round = next.round;
-  }
-}
-
-/** The paths of the files that changes hold. */
-function pathsOf(changes: Changes): readonly string[] {
-  return changes.files.map(({ path }) => path);
-}
-
-/**
- * Renames a story branch to its first free attempt name,
- * `<branch>-attempt-<n>` counting from 1, unless a worktree has it checked
- * out.
- */
-async function keepEarlierAttempt(
-  storyBranch: string,
-  git: Git,
-): Promise<
-  | { readonly kind: "kept"; readonly keptAs: string }
-  | { readonly kind: "checked-out"; readonly worktree: string }
-> {
-  for (let attempt = 1; ; attempt += 1) {
-    const keptAs = `${storyBranch}-attempt-${attempt}`;
-    const rename = await git.renameBranch(storyBranch, keptAs);
-    switch (rename.kind) {
-      case "renamed":
-        return { kind: "kept", keptAs };
-      case "exists":
-        continue;
-      case "checked-out":
-        return rename;
-      default:
-        throw new Error(
-          `A branch rename of an unknown kind: ${JSON.stringify(rename satisfies never)}`,
-        );
-    }
   }
 }
 
@@ -703,28 +723,6 @@ function notWritten(write: Exclude<StatusWrite, { kind: "written" }>): string {
         `A status write of an unknown kind: ${JSON.stringify(write satisfies never)}`,
       );
   }
-}
-
-/** The most of a failed setup's output that its reason keeps. */
-const SETUP_OUTPUT_LENGTH = 300;
-
-/**
- * Why a story whose setup failed needs a human: the exit code, and the last
- * lines of the setup's output, on one line and cut to their last 300
- * characters.
- */
-function setupFailure(exitCode: number, output: string): string {
-  const said = output
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .join(" ");
-  if (said === "") return `its setup failed (exit ${exitCode}), with no output`;
-  const tail =
-    said.length <= SETUP_OUTPUT_LENGTH
-      ? said
-      : `…${said.slice(-(SETUP_OUTPUT_LENGTH - 1))}`;
-  return `its setup failed (exit ${exitCode}): ${tail}`;
 }
 
 function needsHuman(reason: string): StoryRunOutcome {

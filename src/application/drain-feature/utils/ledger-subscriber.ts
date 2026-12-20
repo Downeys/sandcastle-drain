@@ -66,7 +66,7 @@ function recordedOf(
   drain: DrainFields,
 ):
   | {
-      readonly story: StoryHeading;
+      readonly story: StoryHeading | null;
       readonly line: LedgerLine;
       readonly about: Extract<
         DrainFeatureEvent,
@@ -105,7 +105,7 @@ function agentCallLine(
     kind: "agent-call",
     drain,
     feature,
-    story: story.id,
+    story: story?.id ?? null,
     step,
     model: settings.model,
     effort: settings.effort,
@@ -137,7 +137,7 @@ function checkRunLine(
     kind: "check-run",
     drain,
     feature,
-    story: story.id,
+    story: story?.id ?? null,
     check: run.check.name,
     tier: run.tier,
     label,

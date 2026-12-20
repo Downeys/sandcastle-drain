@@ -4,12 +4,12 @@ import type { PolisherResult } from "../polisher-result/polisher-result.ts";
 import { resultProblemText } from "../utils/result-problem-text.ts";
 
 /**
- * What a story run does once its polisher has returned (ADR 0004, ADR 0005):
- * the fix loop runs again after a polish, and a story whose polisher had a
- * problem needs a human.
+ * What a story run or the feature review does once its polisher has returned
+ * (ADR 0004, ADR 0005): the fix loop runs again after a polish, and a
+ * polisher that had a problem needs a human.
  *
  * A polisher that says it fixed a finding while no commit of its step
- * reached the story branch needs a human, as an implementer that says it's
+ * reached its branch needs a human, as an implementer that says it's
  * done with none does. `call` is the step's last agent call, after its
  * result retries, and its `commits` are those of all the step's agent calls.
  */
@@ -34,7 +34,7 @@ export function afterPolisher(
     const findings = fixed === 1 ? "1 finding" : `${fixed} findings`;
     return {
       kind: "needs-human",
-      reason: `the polisher said it fixed ${findings}, but no commit reached its story branch`,
+      reason: `the polisher said it fixed ${findings}, but no commit reached its branch`,
     };
   }
   return { kind: "polished" };

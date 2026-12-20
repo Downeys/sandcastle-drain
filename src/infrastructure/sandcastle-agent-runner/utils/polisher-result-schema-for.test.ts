@@ -82,6 +82,25 @@ test.each([
   },
 );
 
+test("reads the subject it proposes for the commit of its fixes", () => {
+  expect(
+    parseTagged(
+      `<polisher-result>${JSON.stringify({
+        dispositions: [fixed("security-2")],
+        subject: "fix(ledger): open the file once",
+      })}</polisher-result>`,
+      "polisher-result",
+      polisherResultSchemaFor([DEFECT]),
+    ),
+  ).toStrictEqual({
+    kind: "ok",
+    value: {
+      dispositions: [fixed("security-2")],
+      subject: "fix(ledger): open the file once",
+    },
+  });
+});
+
 test.each([
   ["no dispositions", undefined, "→ at dispositions"],
   ["a disposition that isn't an object", [null], "→ at dispositions[0]"],

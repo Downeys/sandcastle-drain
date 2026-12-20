@@ -150,6 +150,25 @@ const checkPassed: CheckRunLine = {
   output: "ledger/5-full-tests.log",
 };
 
+/** The feature review's polisher, which names no story. */
+const featureReviewPolished: LedgerLine = {
+  ...implemented,
+  story: null,
+  step: "polisher",
+  startedAt: "2026-12-14T10:50:00.000Z",
+  outcome: "returned",
+  transcript: "_feature-review/4-polisher.transcript.jsonl",
+  leftovers: null,
+};
+
+/** The feature review's full check `tests`, passing after its polisher. */
+const featureReviewChecked: CheckRunLine = {
+  ...checkPassed,
+  story: null,
+  startedAt: "2026-12-14T10:52:00.000Z",
+  output: "_feature-review/5-full-tests.log",
+};
+
 describe.each(implementations)("$name", ({ arrange, arrangeUnwritable }) => {
   test("reads back lines recorded at once, in the order they were given, each written", async () => {
     const { ledger, lines } = await arrange();
@@ -184,6 +203,18 @@ describe.each(implementations)("$name", ({ arrange, arrangeUnwritable }) => {
       checkFailed,
       checkPassed,
       nextStory,
+    ]);
+  });
+
+  test("keeps the feature review's lines, which name no story", async () => {
+    const { ledger, lines } = await arrange();
+
+    await ledger.record(featureReviewPolished);
+    await ledger.record(featureReviewChecked);
+
+    expect(await lines()).toEqual([
+      featureReviewPolished,
+      featureReviewChecked,
     ]);
   });
 
@@ -248,6 +279,20 @@ describe("JsonLinesLedger, at the edge", () => {
       [
         `{"kind":"check-run","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","check":"tests","tier":"full","label":"","startedAt":"2026-12-14T10:36:23.000Z","durationMs":12400,"outcome":"failed","exitCode":1,"fingerprint":["AssertionError: expected '' to be 'one line'","FAIL src/ledger.test.ts > appends a line"],"output":"ledger/3-full-tests.log"}\n`,
         '{"kind":"check-run","drain":"2026-12-14T103205Z","feature":"accounting","story":"ledger","check":"tests","tier":"full","label":"","startedAt":"2026-12-14T10:41:02.500Z","durationMs":11900,"outcome":"passed","exitCode":0,"fingerprint":null,"output":"ledger/5-full-tests.log"}\n',
+      ].join(""),
+    );
+  });
+
+  test("writes a null story in its place for the feature review's lines", async () => {
+    const { ledger, text } = await jsonLinesLedger();
+
+    await ledger.record(featureReviewPolished);
+    await ledger.record(featureReviewChecked);
+
+    expect(await text()).toBe(
+      [
+        '{"kind":"agent-call","drain":"2026-12-14T103205Z","feature":"accounting","story":null,"step":"polisher","model":"claude-opus-5-5","effort":"xhigh","label":"","startedAt":"2026-12-14T10:50:00.000Z","durationMs":251400,"tokens":{"input":1204,"output":18311,"cacheRead":402118,"cacheWrite":61870},"costUsd":2.4637,"costBasis":"list","turns":41,"compactions":1,"outcome":"returned","terminalReason":"completed","transcript":"_feature-review/4-polisher.transcript.jsonl","leftovers":null}\n',
+        '{"kind":"check-run","drain":"2026-12-14T103205Z","feature":"accounting","story":null,"check":"tests","tier":"full","label":"","startedAt":"2026-12-14T10:52:00.000Z","durationMs":11900,"outcome":"passed","exitCode":0,"fingerprint":null,"output":"_feature-review/5-full-tests.log"}\n',
       ].join(""),
     );
   });

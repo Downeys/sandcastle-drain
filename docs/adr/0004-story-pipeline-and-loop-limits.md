@@ -44,11 +44,15 @@ A short loop of implement-then-review produces work that is ready for polish, no
    - Findings from the last allowed round are polished and checked, but not reviewed again.
 6. **Drain.** The story is squashed into the feature branch ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 
-After the last story, the **feature review** runs once over the whole feature (`main...feature/<slug>`):
+After the last story, when the drain drained at least one story, the **feature review** runs once over the whole feature (`main...feature/<slug>`):
 
-- three lenses: conventions, completeness against the feature's description, and security
-- then one polish and the fix loop
-- no re-review
+- It works on its own feature review branch, `feature-review/<slug>`, cut from the feature branch, in a sandbox of its own, whose id is `_feature-review`.
+- Its lenses are the config's but UI/UX, in the config's order, each with its own step settings. UI/UX reviews only a story's UI files. With the default lenses, they are completeness against the feature's description, conventions and security. When no lens applies, there is no feature review.
+- The lenses get the full check runs from the last fix loop of the last story this drain drained. Those ran on the tree the feature branch holds now, since nothing else moves it during a drain, so no check runs before the lenses.
+- Triage routes their findings as in a story's review round, against the feature's changes. When it routes nothing, the feature review ends there, and nothing lands.
+- Otherwise the setup runs, then one polish and the fix loop. There is no re-review.
+- When the fix loop ends green, and the polish changed something, it lands on the feature branch as one squash commit ([ADR 0006](0006-feature-branches-and-delivery-modes.md)). When the fix loop ends red, or its sandbox, setup, a lens or the polisher has a problem, or the feature branch moved while it ran, nothing lands, and drain says the feature review needs a human, and why.
+- It has no state file, and touches no story's status. Its outcome, and its deferred and declined findings, are kept in the drain's result, for the drain summary.
 
 ## Checks
 

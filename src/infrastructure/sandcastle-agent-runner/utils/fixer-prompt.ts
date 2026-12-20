@@ -6,13 +6,23 @@ import { filledTemplate } from "./filled-template.ts";
 /**
  * The prompt of a fix loop's first fixer call: its template,
  * `prompts/fixer.md`, with the story, the full checks and the failing
- * checks filled in.
+ * checks filled in. In the feature review, the template is
+ * `prompts/feature-review-fixer.md`, with the feature in place of the story.
  */
 export async function fixerPrompt(input: FixerInput): Promise<string> {
-  return filledTemplate("fixer", {
-    storyTitle: input.story.title,
-    storyText: input.story.text,
+  const shared = {
     fullChecks: checksText(input.fullChecks),
     failingChecks: failingChecksText(input.failing),
-  });
+  };
+  return "story" in input
+    ? filledTemplate("fixer", {
+        ...shared,
+        storyTitle: input.story.title,
+        storyText: input.story.text,
+      })
+    : filledTemplate("feature-review-fixer", {
+        ...shared,
+        featureTitle: input.feature.title,
+        featureDescription: input.feature.description,
+      });
 }

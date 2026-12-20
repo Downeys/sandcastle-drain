@@ -25,4 +25,5 @@ In `branch` mode there's no pull request, so a person learns from the drain summ
 ## Notes
 
 - Since story 09, each `agent-call-ended` event and each ledger line carries its agent call's time, tokens, cost estimate and transcript. The transcript's path is relative to the drain's folder, where `summary.md` goes, so the summary can link it as it is.
+- Since story 15, the feature review's outcome, and its deferred and declined findings, are in `DrainFeatureResult.finished.featureReview`, which is absent when it didn't run. It has no story-run state. Its ledger lines have `story: null`, and its transcripts are under `_feature-review/` in the drain's folder.
 - Since story 14, a story can have several review rounds. A finding the polisher declined stays in its polisher step's `declined` list even when a later round's lens reports it resolved. That shows in the later review-round step's lens results, in `previous`, so the summary should read them before it lists the finding as left for a person.

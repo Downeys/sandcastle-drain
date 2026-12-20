@@ -3,20 +3,20 @@ import type { AgentCallOutcome } from "../../../domain/agent-call-outcome/agent-
 import type { Changes } from "../../../domain/changes/changes.ts";
 import type { CheckRun } from "../../../domain/check-run/check-run.ts";
 import type { Config } from "../../../domain/config/config.ts";
-import type { StoryHeading } from "../../../domain/drain-event/types/story-heading.ts";
 import type { Finding } from "../../../domain/finding/finding.ts";
 import type { Lens } from "../../../domain/lens/lens.ts";
 import type { LensResult } from "../../../domain/lens-result/lens-result.ts";
 import { reopenedFindings } from "../../../domain/reopened-findings/reopened-findings.ts";
-import type { Story } from "../../../domain/story/story.ts";
 import { triage } from "../../../domain/triage/triage.ts";
 import type { EarlierFinding } from "../../../domain/types/earlier-finding.ts";
 import type { NotApplicableLens } from "../../../domain/types/not-applicable-lens.ts";
 import type { LensInput } from "../../contracts/agent-runner/types/lens-input.ts";
+import type { StoryOrFeature } from "../../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../../contracts/agent-runner/types/story-sandbox.ts";
 import { RESULT_RETRIES } from "../constants/result-retries.ts";
 import type { DrainFeatureEvent } from "../types/drain-feature-event.ts";
 import type { StoryRunState } from "../types/story-run-state.ts";
+import { headingOf } from "./heading-of.ts";
 import { withResultRetries } from "./with-result-retries.ts";
 
 /** A lens's step, once its last agent call has settled. */
@@ -28,9 +28,9 @@ type LensStep = {
 
 /**
  * A story's review round (GLOSSARY.md, ADR 0004, ADR 0005): its first, or a
- * re-review. The lenses that apply review the changes together, each in a
- * lens copy of its own and with its own step settings, and each with its
- * result retries. drain waits for every lens to settle, then removes the
+ * re-review, or the feature review's one round. The lenses that apply review
+ * the changes together, each in a lens copy of its own and with its own step
+ * settings, and each with its result retries. drain waits for every lens to settle, then removes the
  * copies, reopens each earlier finding the polisher said it fixed that its
  * lens reports unresolved, triages the new findings, and saves the round as
  * one step.
@@ -46,7 +46,7 @@ type LensStep = {
 export async function reviewRound(
   sandbox: StorySandbox,
   {
-    story,
+    work,
     round,
     lenses: { applying, notApplicable },
     changes,
@@ -58,7 +58,8 @@ export async function reviewRound(
     state,
     onEvent,
   }: {
-    readonly story: Story;
+    /** The story the lenses review, or the feature in the feature review. */
+    readonly work: StoryOrFeature;
     /** Which round: 1 for the story's first, then each re-review. */
     readonly round: number;
     /**
@@ -76,8 +77,9 @@ export async function reviewRound(
      */
     readonly changes: Changes;
     /**
-     * The files the story changed since it left the feature branch, by path,
-     * against which triage routes a design finding.
+     * The files the story changed since it left the feature branch, or the
+     * feature since it left main, by path, against which triage routes a
+     * design finding.
      */
     readonly storyFiles: readonly string[];
     /** A lens's findings that the previous round sent to the polisher. */
@@ -87,7 +89,8 @@ export async function reviewRound(
     /** The latest run of each full check, which all passed. */
     readonly latest: readonly CheckRun[];
     readonly config: Config;
-    readonly state: StoryRunState;
+    /** Where each step it completes is saved. */
+    readonly state: Pick<StoryRunState, "completed">;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<
@@ -111,7 +114,7 @@ export async function reviewRound(
     }
   | { readonly kind: "needs-human"; readonly reason: string }
 > {
-  const heading: StoryHeading = { id: story.id, title: story.title };
+  const heading = headingOf(work);
   if (applying.length === 0) return { kind: "reviewed" };
   onEvent({
     kind: "review-round-started",
@@ -142,7 +145,7 @@ export async function reviewRound(
     applying.map(async (lens): Promise<LensStep> => {
       const settings = config.steps.lenses[lens];
       const input: LensInput = {
-        story,
+        ...work,
         round,
         changes,
         fullChecks: latest,

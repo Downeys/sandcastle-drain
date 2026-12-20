@@ -4,4 +4,9 @@ import type { Disposition } from "../disposition/disposition.ts";
 export type PolisherResult = {
   /** One disposition for each finding routed to it. */
   readonly dispositions: readonly Disposition[];
+  /**
+   * The one-line subject it proposes for the commit that lands its fixes, if
+   * it proposes one. Only the feature review's squash commit uses it.
+   */
+  readonly subject?: string;
 };

@@ -42,6 +42,12 @@ const DIFF = [
 const STORY_TRAILER = "Drain-Story";
 
 /**
+ * The trailer that ends the feature review's squash commit and names its
+ * feature (ADR 0006). A later drain lists no story for it.
+ */
+const FEATURE_REVIEW_TRAILER = "Drain-Feature-Review";
+
+/**
  * The target repo's git on the host. It runs the `git` command without a
  * shell, and reads only exit codes and stdout: git's messages on stderr
  * depend on the host's language.
@@ -106,7 +112,7 @@ export class HostGit implements Git {
   readonly squashBranch = async (
     branch: string,
     onto: string,
-    { story, subject, summary }: SquashCommit,
+    squash: SquashCommit,
   ): Promise<BranchSquash> => {
     const worktree = await this.#worktreeOf(onto);
     if (worktree !== undefined) return { kind: "checked-out", worktree };
@@ -114,12 +120,13 @@ export class HostGit implements Git {
     const ontoTip = await this.#tipOf(ontoRef);
     const branchTip = await this.#tipOf(`refs/heads/${branch}`);
     if (!(await this.#holds(branchTip, ontoTip))) return { kind: "diverged" };
+    const { trailer, landed } = landing(squash);
     const commit = await this.#commitTree(
       `${branchTip}^{tree}`,
       [ontoTip],
-      `${subject}\n\n${summary}\n\n${STORY_TRAILER}: ${story}\n`,
+      `${[squash.subject, squash.summary, trailer].filter(Boolean).join("\n\n")}\n`,
     );
-    await this.#move(ontoRef, commit, ontoTip, `land ${story}`);
+    await this.#move(ontoRef, commit, ontoTip, `land ${landed}`);
     return { kind: "squashed", commit };
   };
 
@@ -384,6 +391,32 @@ function changedFile(count: string, diff: string): ChangedFile {
     deleted: Number(deleted),
     diff,
   };
+}
+
+/**
+ * The trailer that ends a squash commit's message, and what it lands, for
+ * the reflog.
+ */
+function landing(squash: SquashCommit): {
+  readonly trailer: string;
+  readonly landed: string;
+} {
+  switch (squash.kind) {
+    case "story":
+      return {
+        trailer: `${STORY_TRAILER}: ${squash.story}`,
+        landed: squash.story,
+      };
+    case "feature-review":
+      return {
+        trailer: `${FEATURE_REVIEW_TRAILER}: ${squash.feature}`,
+        landed: `the feature review of ${squash.feature}`,
+      };
+    default:
+      throw new Error(
+        `A squash commit of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
+      );
+  }
 }
 
 /**

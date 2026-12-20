@@ -3,13 +3,14 @@ import type { Step } from "../types/step.ts";
 import { stepName } from "../utils/step-name.ts";
 
 /**
- * Why a step's agent call stops its story run, if it failed, ended early or
- * left the host out of step (ADR 0004), in words for a person. A call that
- * returned, or gave no result, is no problem of this kind.
+ * Why a step's agent call stops its story run or the feature review, if it
+ * failed, ended early or left the host out of step (ADR 0004), in words for
+ * a person. A call that returned, or gave no result, is no problem of this
+ * kind.
  *
- * A lens's work must never reach its story, so a lens out of step is told
- * apart from an implementer, a fixer or a polisher whose work didn't all
- * reach the host.
+ * A lens's work must never reach the branch it reviews, so a lens out of
+ * step is told apart from an implementer, a fixer or a polisher whose work
+ * didn't all reach the host.
  */
 export function agentCallProblem(
   step: Step,
@@ -24,7 +25,7 @@ export function agentCallProblem(
     case "out-of-step":
       return step === "implementer" || step === "fixer" || step === "polisher"
         ? `the ${name}'s work isn't all on the host: ${outcome.reason}`
-        : `the ${name} left the story out of step: ${outcome.reason}`;
+        : `the ${name} left its branch out of step: ${outcome.reason}`;
     case "returned":
     case "no-result":
       return undefined;

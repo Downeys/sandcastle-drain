@@ -1,6 +1,7 @@
 import type { SkipReason } from "../../../domain/drain-event/types/skip-reason.ts";
 import type { StoryRunOutcome } from "../../../domain/story-run-outcome/story-run-outcome.ts";
 import type { Problem } from "../../types/problem.ts";
+import type { FeatureReviewResult } from "./feature-review-result.ts";
 
 type FeatureHeading = { readonly slug: string; readonly title: string };
 
@@ -32,6 +33,11 @@ export type DrainFeatureResult =
         readonly story: { readonly id: string; readonly title: string };
         readonly reason: SkipReason;
       }[];
+      /**
+       * What the feature review came to, when it ran: after a drain that
+       * drained a story, with a lens that applies.
+       */
+      readonly featureReview?: FeatureReviewResult;
     }
   | {
       /** Merging the base branch into the feature branch conflicts. */

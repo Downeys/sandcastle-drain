@@ -50,14 +50,16 @@ const NO_FINDINGS: AgentCallOutcome<LensResult> = {
 };
 
 /**
- * What happens to one story: its sandbox doesn't open, or it opens and its
- * implementer, then each result retry, returns an outcome or throws an error.
+ * What happens in one sandbox, by its id: it doesn't open, or it opens and
+ * its implementer, then each result retry, returns an outcome or throws an
+ * error. A sandbox with no implementer scripted, such as the feature
+ * review's, throws if its implementer is called.
  */
 type ScriptedStory =
   | { readonly kind: "unavailable"; readonly reason: string }
   | {
       readonly kind: "opens";
-      readonly implementer: ScriptedCall<ImplementerResult>;
+      readonly implementer?: ScriptedCall<ImplementerResult>;
       /** The implementer's result retries, in order. Defaults to none. */
       readonly retries?: readonly ScriptedCall<ImplementerResult>[];
       /**
@@ -249,6 +251,11 @@ export class FakeAgentRunner implements AgentRunner {
             input,
             settings,
           });
+          if (scripted.implementer === undefined) {
+            throw new Error(
+              `The fake agent runner has no implementer scripted for ${story.id}.`,
+            );
+          }
           return replay(
             scripted.implementer,
             "implementer",

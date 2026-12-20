@@ -152,13 +152,13 @@ test("a story whose sandbox ended out of step with the host needs a human, who g
   const call: AgentCallOutcome<ImplementerResult> = {
     kind: "out-of-step",
     reason:
-      "the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox. The sandbox's commits since it opened are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
+      "the sandbox's branch has tree 3f2a1c9 on the host and 8b7e6d5 in the sandbox. The sandbox's commits since it opened are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
   };
 
   expect(afterImplementer(call)).toEqual({
     kind: "needs-human",
     reason:
-      "the implementer's work isn't all on the host: the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox. The sandbox's commits since it opened are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
+      "the implementer's work isn't all on the host: the sandbox's branch has tree 3f2a1c9 on the host and 8b7e6d5 in the sandbox. The sandbox's commits since it opened are in .sandcastle-drain/runs/2026-12-14T103205Z/ledger/1-implementer.sandbox-commits.patch",
   });
 });
 

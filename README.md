@@ -15,7 +15,7 @@ You describe a feature as stories, each with its acceptance criteria. `drain run
 4. **Polish.** The polisher fixes each finding routed to it, or declines it with a reason, and the checks run again. Up to two re-reviews follow, each covering only what changed since the round before. Conventions and security always look again, and any other lens only if one of its findings went to the polisher. Each lens checks whether its earlier findings are resolved. One that the polisher said it fixed but isn't goes back to the polisher. One it declined stays with a person.
 5. **Drain.** The story lands on the feature branch as one commit.
 
-A story that needs a person's decision stops there. drain skips the stories that depend on it and carries on with the rest. After the last story, a feature review looks over the whole feature once.
+A story that needs a person's decision stops there. drain skips the stories that depend on it and carries on with the rest. After the last story, when the drain drained one, a feature review looks over the whole feature once: completeness against the feature's description, conventions and security. Its polish, when it changes something and the checks pass, lands on the feature branch as one more commit.
 
 drain makes the feature branch's commits on your machine, as your git identity, and signs them whenever your git config signs commits. It never checks the feature branch out, so your own checkout stays as it was, and it refuses to start while a worktree has the feature branch checked out.
 

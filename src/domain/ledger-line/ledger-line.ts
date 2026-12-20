@@ -18,8 +18,8 @@ export type LedgerLine =
       readonly drain: string;
       /** The feature's slug. */
       readonly feature: string;
-      /** The story's id. */
-      readonly story: string;
+      /** The story's id, or `null` in the feature review. */
+      readonly story: string | null;
       readonly step: Step;
       /** The model drain passed. */
       readonly model: string;
@@ -53,7 +53,7 @@ export type LedgerLine =
       /** As for an agent call's line. */
       readonly drain: string;
       readonly feature: string;
-      readonly story: string;
+      readonly story: string | null;
       /** The check's name. */
       readonly check: string;
       readonly tier: CheckTier;

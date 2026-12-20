@@ -12,6 +12,7 @@ export function squashCommitFor(
   drained: Extract<StoryRunOutcome, { kind: "drained" }>,
 ): SquashCommit {
   return {
+    kind: "story",
     story: story.id,
     // A title in YAML can run over several lines. A subject is one.
     subject: drained.subject ?? story.title.replaceAll(/\s+/g, " ").trim(),

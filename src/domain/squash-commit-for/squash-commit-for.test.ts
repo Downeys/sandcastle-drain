@@ -10,6 +10,7 @@ test("takes the subject that the implementer proposes, and its summary", () => {
   });
 
   expect(commit).toEqual({
+    kind: "story",
     story: "ledger",
     subject: "feat(ledger): record every agent call",
     summary: "Added a ledger.",
@@ -23,6 +24,7 @@ test("takes the story's title when the implementer proposes no subject", () => {
   });
 
   expect(commit).toEqual({
+    kind: "story",
     story: "ledger",
     subject: "Record every agent call",
     summary: "Added a ledger.",

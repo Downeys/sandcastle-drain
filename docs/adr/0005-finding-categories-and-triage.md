@@ -25,7 +25,7 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   - drain denies them the editing tools with `--disallowedTools`. sandcastle's `claudeCode()` refuses `permissions` in its settings, so the flag replaces the setting.
   - Bash can still write, so each lens works in its own lens copy, and nothing it writes reaches the story ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
 - **Lenses don't run the checks.** drain gives every lens the output of the full checks from the latest fix loop, which a finding can cite as evidence. So a review round never builds anything.
-- **Every finding cites evidence:** quoted code with its file and lines, check output, or the acceptance criterion it fails. A finding without evidence, or whose quote is blank, is dropped, with no result retry to ask for it.
+- **Every finding cites evidence:** quoted code with its file and lines, check output, or the acceptance criterion it fails. In the feature review, a finding can cite the part of the feature's description it fails instead. A finding without evidence, or whose quote is blank, is dropped, with no result retry to ask for it.
 - **Triage routes each finding by its category.** Triage is code, not an agent.
 
   | Route                                                             | Categories                                             |
@@ -36,6 +36,8 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
   | Dropped                                                           | suggestion                                             |
 
   A design finding is inside the story's changes when its file is one of the files the story changed since it left the feature branch, in a re-review too. A design finding with no file is deferred.
+
+  In the feature review ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), the feature's changes since it left `main` take the story's place, here and as the bounds of the polisher's work.
 
 - **The polisher:**
   - starts fresh
@@ -51,7 +53,7 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
 
 Results are structured:
 
-- A finding is `{id, lens, category, summary, file, lines, evidence: {source, quote}, suggestedFix}`.
+- A finding is `{id, lens, category, summary, file, lines, evidence: {source, quote}, suggestedFix}`. Its evidence's `source` is `code`, `check output`, `acceptance criterion` or `feature description`. A story's lenses are told of the first three, and the feature review's lenses of `code`, `check output` and `feature description`.
 - A lens returns `{findings, previous: [{id, resolved}]}`.
   - drain gives each finding its `id`, `<lens>-<n>` numbered in the lens's order, and its `lens`, the lens that ran. A lens isn't asked for either, and drain ignores them if it sends them. So ids are unique in a story run, and the polisher's dispositions can name them.
   - A lens's ids carry on across review rounds. Its first finding in a round is numbered 1 more than every finding it returned in earlier rounds, deferred and dropped included. A reopened finding keeps its id and isn't counted again.

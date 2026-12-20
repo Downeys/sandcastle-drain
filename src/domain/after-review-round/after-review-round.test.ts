@@ -84,7 +84,7 @@ test.each<[string, AgentCallOutcome<LensResult>, string]>([
   [
     "ended out of step",
     { kind: "out-of-step", reason: "its run brought 1 commit to the story" },
-    "the security lens left the story out of step: its run brought 1 commit to the story",
+    "the security lens left its branch out of step: its run brought 1 commit to the story",
   ],
   [
     "has no result after its result retries",

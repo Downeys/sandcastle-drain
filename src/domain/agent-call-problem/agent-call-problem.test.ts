@@ -24,8 +24,11 @@ test.each<[string, AgentCallOutcome<null>, string]>([
   ],
   [
     "left the host out of step",
-    { kind: "out-of-step", reason: "the story branch is gone from the host" },
-    "the fixer's work isn't all on the host: the story branch is gone from the host",
+    {
+      kind: "out-of-step",
+      reason: "the sandbox's branch is gone from the host",
+    },
+    "the fixer's work isn't all on the host: the sandbox's branch is gone from the host",
   ],
 ])(
   "a fixer's agent call that %s is a problem, in the implementer's words for the fixer",
@@ -49,8 +52,11 @@ test.each<[string, AgentCallOutcome<null>, string]>([
   ],
   [
     "left the host out of step",
-    { kind: "out-of-step", reason: "the story branch is gone from the host" },
-    "the polisher's work isn't all on the host: the story branch is gone from the host",
+    {
+      kind: "out-of-step",
+      reason: "the sandbox's branch is gone from the host",
+    },
+    "the polisher's work isn't all on the host: the sandbox's branch is gone from the host",
   ],
 ])(
   "a polisher's agent call that %s is a problem, in the implementer's words for the polisher",
@@ -71,9 +77,9 @@ test.each<[string, AgentCallOutcome<null>, string]>([
     "the security lens's agent call ended early (budget_exhausted): it reached its maxBudgetUsd limit",
   ],
   [
-    "left the story out of step",
+    "left its branch out of step",
     { kind: "out-of-step", reason: "its run brought 1 commit to the story" },
-    "the security lens left the story out of step: its run brought 1 commit to the story",
+    "the security lens left its branch out of step: its run brought 1 commit to the story",
   ],
 ])(
   "a lens's agent call that %s is a problem, named for the lens",

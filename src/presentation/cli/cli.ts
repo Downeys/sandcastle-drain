@@ -100,7 +100,10 @@ export async function runCli(
   return exitCode;
 }
 
-/** An event as lines of progress, each about one story starting with its id. */
+/**
+ * An event as lines of progress, each about one story starting with its id,
+ * or about the feature review starting with `feature review`.
+ */
 function eventText(event: DrainFeatureEvent): string {
   switch (event.kind) {
     case "drain-started": {
@@ -118,23 +121,25 @@ function eventText(event: DrainFeatureEvent): string {
       ]);
     }
     case "story-skipped":
-      return lines([`${event.story.id}: skipped: ${skipText(event.reason)}`]);
+      return lines([
+        `${whose(event.story)}: skipped: ${skipText(event.reason)}`,
+      ]);
     case "story-run-started":
-      return lines([`${event.story.id}: started on ${event.storyBranch}`]);
+      return lines([`${whose(event.story)}: started on ${event.storyBranch}`]);
     case "earlier-attempt-kept":
       return lines([
-        `${event.story.id}: kept its earlier story branch as ${event.keptAs}`,
+        `${whose(event.story)}: kept its earlier story branch as ${event.keptAs}`,
       ]);
     case "setup-ended": {
       const { outcome, durationMs } = event.run;
       return lines([
-        `${event.story.id}: setup ${runText(outcome)}, ${durationText(durationMs)}`,
+        `${whose(event.story)}: setup ${runText(outcome)}, ${durationText(durationMs)}`,
       ]);
     }
     case "check-run-ended": {
       const { tier, check, outcome, durationMs } = event.run;
       return lines([
-        `${event.story.id}: ${tier} check ${check.name} ${runText(outcome)}, ${durationText(durationMs)}`,
+        `${whose(event.story)}: ${tier} check ${check.name} ${runText(outcome)}, ${durationText(durationMs)}`,
       ]);
     }
     case "step-started": {
@@ -144,16 +149,16 @@ function eventText(event: DrainFeatureEvent): string {
           ? ""
           : `, run ${event.run.number} of ${event.run.of}`;
       return lines([
-        `${event.story.id}: ${stepText(event.step)} started (${model}, effort ${effort})${run}`,
+        `${whose(event.story)}: ${stepText(event.step)} started (${model}, effort ${effort})${run}`,
       ]);
     }
     case "result-retry-started":
       return lines([
-        `${event.story.id}: ${stepText(event.step)} returned no valid result, retry ${event.retry} of ${event.retries}`,
+        `${whose(event.story)}: ${stepText(event.step)} returned no valid result, retry ${event.retry} of ${event.retries}`,
       ]);
     case "agent-call-ended":
       return lines([
-        `${event.story.id}: ${stepText(event.step)}'s agent call: ${tookText(event.call)}`,
+        `${whose(event.story)}: ${stepText(event.step)}'s agent call: ${tookText(event.call)}`,
       ]);
     case "ledger-not-written": {
       const { about } = event;
@@ -162,28 +167,28 @@ function eventText(event: DrainFeatureEvent): string {
           ? `an agent call of the ${stepText(about.step)}`
           : `a run of the check ${about.check}`;
       return lines([
-        `${event.story.id}: ${line} isn't in the ledger: ${oneLine(event.reason)}`,
+        `${whose(event.story)}: ${line} isn't in the ledger: ${oneLine(event.reason)}`,
       ]);
     }
     case "step-ended":
       return lines([
-        `${event.story.id}: ${stepText(event.step)} ${stepEndText(event)}`,
+        `${whose(event.story)}: ${stepText(event.step)} ${stepEndText(event)}`,
       ]);
     case "review-round-started":
       return lines([
-        `${event.story.id}: review round ${event.round}: ${listText(event.lenses)}${notApplicableText(event.notApplicable)}`,
+        `${whose(event.story)}: review round ${event.round}: ${listText(event.lenses)}${notApplicableText(event.notApplicable)}`,
       ]);
     case "review-round-ended": {
       const { polisher, deferred, dropped } = event.triage;
       const { length: reopened } = event.reopened;
       const reopenedText = reopened === 0 ? "" : `, ${reopened} reopened`;
       return lines([
-        `${event.story.id}: review round ${event.round}: ${findingsText(polisher.length)} for the polisher${reopenedText}, ${deferred.length} deferred, ${dropped.length} dropped`,
+        `${whose(event.story)}: review round ${event.round}: ${findingsText(polisher.length)} for the polisher${reopenedText}, ${deferred.length} deferred, ${dropped.length} dropped`,
       ]);
     }
     case "status-not-written":
       return lines([
-        `${event.story.id}: its status wasn't set to ${event.status}: ${oneLine(event.reason)}`,
+        `${whose(event.story)}: its status wasn't set to ${event.status}: ${oneLine(event.reason)}`,
       ]);
     case "story-run-ended": {
       const { story, storyBranch, outcome } = event;
@@ -193,9 +198,48 @@ function eventText(event: DrainFeatureEvent): string {
           : `${story.id}: needs a human: ${oneLine(outcome.reason)} (see ${storyBranch})`,
       ]);
     }
+    case "feature-review-started": {
+      const kept =
+        event.keptAs === undefined
+          ? ""
+          : ` (kept its earlier branch as ${event.keptAs})`;
+      return lines([
+        `${whose(null)}: started on ${event.featureReviewBranch}${kept}`,
+      ]);
+    }
+    case "feature-review-ended":
+      return lines([`${whose(null)}: ${featureReviewEndText(event)}`]);
     default:
       throw new Error(
         `A drain event of an unknown kind: ${JSON.stringify(event satisfies never)}`,
+      );
+  }
+}
+
+/**
+ * Whose an event is, at the start of its line: its story's id, or `feature
+ * review` for the feature review's.
+ */
+function whose(story: { readonly id: string } | null): string {
+  return story?.id ?? "feature review";
+}
+
+/** What the feature review came to, after `feature review: `. */
+function featureReviewEndText({
+  featureReviewBranch,
+  featureBranch,
+  outcome,
+}: Extract<DrainFeatureEvent, { kind: "feature-review-ended" }>): string {
+  switch (outcome.kind) {
+    case "landed":
+      return `landed on ${featureBranch}`;
+    case "nothing-to-land":
+      return "nothing to land";
+    case "needs-human":
+      return `needs a human: ${oneLine(outcome.reason)} (see ${featureReviewBranch})`;
+    default:
+      throw new Error(
+        `A feature review's outcome of an unknown kind: ${JSON.stringify(outcome satisfies never)}`,
       );
   }
 }
@@ -364,7 +408,7 @@ function findingsText(count: number): string {
 function lensCallText(
   call: Extract<StepEnded, { step: Lens }>["call"],
 ): string {
-  if (call.kind === "out-of-step") return "left the story out of step";
+  if (call.kind === "out-of-step") return "left its branch out of step";
   if (call.kind !== "returned") return endText(call);
   const { length } = call.result.findings;
   if (length === 0) return "returned no findings";
@@ -379,8 +423,8 @@ function listText(names: readonly string[]): string {
 }
 
 /**
- * The lenses that don't review a story in a round, and why, after the ones
- * that do.
+ * The lenses that don't review a story in a round, or the feature in the
+ * feature review, and why, after the ones that do.
  */
 function notApplicableText(lenses: readonly NotApplicableLens[]): string {
   if (lenses.length === 0) return "";
@@ -392,6 +436,8 @@ function notApplicableText(lenses: readonly NotApplicableLens[]): string {
         return `${lens} doesn't apply: no changed file matches ui`;
       case "nothing-routed":
         return `${lens} doesn't re-run: none of its findings went to the polisher`;
+      case "not-in-feature-review":
+        return `${lens} isn't part of the feature review`;
       default:
         throw new Error(
           `A lens that doesn't apply for an unknown reason: ${JSON.stringify(because satisfies never)}`,

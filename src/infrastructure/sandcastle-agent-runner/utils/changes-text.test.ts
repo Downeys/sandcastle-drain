@@ -7,7 +7,7 @@ const BASE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const HEAD = "9d1c2e7f5b3a4c6d8e0f1a2b3c4d5e6f7a8b9c0d";
 
 /** The story's changes since it left the feature branch. */
-const SINCE_BASE = { since: "base" } as const;
+const SINCE_BASE = { whose: "story", since: "base" } as const;
 
 const README_DIFF =
   "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n-# Scratch\n+# Ledger\n";
@@ -121,7 +121,7 @@ These diffs didn't fit in this prompt. Read each with its command:
   test("in a re-review, names the commit the previous round reviewed as the base", () => {
     const text = changesText(
       changesOf([textFile("ledger.txt", 1, 0, LEDGER_DIFF)]),
-      { since: "previous-round" },
+      { whose: "story", since: "previous-round" },
     );
 
     expect(text)
@@ -140,9 +140,29 @@ diff --git a/ledger.txt b/ledger.txt
   });
 
   test("in a re-review, says when the story changed no files since the previous round", () => {
-    expect(changesText(changesOf([]), { since: "previous-round" })).toBe(
+    expect(
+      changesText(changesOf([]), { whose: "story", since: "previous-round" }),
+    ).toBe(
       `The story changed no files since the previous review round, which reviewed commit \`${BASE}\`.`,
     );
+  });
+
+  test("names the feature for the feature review's changes since their base", () => {
+    const text = changesText(
+      changesOf([textFile("ledger.txt", 1, 0, LEDGER_DIFF)]),
+      { whose: "feature", since: "base" },
+    );
+
+    expect(text.split("\n\n").slice(0, 2)).toEqual([
+      `The feature changed these files since its base commit, ${BASE}:`,
+      "- `ledger.txt`: +1 -0",
+    ]);
+  });
+
+  test("says when the feature changed no files", () => {
+    expect(
+      changesText(changesOf([]), { whose: "feature", since: "base" }),
+    ).toBe(`The feature changed no files since its base commit, ${BASE}.`);
   });
 
   test("says when the story changed no files", () => {

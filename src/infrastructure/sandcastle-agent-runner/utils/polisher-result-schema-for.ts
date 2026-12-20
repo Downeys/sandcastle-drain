@@ -9,7 +9,8 @@ import { POLISHER_RESULT_SCHEMA } from "../constants/polisher-result-schema.ts";
  * the dispositions answer each of these routed findings exactly once
  * (ADR 0005). Each problem is an issue at `dispositions`, so a result that
  * misses a finding fails its schema and gets a result retry. zod checks the
- * coverage only once the result's shape is right.
+ * coverage only once the result's shape is right. A result without a
+ * subject has none.
  */
 export function polisherResultSchemaFor(
   findings: readonly Finding[],
@@ -23,5 +24,8 @@ export function polisherResultSchemaFor(
         input: dispositions,
       });
     }
-  });
+  }).transform(({ dispositions, subject }): PolisherResult => ({
+    dispositions,
+    ...(subject === undefined ? {} : { subject }),
+  }));
 }

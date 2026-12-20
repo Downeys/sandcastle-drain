@@ -25,7 +25,7 @@ const SETTINGS: StepSettings = {
 };
 const STORY_BRANCH = "story/accounting/ledger";
 const REASON =
-  "the implementer's work isn't all on the host: the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox";
+  "the implementer's work isn't all on the host: the sandbox's branch has tree 3f2a1c9 on the host and 8b7e6d5 in the sandbox";
 
 test("says which model and effort a step starts with", async () => {
   const stdout = await stdoutOf([
@@ -112,7 +112,7 @@ test("says when a story's implementer ended out of step with the host, and why t
       call: {
         kind: "out-of-step",
         reason:
-          "the story branch's tree is 3f2a1c9 on the host and 8b7e6d5 in the sandbox",
+          "the sandbox's branch has tree 3f2a1c9 on the host and 8b7e6d5 in the sandbox",
       },
     },
     {
@@ -270,6 +270,70 @@ test("says when an agent call isn't in the ledger, and why", async () => {
 
 /** The fixer's step settings when the config sets none. */
 const FIXER: StepSettings = { ...SETTINGS, effort: "high" };
+
+test("prefixes a feature review's events with `feature review: `", async () => {
+  const stdout = await stdoutOf([
+    { kind: "setup-ended", story: null, run: SETUP_PASSES },
+    { kind: "check-run-ended", story: null, run: FIXED_FAILS },
+    {
+      kind: "step-started",
+      story: null,
+      step: "polisher",
+      settings: SETTINGS,
+    },
+    {
+      kind: "result-retry-started",
+      story: null,
+      step: "polisher",
+      retry: 1,
+      retries: 2,
+      problem: { kind: "missing" },
+    },
+    {
+      kind: "agent-call-ended",
+      story: null,
+      step: "polisher",
+      settings: SETTINGS,
+      call: {
+        outcome: { kind: "failed", reason: "claude-code exited with code 1" },
+        startedAt: "2026-12-14T10:40:00.000Z",
+        durationMs: 2_000,
+        compactions: 0,
+        transcript: "_feature-review/9-polisher.transcript.jsonl",
+      },
+    },
+    {
+      kind: "ledger-not-written",
+      story: null,
+      about: { kind: "agent-call", step: "polisher" },
+      reason: "ENOSPC: no space left on device",
+    },
+    {
+      kind: "step-ended",
+      story: null,
+      step: "polisher",
+      call: { kind: "failed", reason: "claude-code exited with code 1" },
+    },
+    {
+      kind: "review-round-ended",
+      story: null,
+      round: 1,
+      triage: { polisher: [], deferred: [], dropped: [] },
+      reopened: [],
+    },
+  ]);
+
+  expect(stdout.slice(0, 8)).toEqual([
+    "feature review: setup passed, 3.1 s",
+    "feature review: full check fixed failed (exit 1), 0.4 s",
+    "feature review: polisher started (claude-opus-5-5, effort xhigh)",
+    "feature review: polisher returned no valid result, retry 1 of 2",
+    "feature review: polisher's agent call: 2.0 s, tokens unknown",
+    "feature review: an agent call of the polisher isn't in the ledger: ENOSPC: no space left on device",
+    "feature review: polisher failed",
+    "feature review: review round 1: 0 findings for the polisher, 0 deferred, 0 dropped",
+  ]);
+});
 
 /** The full check `fixed`'s run, which took 0.4 s and failed with exit 1. */
 const FIXED_FAILS: Extract<
@@ -459,6 +523,17 @@ test.each<[string, DrainFeatureEvent, string]>([
     "ledger: review round 1: security (ui-ux doesn't apply: ui isn't set)",
   ],
   [
+    "the feature review's round, as it starts, without UI/UX",
+    {
+      kind: "review-round-started",
+      story: null,
+      round: 1,
+      lenses: ["completeness", "conventions", "security"],
+      notApplicable: [{ lens: "ui-ux", because: "not-in-feature-review" }],
+    },
+    "feature review: review round 1: completeness, conventions and security (ui-ux isn't part of the feature review)",
+  ],
+  [
     "a review round, as it starts, with every lens",
     {
       kind: "review-round-started",
@@ -586,14 +661,17 @@ test.each<[string, DrainFeatureEvent, string]>([
     "ledger: security lens returned no findings",
   ],
   [
-    "a lens's step that left the story out of step",
+    "a lens's step that left its branch out of step",
     {
       kind: "step-ended",
       story: LEDGER,
       step: "security",
-      call: { kind: "out-of-step", reason: "it changed the story's clone: x" },
+      call: {
+        kind: "out-of-step",
+        reason: "it changed the sandbox's clone: x",
+      },
     },
-    "ledger: security lens left the story out of step",
+    "ledger: security lens left its branch out of step",
   ],
   [
     "a lens's step that failed",
@@ -814,6 +892,63 @@ test.each<[string, DrainFeatureEvent, string]>([
       call: { kind: "out-of-step", reason: "the story branch is gone" },
     },
     "ledger: polisher ended out of step with the host",
+  ],
+])("says what became of %s", async (_, event, line) => {
+  const stdout = await stdoutOf([event]);
+
+  expect(stdout[0]).toBe(line);
+});
+
+test.each<[string, DrainFeatureEvent, string]>([
+  [
+    "the feature review, as it starts",
+    {
+      kind: "feature-review-started",
+      featureReviewBranch: "feature-review/accounting",
+    },
+    "feature review: started on feature-review/accounting",
+  ],
+  [
+    "the feature review, as it starts, with its earlier branch kept",
+    {
+      kind: "feature-review-started",
+      featureReviewBranch: "feature-review/accounting",
+      keptAs: "feature-review/accounting-attempt-1",
+    },
+    "feature review: started on feature-review/accounting (kept its earlier branch as feature-review/accounting-attempt-1)",
+  ],
+  [
+    "the feature review, whose polish landed",
+    {
+      kind: "feature-review-ended",
+      featureReviewBranch: "feature-review/accounting",
+      featureBranch: "feature/accounting",
+      outcome: { kind: "landed" },
+    },
+    "feature review: landed on feature/accounting",
+  ],
+  [
+    "the feature review, with nothing to land",
+    {
+      kind: "feature-review-ended",
+      featureReviewBranch: "feature-review/accounting",
+      featureBranch: "feature/accounting",
+      outcome: { kind: "nothing-to-land" },
+    },
+    "feature review: nothing to land",
+  ],
+  [
+    "the feature review, which needs a human",
+    {
+      kind: "feature-review-ended",
+      featureReviewBranch: "feature-review/accounting",
+      featureBranch: "feature/accounting",
+      outcome: {
+        kind: "needs-human",
+        reason: "the full checks failed:\n  tests (exit 1)",
+      },
+    },
+    "feature review: needs a human: the full checks failed: tests (exit 1) (see feature-review/accounting)",
   ],
 ])("says what became of %s", async (_, event, line) => {
   const stdout = await stdoutOf([event]);

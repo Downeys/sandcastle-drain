@@ -1,0 +1,1 @@
+Check the feature's changes against the feature's description. Report everything the description asks for that the changes leave out or do only in part (category `acceptance gap`), and behaviour it asks for that no test covers (`test gap`). Quote the description as the evidence, with `feature description` as its source.
