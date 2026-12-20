@@ -1,16 +1,16 @@
-import { agentCallProblem } from "../../../domain/agents/agent-call-outcome/agent-call-problem.ts";
-import { afterFullChecks } from "../../../domain/checks/after-full-checks/after-full-checks.ts";
-import { FIXER_RUNS } from "../../../domain/checks/after-full-checks/constants/fixer-runs.ts";
-import type { Check } from "../../../domain/checks/check/check.ts";
-import type { CheckRun } from "../../../domain/checks/check-run/check-run.ts";
-import type { FailureFingerprint } from "../../../domain/checks/failure-fingerprint/failure-fingerprint.ts";
-import { failureFingerprintOf } from "../../../domain/checks/failure-fingerprint/failure-fingerprint-of.ts";
-import type { StepSettings } from "../../../domain/agents/step-settings/step-settings.ts";
-import type { StoryOrFeature } from "../../contracts/agent-runner/types/story-or-feature.ts";
-import type { StorySandbox } from "../../contracts/agent-runner/types/story-sandbox.ts";
-import type { DrainFeatureEvent } from "../types/drain-feature-event.ts";
-import type { StoryRunState } from "../types/story-run-state.ts";
-import { headingOf } from "./heading-of.ts";
+import { agentCallProblem } from "../../domain/agents/agent-call-outcome/agent-call-problem.ts";
+import { afterFullChecks } from "../../domain/checks/after-full-checks/after-full-checks.ts";
+import { FIXER_RUNS } from "../../domain/checks/after-full-checks/constants/fixer-runs.ts";
+import type { Check } from "../../domain/checks/check/check.ts";
+import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
+import type { FailureFingerprint } from "../../domain/checks/failure-fingerprint/failure-fingerprint.ts";
+import { failureFingerprintOf } from "../../domain/checks/failure-fingerprint/failure-fingerprint-of.ts";
+import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
+import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
+import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
+import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
+import type { StoryRunState } from "../story-run-state/story-run-state.ts";
+import { headingOf } from "../utils/heading-of.ts";
 
 /**
  * The fix loop (GLOSSARY.md, ADR 0004): runs every full check, in order, in

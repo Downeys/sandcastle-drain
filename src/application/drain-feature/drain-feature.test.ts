@@ -28,7 +28,7 @@ import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
 import { FakeLedger } from "../contracts/ledger/fakes/fake-ledger.ts";
 import { FakeStoryRunRepository } from "../contracts/story-run-repository/fakes/fake-story-run-repository.ts";
 import { FakeTracker } from "../contracts/tracker/fakes/fake-tracker.ts";
-import { FEATURE_REVIEW_SANDBOX } from "./constants/feature-review-sandbox.ts";
+import { FEATURE_REVIEW_SANDBOX } from "../feature-review/constants/feature-review-sandbox.ts";
 import { drainFeature } from "./drain-feature.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 

@@ -1,7 +1,7 @@
 import type { SkipReason } from "../../../domain/drains/drain-event/types/skip-reason.ts";
 import type { StoryRunOutcome } from "../../../domain/drains/story-run-outcome/story-run-outcome.ts";
 import type { Problem } from "../../types/problem.ts";
-import type { FeatureReviewResult } from "./feature-review-result.ts";
+import type { FeatureReviewResult } from "../../feature-review/types/feature-review-result.ts";
 
 type FeatureHeading = { readonly slug: string; readonly title: string };
 

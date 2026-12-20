@@ -34,17 +34,17 @@ import type { StatusWrite } from "../contracts/tracker/types/status-write.ts";
 import type { Problem } from "../types/problem.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
-import { RESULT_RETRIES } from "./constants/result-retries.ts";
-import type { StoryRunState } from "./types/story-run-state.ts";
-import { featureReview } from "./utils/feature-review.ts";
-import { fixLoop } from "./utils/fix-loop.ts";
-import { keepEarlierAttempt } from "./utils/keep-earlier-attempt.ts";
-import { ledgerSubscriber } from "./utils/ledger-subscriber.ts";
-import { pathsOf } from "./utils/paths-of.ts";
-import { polish } from "./utils/polish.ts";
-import { reviewRound } from "./utils/review-round.ts";
-import { setupFailure } from "./utils/setup-failure.ts";
-import { withResultRetries } from "./utils/with-result-retries.ts";
+import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
+import type { StoryRunState } from "../story-run-state/story-run-state.ts";
+import { featureReview } from "../feature-review/feature-review.ts";
+import { fixLoop } from "../fix-loop/fix-loop.ts";
+import { keepEarlierAttempt } from "../keep-earlier-attempt/keep-earlier-attempt.ts";
+import { ledgerSubscriber } from "../ledger-subscriber/ledger-subscriber.ts";
+import { pathsOf } from "../../domain/review/changes/paths-of.ts";
+import { polish } from "../polish/polish.ts";
+import { reviewRound } from "../review-round/review-round.ts";
+import { setupFailure } from "../../domain/checks/setup-run/setup-failure.ts";
+import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
 
 /**
  * Drains a feature (GLOSSARY.md): checks the config and the feature, cuts the

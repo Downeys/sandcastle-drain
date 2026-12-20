@@ -7,7 +7,7 @@ import { claudeCode, createSandbox } from "@ai-hero/sandcastle";
 import { describe, expect, onTestFinished, test } from "vitest";
 import * as z from "zod";
 import type { AgentRunner } from "../../../src/application/contracts/agent-runner/agent-runner.ts";
-import { FEATURE_REVIEW_SANDBOX } from "../../../src/application/drain-feature/constants/feature-review-sandbox.ts";
+import { FEATURE_REVIEW_SANDBOX } from "../../../src/application/feature-review/constants/feature-review-sandbox.ts";
 import { FakeAgentRunner } from "../../../src/application/contracts/agent-runner/fakes/fake-agent-runner.ts";
 import type { FixerInput } from "../../../src/application/contracts/agent-runner/types/fixer-input.ts";
 import type { ImplementerInput } from "../../../src/application/contracts/agent-runner/types/implementer-input.ts";
