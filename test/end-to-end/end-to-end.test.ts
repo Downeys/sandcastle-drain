@@ -572,6 +572,14 @@ test(
       exitCode: 0,
       stderr: "",
     });
+    // The drain's folder is named for the time it started.
+    const runs = path.join(repo.path, ".sandcastle-drain", "runs");
+    const drains = (await readdir(runs)).filter(
+      (name) => name !== "story-runs",
+    );
+    expect(drains).toEqual([
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
+    ]);
     // The lenses' agent calls end in any order.
     expect(sortedRuns(drainLines(run.stdout), / lens's agent call: /u)).toEqual(
       [
@@ -642,6 +650,7 @@ test(
         "feature review: full check fixed passed, <time>",
         "feature review: landed on feature/accounting",
         "Accounting: 1 drained, 1 needs a human, 1 skipped, on feature/accounting",
+        `Drain summary: ${summaryPath(drains[0])}`,
       ],
     );
     // The drained story landed on the feature branch as one squash commit on
@@ -935,15 +944,7 @@ test(
     });
 
     // The story run's logs hold what the implementer left uncommitted, in
-    // the drain's folder, named for the time it started. Beside it is the
-    // story runs' state.
-    const runs = path.join(repo.path, ".sandcastle-drain", "runs");
-    const drains = (await readdir(runs)).filter(
-      (name) => name !== "story-runs",
-    );
-    expect(drains).toEqual([
-      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
-    ]);
+    // the drain's folder. Beside it is the story runs' state.
     const leftovers = await readFile(
       path.join(
         runs,
@@ -1233,6 +1234,110 @@ test(
       ),
     ).toBe("");
 
+    // The drain summary, beside the ledger, says what became of each story
+    // and of the feature review, lists the findings they left for a person,
+    // and links each agent call's transcript in the drain's folder.
+    const summary = await drainFile("summary.md");
+    expect(sectionOf(summary, "Stories")).toEqual([
+      "| Story | Title | Outcome |",
+      "| --- | --- | --- |",
+      "| `ledger` | Record every agent call | drained |",
+      "| `report` | Sum up a drain | needs a human: the implementer asks: Which currency should totals use? (see `story/accounting/report`) |",
+      "| `total` | Total each story's tokens | skipped: it depends on report, which needs a human |",
+      "",
+      "Feature review: landed on `feature/accounting`.",
+    ]);
+    // The story's deferred findings, and the one its polisher declined,
+    // which its lens reported unresolved in round 2, then the feature
+    // review's.
+    expect(sectionOf(summary, "Left for a person")).toEqual([
+      "### ledger: Record every agent call",
+      "",
+      "- Deferred `completeness-1`, design, in `README.md:1`: The README doesn't say where the ledger is.",
+      "",
+      "  Quoted from code:",
+      "",
+      "  ```",
+      "  # Scratch repo",
+      "  ```",
+      "",
+      "  Suggested fix: Name ledger.txt in the README.",
+      "",
+      "- Deferred `conventions-1`, performance, in `totals.csv`: totals.csv is written whole for each story.",
+      "",
+      "  Quoted from code:",
+      "",
+      "  ```",
+      "  ledger,120",
+      "  ```",
+      "",
+      "  Suggested fix: Append a row instead.",
+      "",
+      "- Deferred `security-1`, accessibility, in `ledger.txt`: The ledger has no header row for a screen reader.",
+      "",
+      "  Quoted from code:",
+      "",
+      "  ```",
+      "  one line per agent call",
+      "  ```",
+      "",
+      "- Declined `conventions-3`, convention, in `ledger.txt:1`: ledger.txt's line has no full stop, as the repo's lines do.",
+      "",
+      "  The polisher's reason: The line's text is the story's own, so a full stop would change it.",
+      "",
+      "  Quoted from code:",
+      "",
+      "  ```",
+      "  one line per agent call",
+      "  ```",
+      "",
+      "  Suggested fix: End the line with a full stop.",
+      "",
+      "### Feature review",
+      "",
+      "- Deferred `conventions-1`, design, in `README.md:1`: The README doesn't say how drain keeps count.",
+      "",
+      "  Quoted from code:",
+      "",
+      "  ```",
+      "  # Scratch repo",
+      "  ```",
+      "",
+      "  Suggested fix: Say in the README where the ledger is.",
+      "",
+      "- Declined `security-1`, convention, in `totals.csv:1`: totals.csv's header names no unit.",
+      "",
+      "  The polisher's reason: The header is the story's own, so it stays as it is.",
+      "",
+      "  Quoted from code:",
+      "",
+      "  ```",
+      "  story,tokens",
+      "  ```",
+      "",
+      "  Suggested fix: Name the unit in the header.",
+    ]);
+    const links = Array.from(
+      summary.matchAll(/\]\(<([^>]+)>\)/gu),
+      ([, target]) => target ?? "",
+    );
+    expect(links.toSorted()).toEqual(
+      lines
+        .filter((line) => kindOf(line) === "agent-call")
+        .map((line) => pathOf(line, "transcript"))
+        .toSorted(),
+    );
+    for (const link of links) {
+      expect(await drainFile(link)).toContain('"type":"result"');
+    }
+    // Its times vary, but its tokens add up to the ledger's.
+    const wholeDrain = summary.split("\n");
+    const totalRow =
+      wholeDrain[wholeDrain.indexOf("### The whole drain") + 4] ?? "";
+    expect(Number(totalRow.split("|")[3]?.replaceAll(/\D/gu, ""))).toBe(
+      lines.reduce((sum: number, line) => sum + tokensOf(line), 0),
+    );
+
     // Each story that ran has its story run's state, with its steps and how
     // it ended, in files with LF line ends. The skipped story has none, and
     // nor has the feature review.
@@ -1504,11 +1609,19 @@ test(
       exitCode: 0,
       stderr: "",
     });
+    // It has a drain folder of its own, for its drain summary.
+    const secondDrains = (await readdir(runs)).filter(
+      (name) => name !== "story-runs" && !drains.includes(name),
+    );
+    expect(secondDrains).toEqual([
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
+    ]);
     expect(drainLines(again.stdout)).toEqual([
       "Accounting: 1 ready story, in drain order, on feature/accounting",
       "  total  Total each story's tokens",
       "total: skipped: it depends on report, which needs a human",
       "Accounting: 0 drained, 1 skipped, on feature/accounting",
+      `Drain summary: ${summaryPath(secondDrains[0])}`,
     ]);
     expect(await repo.git("rev-parse", "feature/accounting")).toBe(featureTip);
     expect(
@@ -1521,6 +1634,22 @@ test(
     // no story run.
     expect(await ledgerLines(runs)).toEqual(lines);
     expect(await storyRunFiles(runs)).toEqual(states);
+    // Its drain folder holds only its drain summary, which says that the
+    // total was skipped and the feature review didn't run.
+    const secondFolder = path.join(runs, secondDrains[0] ?? "");
+    expect(await readdir(secondFolder)).toEqual(["summary.md"]);
+    expect(
+      sectionOf(
+        await readFile(path.join(secondFolder, "summary.md"), "utf8"),
+        "Stories",
+      ),
+    ).toEqual([
+      "| Story | Title | Outcome |",
+      "| --- | --- | --- |",
+      "| `total` | Total each story's tokens | skipped: it depends on report, which needs a human |",
+      "",
+      "Feature review: didn't run, since no story drained.",
+    ]);
   },
   DRAIN_TIMEOUT,
 );
@@ -1635,11 +1764,17 @@ test.each([
       exitCode: 0,
       stderr: "",
     });
+    // Its only folder in the runs folder is the drain's, since it started no
+    // story run.
+    const drains = await readdir(
+      path.join(repo.path, ".sandcastle-drain", "runs"),
+    );
     expect(drainLines(run.stdout)).toEqual([
       `Accounting: 1 ready story, in drain order, on feature/accounting, ${says}`,
       "  ledger  Record every agent call",
       "ledger: skipped: it depends on budget, which needs a human",
       "Accounting: 0 drained, 1 skipped, on feature/accounting",
+      `Drain summary: ${summaryPath(drains[0])}`,
     ]);
     expect(
       await repo.git("log", "-1", "--format=%s", "feature/accounting"),
@@ -1652,6 +1787,10 @@ test.each([
         "feature/accounting",
       ),
     ).toBe("");
+    // It opened no sandbox and saved no story run, but its drain summary
+    // still leaves the repo's status clean.
+    expect(await excluded(repo)).toContain(".sandcastle-drain/runs/");
+    expect(await repo.git("status", "--porcelain")).toBe("");
   },
   DRAIN_TIMEOUT,
 );
@@ -1729,6 +1868,11 @@ test(
     });
     expect(await repo.git("rev-parse", "feature/accounting")).toBe(feature);
     expect(await repo.git("branch", "--list", "story/*")).toBe("");
+    // A drain that ends before any story writes no drain summary.
+    const written = await readdir(path.join(repo.path, ".sandcastle-drain"), {
+      recursive: true,
+    }).catch(() => []);
+    expect(written.filter((name) => name.endsWith("summary.md"))).toEqual([]);
   },
   DRAIN_TIMEOUT,
 );
@@ -1773,6 +1917,14 @@ function sortedRuns(lines: readonly string[], pattern: RegExp): string[] {
   return [...sorted, ...run.toSorted()];
 }
 
+/**
+ * Where a drain's summary is, as drain names it: from the repo's root, with
+ * the host's separators.
+ */
+function summaryPath(drain: string | undefined): string {
+  return path.join(".sandcastle-drain", "runs", drain ?? "", "summary.md");
+}
+
 /** The lines of every drain's ledger in the runs folder, oldest drain first. */
 async function ledgerLines(runs: string): Promise<unknown[]> {
   const lines: unknown[] = [];
@@ -1814,6 +1966,41 @@ async function storyRunFiles(runs: string): Promise<Record<string, string>> {
         await readFile(path.join(folder, ...file.split("/")), "utf8"),
       ]),
     ),
+  );
+}
+
+/**
+ * The lines of a drain summary's section, from the line after its
+ * `## <heading>` and the blank one after that, to the one before the next
+ * section's blank line.
+ */
+function sectionOf(markdown: string, heading: string): string[] {
+  const all = markdown.split("\n");
+  const start = all.indexOf(`## ${heading}`);
+  if (start === -1) throw new Error(`The summary has no section ${heading}.`);
+  const next = all.findIndex(
+    (line, index) => index > start && line.startsWith("## "),
+  );
+  return all.slice(start + 2, next === -1 ? -1 : next - 1);
+}
+
+/** A ledger line's kind: `agent-call` or `check-run`. */
+function kindOf(line: unknown): unknown {
+  return typeof line === "object" && line !== null
+    ? Reflect.get(line, "kind")
+    : undefined;
+}
+
+/** An agent call's tokens in a ledger line, every kind added up, or 0. */
+function tokensOf(line: unknown): number {
+  const tokens: unknown =
+    typeof line === "object" && line !== null
+      ? Reflect.get(line, "tokens")
+      : undefined;
+  if (typeof tokens !== "object" || tokens === null) return 0;
+  return ["input", "output", "cacheRead", "cacheWrite"].reduce(
+    (sum, kind) => sum + Number(Reflect.get(tokens, kind)),
+    0,
   );
 }
 

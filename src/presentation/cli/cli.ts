@@ -73,8 +73,10 @@ export async function runCli(
           exitCode = 1;
           return;
         case "finished":
-          // A drain that ran exits 0, whatever became of its stories.
+          // A drain that ran exits 0, whatever became of its stories. Its
+          // last lines name the feature branch and the drain summary.
           stdout.write(finishedText(result));
+          stdout.write(lines([`Drain summary: ${result.drainSummary}`]));
           return;
         case "conflict":
           stderr.write(conflictText(feature, result));

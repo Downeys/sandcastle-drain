@@ -19,7 +19,9 @@ type DrainFields = {
  * each agent call and each check run (ADR 0008). It hears each event without
  * holding the drain up: a write runs on its own, and a write that fails, or
  * throws, becomes a `ledger-not-written` event for `onEvent`. `settled` waits
- * for every write still running.
+ * for every write still running. `lines` gives every line it made, in order,
+ * whether or not the ledger wrote it, since each is a real agent call's or
+ * check run's.
  */
 export function ledgerSubscriber(
   ledger: Ledger,
@@ -28,13 +30,16 @@ export function ledgerSubscriber(
 ): {
   readonly hear: (event: DrainFeatureEvent) => void;
   readonly settled: () => Promise<void>;
+  readonly lines: () => readonly LedgerLine[];
 } {
   const writes = new Set<Promise<void>>();
+  const made: LedgerLine[] = [];
   return {
     hear: (event) => {
       const recorded = recordedOf(event, drain);
       if (recorded === undefined) return;
       const { story, line, about } = recorded;
+      made.push(line);
       const write = ledger
         .record(line)
         .then(
@@ -54,6 +59,7 @@ export function ledgerSubscriber(
     settled: async () => {
       await Promise.all(writes);
     },
+    lines: () => [...made],
   };
 }
 

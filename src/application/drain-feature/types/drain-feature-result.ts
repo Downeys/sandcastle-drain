@@ -38,6 +38,11 @@ export type DrainFeatureResult =
        * drained a story, with a lens that applies.
        */
       readonly featureReview?: FeatureReviewResult;
+      /**
+       * Where a person finds the drain's drain summary (GLOSSARY.md), from
+       * the target repo's root.
+       */
+      readonly drainSummary: string;
     }
   | {
       /** Merging the base branch into the feature branch conflicts. */

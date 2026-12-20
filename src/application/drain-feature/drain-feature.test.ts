@@ -22,6 +22,8 @@ import type { StoryStatus } from "../../domain/story/types/story-status.ts";
 import type { Step } from "../../domain/types/step.ts";
 import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
 import { FakeConfigSource } from "../contracts/config-source/fakes/fake-config-source.ts";
+import type { DrainSummaryWriter } from "../contracts/drain-summary-writer/drain-summary-writer.ts";
+import { FakeDrainSummaryWriter } from "../contracts/drain-summary-writer/fakes/fake-drain-summary-writer.ts";
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
 import { FakeLedger } from "../contracts/ledger/fakes/fake-ledger.ts";
 import { FakeStoryRunRepository } from "../contracts/story-run-repository/fakes/fake-story-run-repository.ts";
@@ -595,6 +597,7 @@ test("drains a story whose implementer is done, and carries on past one that nee
     ],
     skipped: [],
     featureReview: quietFeatureReview().result,
+    drainSummary: ".sandcastle-drain/runs/2026-12-14T103205Z/summary.md",
   });
 });
 
@@ -735,6 +738,7 @@ test("skips every ready story already waiting when the drain starts, and still f
     featureBranch: "feature/accounting",
     storyRuns: [],
     skipped: [{ story: { id: "total", title: "Story total" }, reason }],
+    drainSummary: ".sandcastle-drain/runs/2026-12-14T103205Z/summary.md",
   });
   expect(agentRunner.calls).toEqual([]);
   expect(tracker.statusOf(total.source)).toBe("ready");
@@ -4186,6 +4190,7 @@ test("lands nothing when the feature review's triage routes nothing, and keeps i
       deferred: [],
       declined: [],
     },
+    drainSummary: ".sandcastle-drain/runs/2026-12-14T103205Z/summary.md",
   });
 });
 
@@ -4838,6 +4843,269 @@ test("records the feature review's agent calls and check runs in the ledger with
   ]);
 });
 
+test("writes a drain summary as the drain ends: each story it considered, in drain order, with its outcome and the findings it left for a person, the feature review's, and the time and tokens of each and of the whole drain", async () => {
+  const git = new FakeGit();
+  const summaries = new FakeDrainSummaryWriter();
+  // README.md is no file the story or the feature changed.
+  const design = finding("completeness", 1, "design", { file: "README.md" });
+  const naming = finding("conventions", 1, "convention");
+  const agentRunner = runnerFor({
+    ledger: {
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: { completeness: [found(design)], conventions: [found(naming)] },
+      polisher: [polished([declinedIt(naming)], 0)],
+    },
+    report: opens(asks("Which currency should totals use?")),
+    [FEATURE_REVIEW_SANDBOX]: {
+      kind: "opens",
+      lenses: { completeness: [found(design)], security: [found(DEFECT)] },
+      polisher: [polished([declinedIt(DEFECT)], 0)],
+    },
+  });
+
+  await drain({
+    tracker: new FakeTracker([
+      feature([
+        story(1, "ledger", "ready"),
+        story(2, "report", "ready"),
+        story(3, "total", "ready", ["report"]),
+      ]),
+    ]),
+    git,
+    agentRunner,
+    summaries,
+  });
+
+  // Each fake agent call takes 1 s and 370 tokens, at $0.01, and each check
+  // run takes 1 s.
+  expect(summaries.written).toMatchObject([
+    {
+      drain: "2026-12-14T103205Z",
+      feature: { slug: "accounting", title: "Accounting" },
+      featureBranch: "feature/accounting",
+      stories: [
+        {
+          kind: "ran",
+          story: { id: "ledger", title: "Story ledger" },
+          storyBranch: "story/accounting/ledger",
+          outcome: { kind: "drained", summary: "Recorded every agent call." },
+          left: {
+            deferred: [design],
+            declined: [
+              { finding: naming, reason: "conventions-1 would add scope." },
+            ],
+          },
+          // The implementer, three lenses, the polisher, and in round 2,
+          // which reviews the polisher's commit, conventions and security,
+          // with the full checks after the implementer and after the polish.
+          total: {
+            durationMs: 9_000,
+            agentCalls: 7,
+            checkRuns: 2,
+            tokens: 2_590,
+            costUsd: costNear(0.07),
+            unknownTokens: 0,
+            unknownCost: 0,
+          },
+        },
+        {
+          kind: "ran",
+          story: { id: "report", title: "Story report" },
+          storyBranch: "story/accounting/report",
+          outcome: {
+            kind: "needs-human",
+            reason: "the implementer asks: Which currency should totals use?",
+          },
+          left: { deferred: [], declined: [] },
+          total: {
+            durationMs: 1_000,
+            agentCalls: 1,
+            checkRuns: 0,
+            tokens: 370,
+            costUsd: costNear(0.01),
+          },
+        },
+        {
+          kind: "skipped",
+          story: { id: "total", title: "Story total" },
+          reason: {
+            kind: "waiting",
+            on: [
+              {
+                story: { id: "report", title: "Story report" },
+                status: "needs-human",
+              },
+            ],
+          },
+        },
+      ],
+      featureReview: {
+        kind: "ran",
+        featureReviewBranch: "feature-review/accounting",
+        outcome: { kind: "nothing-to-land" },
+        left: {
+          deferred: [design],
+          declined: [
+            { finding: DEFECT, reason: "security-1 would add scope." },
+          ],
+        },
+        // Three lenses and the polisher, and the full checks after it.
+        total: {
+          durationMs: 5_000,
+          agentCalls: 4,
+          checkRuns: 1,
+          tokens: 1_480,
+          costUsd: costNear(0.04),
+        },
+      },
+      total: {
+        durationMs: 15_000,
+        agentCalls: 12,
+        checkRuns: 3,
+        tokens: 4_440,
+        costUsd: costNear(0.12),
+      },
+    },
+  ]);
+});
+
+test("gives back in its result where a person finds the drain summary", async () => {
+  const result = await drain({ agentRunner: ledgerDrains() });
+
+  expect(result).toMatchObject({
+    kind: "finished",
+    drainSummary: ".sandcastle-drain/runs/2026-12-14T103205Z/summary.md",
+  });
+});
+
+test("leaves out of the drain summary a finding the polisher declined once its lens reports it resolved in the next review round, though its story run keeps it declined", async () => {
+  const git = new FakeGit();
+  const storyRuns = new FakeStoryRunRepository();
+  const summaries = new FakeDrainSummaryWriter();
+  const naming = finding("conventions", 1, "convention");
+  const agentRunner = runnerFor({
+    ledger: {
+      // The polisher commits, so round 2 reviews what it changed.
+      ...opens(done("Recorded every agent call."), commitsEach(git)),
+      lenses: { conventions: [found(naming), resolved("conventions-1")] },
+      polisher: [polished([declinedIt(naming)])],
+    },
+  });
+
+  await drain({ git, agentRunner, storyRuns, summaries });
+
+  expect(
+    storyRuns.saves
+      .at(-1)
+      ?.steps.flatMap((step) =>
+        step.step === "polisher" ? step.declined : [],
+      ),
+  ).toEqual([{ finding: naming, reason: "conventions-1 would add scope." }]);
+  expect(summaries.written[0]?.stories).toMatchObject([
+    { story: { id: "ledger" }, left: { deferred: [], declined: [] } },
+  ]);
+});
+
+test("counts in the drain summary every agent call and check run, though the ledger couldn't write their lines", async () => {
+  const ledger = new FakeLedger({ unwritable: "the disk is full" });
+  const summaries = new FakeDrainSummaryWriter();
+
+  await drain({ agentRunner: ledgerDrains(), ledger, summaries });
+
+  expect(ledger.lines).toEqual([]);
+  // The implementer, the full check `tests`, and three lenses for the story
+  // and for the feature review.
+  expect(summaries.written[0]?.total).toMatchObject({
+    agentCalls: 7,
+    checkRuns: 1,
+  });
+});
+
+test.each<{
+  when: string;
+  deps: () => Partial<Parameters<typeof drainFeature>[1]>;
+}>([
+  {
+    when: "no story is ready",
+    deps: () => ({
+      tracker: new FakeTracker([feature([story(1, "ledger", "drained")])]),
+      agentRunner: ledgerDrains(),
+    }),
+  },
+  {
+    when: "the config can't be read",
+    deps: () => ({
+      config: new FakeConfigSource({
+        kind: "unreadable",
+        problems: [CONFIG_PROBLEM],
+      }),
+      agentRunner: ledgerDrains(),
+    }),
+  },
+  { when: "drain has no sandbox", deps: () => ({ agentRunner: undefined }) },
+  {
+    when: "main conflicts with the feature branch",
+    deps: () => {
+      const git = new FakeGit();
+      git.commit("feature/accounting", { "ledger.txt": "Ours.\n" });
+      git.commit("main", { "ledger.txt": "Theirs.\n" });
+      return { git, agentRunner: ledgerDrains() };
+    },
+  },
+])(
+  "writes no drain summary when the drain ends before any story: $when",
+  async ({ deps }) => {
+    const summaries = new FakeDrainSummaryWriter();
+
+    const result = await drain({ ...deps(), summaries });
+
+    expect(result.kind).not.toBe("finished");
+    expect(summaries.written).toEqual([]);
+  },
+);
+
+test("writes no drain summary when the drain stops partway", async () => {
+  const summaries = new FakeDrainSummaryWriter();
+
+  const drained = drain({
+    agentRunner: ledgerDrains(),
+    storyRuns: new FakeStoryRunRepository({
+      rejects: new Error("the disk is full"),
+      from: 2,
+    }),
+    summaries,
+  });
+
+  await expect(drained).rejects.toThrow("the disk is full");
+  expect(summaries.written).toEqual([]);
+});
+
+test("stops with the error of a drain summary it can't write, once the ledger's writes have all ended", async () => {
+  const ledger = new FakeLedger({ held: true });
+  let pendingAtWrite: number | undefined;
+  const summaries: DrainSummaryWriter = {
+    write: async () => {
+      pendingAtWrite = ledger.pending;
+      throw new Error("can't write the drain summary: the disk is full");
+    },
+  };
+
+  const drained = drain({ agentRunner: ledgerDrains(), ledger, summaries });
+  // Every other fake answers at once, so by now only the ledger holds the
+  // drain up.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const writtenWhileHeld = pendingAtWrite !== undefined;
+  ledger.release();
+
+  await expect(drained).rejects.toThrow(
+    "can't write the drain summary: the disk is full",
+  );
+  expect({ writtenWhileHeld, pendingAtWrite }).toEqual({
+    writtenWhileHeld: false,
+    pendingAtWrite: 0,
+  });
+});
+
 /**
  * A fake agent runner that replays this script, by sandbox id, with a quiet
  * feature review unless the script gives its own: its sandbox opens, and its
@@ -5167,6 +5435,23 @@ function unresolved(id: string): AgentCallOutcome<LensResult> {
   };
 }
 
+/**
+ * A lens's agent call in a re-review that found nothing new, and reported
+ * its earlier finding with this id resolved.
+ */
+function resolved(id: string): AgentCallOutcome<LensResult> {
+  return {
+    kind: "returned",
+    result: { findings: [], previous: [{ id, resolved: true }] },
+    commits: 0,
+  };
+}
+
+/** A cost in US dollars, as near this one as adding cents in floats gets. */
+function costNear(usd: number): unknown {
+  return expect.closeTo(usd, 5);
+}
+
 /** The polisher's agent call that answered so, with this many commits. */
 function polished(
   dispositions: readonly Disposition[],
@@ -5321,6 +5606,7 @@ function drain(
       drain: "2026-12-14T103205Z",
       ledger: new FakeLedger(),
       storyRuns: new FakeStoryRunRepository(),
+      summaries: new FakeDrainSummaryWriter(),
       ...deps,
     },
     onEvent,

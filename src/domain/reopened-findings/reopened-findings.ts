@@ -7,8 +7,9 @@ import type { EarlierFinding } from "../types/earlier-finding.ts";
  * findings: each one the polisher said it fixed that the lens's `previous`
  * reports unresolved. They go to the polisher again, with their ids.
  *
- * A finding the polisher declined stays declined, with a person, whatever
- * the lens says (ADR 0004).
+ * A finding the polisher declined isn't reopened, whatever the lens says
+ * (ADR 0004). It stays with a person, and the drain summary leaves it out
+ * once the lens reports it resolved.
  */
 export function reopenedFindings(
   earlier: readonly EarlierFinding[],
