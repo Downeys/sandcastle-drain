@@ -9,7 +9,6 @@ import { drainSummaryOf } from "../../domain/accounting/drain-summary/drain-summ
 import type { ConsideredStory } from "../../domain/accounting/drain-summary/types/considered-story.ts";
 import type { Feature } from "../../domain/work/feature/feature.ts";
 import { squashCommitFor } from "../../domain/delivery/squash-commit/squash-commit-for.ts";
-import type { StoryRun } from "../../domain/drains/story-run/story-run.ts";
 import type { StoryRunOutcome } from "../../domain/drains/story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../../domain/work/story/types/story-status.ts";
 import { waitingOn } from "../../domain/work/story/waiting-on.ts";
@@ -35,6 +34,7 @@ import type { Problem } from "../types/problem.ts";
 import type { DrainFeatureEvent } from "./types/drain-feature-event.ts";
 import type { DrainFeatureResult } from "./types/drain-feature-result.ts";
 import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
+import { savedAsItGoes } from "../story-run-state/saved-as-it-goes.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { featureReview } from "../feature-review/feature-review.ts";
 import { fixLoop } from "../fix-loop/fix-loop.ts";
@@ -735,24 +735,6 @@ async function fixReviewAndPolish(
     previous = { routed: review.findings, dispositions: polished.dispositions };
     round = next.round;
   }
-}
-
-/** The state of a story run that has started, saved at each change. */
-function savedAsItGoes(
-  storyRuns: StoryRunRepository,
-  started: StoryRun,
-): StoryRunState {
-  let storyRun = started;
-  const save = async (next: StoryRun): Promise<void> => {
-    await storyRuns.save(next);
-    storyRun = next;
-  };
-  return {
-    completed: (step) =>
-      save({ ...storyRun, steps: [...storyRun.steps, step] }),
-    ended: (outcome) => save({ ...storyRun, outcome }),
-    steps: () => storyRun.steps,
-  };
 }
 
 /** Why the tracker didn't write a status, after the status drain meant. */
