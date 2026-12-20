@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { PolisherResult } from "../../domain/agents/polisher-result/polisher-result.ts";
 import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
+import type { Check } from "../../domain/checks/check/check.ts";
 import type { Finding } from "../../domain/review/finding/finding.ts";
 import type { Config } from "../../domain/work/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
@@ -16,7 +17,6 @@ import { fixedIt } from "../fixtures/fixed-it.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
 import { LEDGER_CHANGES } from "../fixtures/ledger-changes.ts";
 import { LEDGER_SANDBOX } from "../fixtures/ledger-sandbox.ts";
-import { LINT } from "../fixtures/lint.ts";
 import { polished } from "../fixtures/polished.ts";
 import { polisherNoResult } from "../fixtures/polisher-no-result.ts";
 import { storyRunStateInMemory } from "../fixtures/story-run-state-in-memory.ts";
@@ -213,6 +213,9 @@ test("reports the polisher's step as it starts and ends, and each of its agent c
     { kind: "step-ended", story: heading, step: "polisher", call },
   ]);
 });
+
+/** A check named `lint`. */
+const LINT: Check = { name: "lint", command: "npm run lint" };
 
 /**
  * Polishes the ledger story in its sandbox, which replays this script: the
