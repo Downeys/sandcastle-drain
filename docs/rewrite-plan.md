@@ -91,6 +91,8 @@ At first, drain delivers in `branch` mode and the pull request is opened by hand
 - experiment labels (`--label`)
 - pruning old transcripts
 
+Story 16 leaves this to resume: a drain that stops before its end writes no drain summary, so resume decides how an interrupted drain hands over.
+
 ## 0.6.0
 
 0.6.0 ships when drain has drained one of its own features and one feature in a Kotlin/Gradle repo. drain doesn't support that repo's remote. So that feature uses local stories and `branch` mode, and nothing is pushed. [ADR 0006](adr/0006-feature-branches-and-delivery-modes.md) assumes the base branch is `main`, so check that repo's default branch before its drain.

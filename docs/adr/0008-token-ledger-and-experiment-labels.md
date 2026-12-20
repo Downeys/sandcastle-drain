@@ -38,7 +38,12 @@ To choose a model and effort for each step, you need each step's time and tokens
   - The turns come from `num_turns`, and the compactions from the stream's `compact_boundary` events ([ADR 0007](0007-compact-early-instead-of-splitting.md)). The outcome of an agent call that ended early comes from `is_error` and `terminal_reason` ([ADR 0004](0004-story-pipeline-and-loop-limits.md)).
   - The stream's assistant events carry snapshots taken partway through each message, so adding them up undercounts.
 - **Effort.** The ledger records the effort drain passed. Claude Code lowers an effort a model doesn't support without saying so, and the `result` event doesn't report effort. Hooks see the effort that took effect, as `effort.level`. Spike 4 saw no lowering of `xhigh` or `max` on Claude Opus 5.5 or Claude Haiku 5.5.
-- **The drain summary.** Each drain also writes a drain summary, a short Markdown file beside the ledger, with time and tokens per story and step. It links to transcripts rather than copying them, and old transcripts are pruned.
+- **The drain summary.** A drain that runs to its end writes its drain summary, `summary.md`, beside the ledger, once the ledger's writes have all ended. Its last lines name the feature branch and the summary's path.
+  - In order, it gives what became of each story the drain considered and of the feature review, then the deferred and declined findings left for a person ([ADR 0005](0005-finding-categories-and-triage.md)), then the time and tokens of each story and step, and of the whole drain.
+  - Times are sums. A step's time adds up its agent calls' or its check runs' times, and a story's adds up its steps'. A story's lenses run in parallel, so its time is more than the time it took.
+  - It links each agent call's transcript rather than copying it.
+  - A summary that can't be written stops the drain, where a ledger line that can't be written is only reported. A drain that stops partway, or ends before any story, writes none.
+  - Pruning old transcripts comes in stage 4.
 - **Experiment labels.** `run --label <name>` tags a drain's ledger lines. A drain without one has `label: ""`. `report --label <name> --since <date>` compares drains by label, for example one effort setting against another.
 
 ## Considered options

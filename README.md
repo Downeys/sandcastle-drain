@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run each ready story's setup and implementer with its step settings, through sandcastle with a stub `claude`, run the full checks and the fixer until they pass, review each green story with its lenses in parallel and triage their findings, have the polisher resolve the findings routed to it and run the full checks and the fixer again, re-review what the polish changed up to twice, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, and record every agent call and check run in the drain's [ledger](#the-ledger). This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run each ready story's setup and implementer with its step settings, through sandcastle with a stub `claude`, run the full checks and the fixer until they pass, review each green story with its lenses in parallel and triage their findings, have the polisher resolve the findings routed to it and run the full checks and the fixer again, re-review what the polish changed up to twice, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, record every agent call and check run in the drain's [ledger](#the-ledger), and write a [drain summary](#the-drain-summary) when the drain ends. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -12,7 +12,7 @@ You describe a feature as stories, each with its acceptance criteria. `drain run
 1. **Implement.** The implementer builds the story test-first and commits after every green slice.
 2. **Fix loop.** Your repo's checks run. While they fail, the fixer fixes, until the checks pass, the same failure repeats, or the fixer has tried five times.
 3. **Review.** Lenses review the story's changes in parallel: completeness against the acceptance criteria, conventions, security, and UI/UX when UI files changed. Each lens reads its own copy of the story's code, and nothing it writes there reaches the story. Triage routes each finding by its category, in code: to the polisher, to a person, or nowhere. A lens that fails, or returns no valid findings, leaves its story needing a human.
-4. **Polish.** The polisher fixes each finding routed to it, or declines it with a reason, and the checks run again. Up to two re-reviews follow, each covering only what changed since the round before. Conventions and security always look again, and any other lens only if one of its findings went to the polisher. Each lens checks whether its earlier findings are resolved. One that the polisher said it fixed but isn't goes back to the polisher. One it declined stays with a person.
+4. **Polish.** The polisher fixes each finding routed to it, or declines it with a reason, and the checks run again. Up to two re-reviews follow, each covering only what changed since the round before. Conventions and security always look again, and any other lens only if one of its findings went to the polisher. Each lens checks whether its earlier findings are resolved. One that the polisher said it fixed but isn't goes back to the polisher. One it declined isn't reopened, and stays with a person unless its lens reports it resolved.
 5. **Drain.** The story lands on the feature branch as one commit.
 
 A story that needs a person's decision stops there. drain skips the stories that depend on it and carries on with the rest. After the last story, when the drain drained one, a feature review looks over the whole feature once: completeness against the feature's description, conventions and security. Its polish, when it changes something and the checks pass, lands on the feature branch as one more commit.
@@ -21,7 +21,7 @@ drain makes the feature branch's commits on your machine, as your git identity, 
 
 The delivery mode decides how the feature reaches people:
 
-- `branch` leaves the feature branch in your local repo and pushes nothing.
+- `branch` leaves the feature branch in your local repo and pushes nothing. The [drain summary](#the-drain-summary) lists what's left for you.
 - `pr`, the default, opens a draft pull request after the first drained story, and marks it ready after the feature review. drain never merges it.
 - `merge`, for personal repos, does the same and then merges the pull request.
 
@@ -47,14 +47,14 @@ By default every step runs Claude Opus 5.5 at `high` effort or more, so a drain 
 
 drain keeps what it needs in `.sandcastle-drain/`:
 
-| Path                | What it holds                                                                                                                                                                      |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config.yaml`       | Your [checks and setup command](#checks), the delivery mode, [the lenses](#lenses) and [each step's settings](#step-settings). A published JSON Schema validates it.               |
-| `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                                                               |
-| `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                                                                   |
-| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                                                              |
-| `runs/<drain>/`     | One folder per drain: its [ledger](#the-ledger), each agent call's transcript, each setup's and check run's output, and a patch of anything an agent left uncommitted. Gitignored. |
-| `runs/story-runs/`  | Each story run's state, saved after every step so that the next drain can resume it, in `<feature>/<story>/<n>.json`. Gitignored.                                                  |
+| Path                | What it holds                                                                                                                                                                                                               |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.yaml`       | Your [checks and setup command](#checks), the delivery mode, [the lenses](#lenses) and [each step's settings](#step-settings). A published JSON Schema validates it.                                                        |
+| `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                                                                                                        |
+| `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                                                                                                            |
+| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                                                                                                       |
+| `runs/<drain>/`     | One folder per drain: its [ledger](#the-ledger), its [drain summary](#the-drain-summary), each agent call's transcript, each setup's and check run's output, and a patch of anything an agent left uncommitted. Gitignored. |
+| `runs/story-runs/`  | Each story run's state, saved after every step so that the next drain can resume it, in `<feature>/<story>/<n>.json`. Gitignored.                                                                                           |
 
 drain works on a repo in any language. Your config names the checks and the setup command, and your image supplies the toolchain. Agents follow your repo's own Claude configuration (`CLAUDE.md` and `.claude/`), and drain brings no coding principles of its own.
 
@@ -264,6 +264,16 @@ A check run's line, spread out the same way:
 - `output` is the path, in the drain's folder, of the check's output, its stdout and stderr together. A setup's output is `<story>/setup.log`.
 
 While a drain runs, each agent call prints a line such as `ledger: implementer's agent call: 4 min 11 s, 483,503 tokens, ~$2.50`, and each check run a line such as `ledger: full check tests failed (exit 1), 48.2 s`. A ledger line that can't be written is reported, and the drain carries on.
+
+### The drain summary
+
+A drain that runs to its end writes `summary.md` beside its ledger, and its last line names it: `Drain summary: .sandcastle-drain/runs/2026-12-14T103205Z/summary.md`. In `branch` mode, it's how you learn what landed and what's left for you:
+
+- what became of each ready story, drained, needing a human and why, or skipped and why, and of the feature review
+- each finding left for a person: the ones triage deferred, and the ones the polisher declined, with its reason, each with its file, lines and evidence
+- the time and tokens of each story and step, and of the whole drain, with a link to each agent call's transcript
+
+Times add up each agent call and check run, so a story whose lenses ran in parallel shows more time than it took. A drain that stops before its end writes no summary.
 
 ## Requirements
 

@@ -48,8 +48,9 @@ Reviewing agents over-flag, and they rate severity inconsistently: one lens's bl
 - **Deferred and declined findings** go into the feature's pull request description, so a person decides. In `branch` mode they go into the drain summary instead.
 - **In a re-review** ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), a lens is told its own findings that the previous round sent to the polisher, and answers each in `previous`: `resolved` is true when the code now resolves it.
   - A finding the polisher said it fixed, but its lens reports unresolved, is a reopened finding. It goes to the polisher again under its id, after the round's newly routed findings.
-  - A finding the polisher declined stays declined, with a person, whatever its lens says. So every finding still ends fixed or with a person.
-  - Left for later: the polisher isn't told that a finding was reopened. A declined finding that a later round reports resolved stays in its polisher step's `declined` list, so the drain summary must read the later rounds' `previous` to tell.
+  - A finding the polisher declined isn't reopened, whatever its lens says. It stays with a person, and the drain summary leaves it out once its lens reports it resolved. So every finding still ends fixed, resolved or with a person.
+  - Left for later: the polisher isn't told that a finding was reopened.
+  - A declined finding stays in its polisher step's `declined` list. Its lens is told of it in the next review round alone, so the drain summary reads that round's `previous`, and leaves the finding out when its lens reports it `resolved: true`. When there's no next round, it stays.
 
 Results are structured:
 

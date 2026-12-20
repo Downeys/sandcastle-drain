@@ -1,6 +1,6 @@
 ---
 title: Hand the feature over in branch mode with a drain summary
-status: ready
+status: drained
 dependencies: [feature-review, story-status]
 ---
 
