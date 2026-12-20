@@ -41,6 +41,7 @@ const sample: Record<string, string> = {
   "src/helper.ts": "export const helper = 1;\n",
   "src/domain/loose.ts": "export const loose = 1;\n",
   "src/domain/work/loose.ts": "export const loose = 1;\n",
+  "src/domain/clock/clock.ts": "export type Clock = {};\n",
   "src/application/contracts/clock.ts": "export type Clock = {};\n",
   "test/loose.ts": "export const loose = 1;\n",
   "src/domain/work/story/two-exports.ts":
@@ -66,6 +67,7 @@ test("the layout check names every file and folder that breaks ADR 0010's rules,
   expect(await checkFileLayout(root)).toEqual([
     "src/application/contracts/clock.ts: is a file in a folder that holds only folders",
     "src/application/types/nested: is a folder in a kind folder, which holds only files",
+    "src/domain/clock: is a folder in src/domain/, which holds only the groups of GLOSSARY.md's sections",
     "src/domain/loose.ts: is a file in a folder that holds only folders",
     "src/domain/review/finding: is a concept folder without its main file, finding.ts",
     "src/domain/work/loose.ts: is a file in a folder that holds only folders",

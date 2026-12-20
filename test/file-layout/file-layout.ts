@@ -60,9 +60,9 @@ async function checkFolder(
   );
   // A concept named like a kind, such as Config, holds its own main file.
   const isKind = KINDS.has(name) && !hasMain;
-  // A folder in a kind folder is already a break of its own.
   const isConcept =
     folder.startsWith("src/") && !FOLDERS_ONLY.test(folder) && !isKind;
+  // A folder in a kind folder is already a break of its own.
   const missingMain =
     isConcept && !inKind && !hasMain
       ? [`${folder}: is a concept folder without its main file, ${main}`]
@@ -73,10 +73,19 @@ async function checkFolder(
       .map(async (entry) => {
         const file = `${folder}/${entry.name}`;
         if (entry.isDirectory()) {
-          const nested = isKind
-            ? [`${file}: is a folder in a kind folder, which holds only files`]
-            : [];
-          return [...nested, ...(await checkFolder(root, file, isKind))];
+          const misplaced = [
+            ...(isKind
+              ? [
+                  `${file}: is a folder in a kind folder, which holds only files`,
+                ]
+              : []),
+            ...(folder === "src/domain" && !DOMAIN_GROUPS.includes(entry.name)
+              ? [
+                  `${file}: is a folder in src/domain/, which holds only the groups of GLOSSARY.md's sections`,
+                ]
+              : []),
+          ];
+          return [...misplaced, ...(await checkFolder(root, file, isKind))];
         }
         const reasons = [
           ...placement(folder, entry.name),
