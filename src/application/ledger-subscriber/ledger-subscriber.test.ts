@@ -8,11 +8,12 @@ import { done } from "../fixtures/done.ts";
 import { FIXED } from "../fixtures/fixed.ts";
 import { fixerCall } from "../fixtures/fixer-call.ts";
 import { noResult } from "../fixtures/no-result.ts";
+import { PASSED_RUN } from "../fixtures/passed-run.ts";
 import { TESTS } from "../fixtures/tests.ts";
 import { ledgerSubscriber } from "./ledger-subscriber.ts";
 
 test("records a line in the ledger for a lens's agent call, with the lens's step settings", async () => {
-  const lines = await recorded([
+  const { lines } = await recorded([
     {
       kind: "agent-call-ended",
       story: HEADING,
@@ -65,7 +66,7 @@ test("records a line in the ledger for each check run, with that check's failure
     durationMs: 1_000,
   } as const;
 
-  const lines = await recorded([
+  const { lines } = await recorded([
     {
       kind: "agent-call-ended",
       story: HEADING,
@@ -138,7 +139,7 @@ test("records a line in the ledger for each check run, with that check's failure
 });
 
 test("records a line in the ledger for every agent call, failed calls included, with the drain, the story, the step's settings and what the call left behind", async () => {
-  const lines = await recorded([
+  const { lines } = await recorded([
     {
       kind: "agent-call-ended",
       story: HEADING,
@@ -229,7 +230,7 @@ test("records a line in the ledger for every agent call, failed calls included, 
 });
 
 test("records the feature review's agent calls and check runs in the ledger with no story", async () => {
-  const lines = await recorded([
+  const { lines } = await recorded([
     {
       kind: "agent-call-ended",
       story: null,
@@ -270,6 +271,65 @@ test("records the feature review's agent calls and check runs in the ledger with
   ]);
 });
 
+test("puts the drain's experiment label on each line", async () => {
+  const { lines } = await recorded([IMPLEMENTED, TESTS_PASSED], {
+    label: "opus-max",
+  });
+
+  expect(lines.map(({ kind, label }) => `${kind} ${label}`)).toEqual([
+    "agent-call opus-max",
+    "check-run opus-max",
+  ]);
+});
+
+test.each([
+  ["can't write a line", new FakeLedger({ unwritable: "the disk is full" })],
+  ["throws", new FakeLedger({ rejects: new Error("the disk is full") })],
+])(
+  "says, when the ledger %s, which line it didn't take and why, and still gives back every line it made",
+  async (_, ledger) => {
+    const { said, made } = await recorded([IMPLEMENTED, TESTS_PASSED], {
+      ledger,
+    });
+
+    const notWritten = {
+      kind: "ledger-not-written",
+      story: HEADING,
+      reason: "the disk is full",
+    };
+    expect(said).toEqual([
+      { ...notWritten, about: { kind: "agent-call", step: "implementer" } },
+      { ...notWritten, about: { kind: "check-run", check: "tests" } },
+    ]);
+    expect(made.map(({ kind }) => kind)).toEqual(["agent-call", "check-run"]);
+  },
+);
+
+test("records no line of an event that ends no agent call or check run", async () => {
+  const { made, said } = await recorded([
+    {
+      kind: "step-started",
+      story: HEADING,
+      step: "implementer",
+      settings: SETTINGS,
+    },
+    {
+      kind: "setup-ended",
+      story: HEADING,
+      run: {
+        command: "npm ci",
+        startedAt: "2026-12-14T10:31:00.000Z",
+        durationMs: 1_000,
+        outcome: { kind: "passed" },
+        output: "added 12 packages\n",
+        log: "ledger/setup.log",
+      },
+    },
+  ]);
+
+  expect({ made, said }).toEqual({ made: [], said: [] });
+});
+
 /** The ledger story's heading, which its events carry. */
 const HEADING = { id: "ledger", title: "Story ledger" };
 
@@ -281,21 +341,47 @@ const SETTINGS: StepSettings = {
   compactAt: 250_000,
 };
 
+/** The ledger story's implementer's agent call ended, done. */
+const IMPLEMENTED: DrainFeatureEvent = {
+  kind: "agent-call-ended",
+  story: HEADING,
+  step: "implementer",
+  settings: SETTINGS,
+  call: agentCall("ledger", 1, done("Recorded every agent call.")),
+};
+
+/** The ledger story's run of the full check `tests` ended, passed. */
+const TESTS_PASSED: DrainFeatureEvent = {
+  kind: "check-run-ended",
+  story: HEADING,
+  run: PASSED_RUN,
+};
+
 /**
  * Has a ledger subscriber of the accounting feature's drain
- * 2026-12-14T103205Z, with no experiment label, hear each of these events,
- * and waits for its writes. Gives back the lines its ledger got, in order.
+ * 2026-12-14T103205Z, with no experiment label unless the test gives one,
+ * hear each of these events, and waits for its writes. Its ledger keeps
+ * every line unless the test gives another. Gives back the lines the ledger
+ * kept, in order, the lines the subscriber made, and the events it emitted.
  */
 async function recorded(
   events: readonly DrainFeatureEvent[],
-): Promise<readonly LedgerLine[]> {
-  const ledger = new FakeLedger();
+  {
+    ledger = new FakeLedger(),
+    label = "",
+  }: { readonly ledger?: FakeLedger; readonly label?: string } = {},
+): Promise<{
+  readonly lines: readonly LedgerLine[];
+  readonly made: readonly LedgerLine[];
+  readonly said: readonly DrainFeatureEvent[];
+}> {
+  const said: DrainFeatureEvent[] = [];
   const subscriber = ledgerSubscriber(
     ledger,
-    { drain: "2026-12-14T103205Z", feature: "accounting", label: "" },
-    () => {},
+    { drain: "2026-12-14T103205Z", feature: "accounting", label },
+    (event) => said.push(event),
   );
   for (const event of events) subscriber.hear(event);
   await subscriber.settled();
-  return ledger.lines;
+  return { lines: ledger.lines, made: subscriber.lines(), said };
 }
