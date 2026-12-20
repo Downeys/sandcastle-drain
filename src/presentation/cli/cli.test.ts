@@ -161,6 +161,7 @@ test("says when a story's implementer ended out of step with the host, and why t
       "ledger: implementer ended out of step with the host",
       `ledger: needs a human: ${REASON} (see ${STORY_BRANCH})`,
       "Accounting: 0 drained, 1 needs a human, on feature/accounting",
+      `Drain summary: ${DRAIN_SUMMARY}`,
       "",
     ],
     stderr: "",
@@ -1052,7 +1053,64 @@ test.each<[string, DrainFeatureResult, string]>([
 ])("counts a drain's stories, for %s", async (_, result, line) => {
   const stdout = await stdoutOf([], result);
 
-  expect(stdout).toEqual([line, ""]);
+  expect(stdout).toEqual([line, `Drain summary: ${DRAIN_SUMMARY}`, ""]);
+});
+
+test("ends a drain that ran to its end, whatever became of its stories, by naming the feature branch and the drain summary, and exits 0", async () => {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+
+  const exitCode = await runCli(["run", "accounting"], {
+    drainFeature: async () =>
+      finished([{ kind: "needs-human", reason: REASON }], [TOTAL]),
+    stdout: { write: (text) => stdout.push(text) },
+    stderr: { write: (text) => stderr.push(text) },
+  });
+
+  expect({
+    exitCode,
+    last: stdout.join("").split("\n").slice(-3),
+    stderr: stderr.join(""),
+  }).toEqual({
+    exitCode: 0,
+    last: [
+      "Accounting: 0 drained, 1 needs a human, 1 skipped, on feature/accounting",
+      `Drain summary: ${DRAIN_SUMMARY}`,
+      "",
+    ],
+    stderr: "",
+  });
+});
+
+test("says why a drain stopped before its end, names no drain summary, and exits 1", async () => {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+
+  const exitCode = await runCli(["run", "accounting"], {
+    drainFeature: async (_, onEvent) => {
+      onEvent({
+        kind: "story-run-started",
+        story: LEDGER,
+        storyBranch: STORY_BRANCH,
+      });
+      throw new Error(
+        "can't write the drain summary to summary.md: the disk is full",
+      );
+    },
+    stdout: { write: (text) => stdout.push(text) },
+    stderr: { write: (text) => stderr.push(text) },
+  });
+
+  expect({
+    exitCode,
+    stdout: stdout.join(""),
+    stderr: stderr.join(""),
+  }).toEqual({
+    exitCode: 1,
+    stdout: `ledger: started on ${STORY_BRANCH}\n`,
+    stderr:
+      "drain stopped: can't write the drain summary to summary.md: the disk is full\n",
+  });
 });
 
 /** What `drain run` prints for these events and this result, line by line. */

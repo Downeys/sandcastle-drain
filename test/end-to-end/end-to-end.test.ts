@@ -572,6 +572,14 @@ test(
       exitCode: 0,
       stderr: "",
     });
+    // The drain's folder is named for the time it started.
+    const runs = path.join(repo.path, ".sandcastle-drain", "runs");
+    const drains = (await readdir(runs)).filter(
+      (name) => name !== "story-runs",
+    );
+    expect(drains).toEqual([
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
+    ]);
     // The lenses' agent calls end in any order.
     expect(sortedRuns(drainLines(run.stdout), / lens's agent call: /u)).toEqual(
       [
@@ -642,6 +650,7 @@ test(
         "feature review: full check fixed passed, <time>",
         "feature review: landed on feature/accounting",
         "Accounting: 1 drained, 1 needs a human, 1 skipped, on feature/accounting",
+        `Drain summary: ${summaryPath(drains[0])}`,
       ],
     );
     // The drained story landed on the feature branch as one squash commit on
@@ -935,15 +944,7 @@ test(
     });
 
     // The story run's logs hold what the implementer left uncommitted, in
-    // the drain's folder, named for the time it started. Beside it is the
-    // story runs' state.
-    const runs = path.join(repo.path, ".sandcastle-drain", "runs");
-    const drains = (await readdir(runs)).filter(
-      (name) => name !== "story-runs",
-    );
-    expect(drains).toEqual([
-      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
-    ]);
+    // the drain's folder. Beside it is the story runs' state.
     const leftovers = await readFile(
       path.join(
         runs,
@@ -1504,11 +1505,19 @@ test(
       exitCode: 0,
       stderr: "",
     });
+    // It has a drain folder of its own, for its drain summary.
+    const secondDrains = (await readdir(runs)).filter(
+      (name) => name !== "story-runs" && !drains.includes(name),
+    );
+    expect(secondDrains).toEqual([
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/u),
+    ]);
     expect(drainLines(again.stdout)).toEqual([
       "Accounting: 1 ready story, in drain order, on feature/accounting",
       "  total  Total each story's tokens",
       "total: skipped: it depends on report, which needs a human",
       "Accounting: 0 drained, 1 skipped, on feature/accounting",
+      `Drain summary: ${summaryPath(secondDrains[0])}`,
     ]);
     expect(await repo.git("rev-parse", "feature/accounting")).toBe(featureTip);
     expect(
@@ -1635,11 +1644,17 @@ test.each([
       exitCode: 0,
       stderr: "",
     });
+    // Its only folder in the runs folder is the drain's, since it started no
+    // story run.
+    const drains = await readdir(
+      path.join(repo.path, ".sandcastle-drain", "runs"),
+    );
     expect(drainLines(run.stdout)).toEqual([
       `Accounting: 1 ready story, in drain order, on feature/accounting, ${says}`,
       "  ledger  Record every agent call",
       "ledger: skipped: it depends on budget, which needs a human",
       "Accounting: 0 drained, 1 skipped, on feature/accounting",
+      `Drain summary: ${summaryPath(drains[0])}`,
     ]);
     expect(
       await repo.git("log", "-1", "--format=%s", "feature/accounting"),
@@ -1771,6 +1786,14 @@ function sortedRuns(lines: readonly string[], pattern: RegExp): string[] {
     }
   }
   return [...sorted, ...run.toSorted()];
+}
+
+/**
+ * Where a drain's summary is, as drain names it: from the repo's root, with
+ * the host's separators.
+ */
+function summaryPath(drain: string | undefined): string {
+  return path.join(".sandcastle-drain", "runs", drain ?? "", "summary.md");
 }
 
 /** The lines of every drain's ledger in the runs folder, oldest drain first. */
