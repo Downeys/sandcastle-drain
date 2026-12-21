@@ -15,11 +15,13 @@ import { FEATURE_REVIEW_SANDBOX } from "./constants/feature-review-sandbox.ts";
 import type { FeatureReviewResult } from "./types/feature-review-result.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { fixLoop } from "../fix-loop/fix-loop.ts";
-import { keepEarlierAttempt } from "../keep-earlier-attempt/keep-earlier-attempt.ts";
 import { pathsOf } from "../../domain/review/changes/paths-of.ts";
 import { polish } from "../polish/polish.ts";
 import { reviewRound } from "../review-round/review-round.ts";
-import { setupFailure } from "../../domain/checks/setup-run/setup-failure.ts";
+import { cutBranch } from "../utils/cut-branch.ts";
+import { landSquashCommit } from "../utils/land-squash-commit.ts";
+import { setUpSandbox } from "../utils/set-up-sandbox.ts";
+import { withSandbox } from "../utils/with-sandbox.ts";
 
 /** What the feature review works with, past its feature and branch. */
 type Context = {
@@ -124,57 +126,22 @@ async function reviewAndLand(
   context: Context,
 ): Promise<FeatureReviewOutcome> {
   const { featureBranch, git, agentRunner } = context;
-  const opening = await agentRunner.openSandbox({
-    id: FEATURE_REVIEW_SANDBOX,
-    branch: featureReviewBranch,
-  });
-  if (opening.kind === "unavailable") {
-    return {
-      kind: "needs-human",
-      reason: `its sandbox didn't open: ${opening.reason}`,
-    };
-  }
-  const { sandbox } = opening;
-  let polished: Polished | FeatureReviewOutcome;
-  try {
-    polished = await reviewAndPolish(
-      sandbox,
-      feature,
-      featureReviewBranch,
-      state,
-      context,
-    );
-  } finally {
-    // Also when a step throws: the error stops the drain.
-    await sandbox.close();
-  }
+  const polished = await withSandbox(
+    agentRunner,
+    { id: FEATURE_REVIEW_SANDBOX, branch: featureReviewBranch },
+    (sandbox) =>
+      reviewAndPolish(sandbox, feature, featureReviewBranch, state, context),
+  );
   if (polished.kind !== "polished") return polished;
 
   const unlanded = await git.changes(featureReviewBranch, featureBranch);
   if (unlanded.files.length === 0) return { kind: "nothing-to-land" };
-  const squash = await git.squashBranch(
+  return landSquashCommit(
     featureReviewBranch,
     featureBranch,
     featureReviewCommitFor({ feature: feature.slug, ...polished }),
+    git,
   );
-  switch (squash.kind) {
-    case "squashed":
-      return { kind: "landed" };
-    case "diverged":
-      return {
-        kind: "needs-human",
-        reason: `its polish didn't land: ${featureBranch} moved while it ran`,
-      };
-    case "checked-out":
-      return {
-        kind: "needs-human",
-        reason: `its polish didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
-      };
-    default:
-      throw new Error(
-        `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
-      );
-  }
 }
 
 /**
@@ -221,16 +188,12 @@ async function reviewAndPolish(
   }
   // The lenses reviewed the feature branch's tree, whose checks passed, so
   // setup runs only for the polisher and the fix loop.
-  if (config.setup !== undefined) {
-    const run = await sandbox.checks.runSetup(config.setup);
-    onEvent({ kind: "setup-ended", story: null, run });
-    if (run.outcome.kind === "failed") {
-      return {
-        kind: "needs-human",
-        reason: setupFailure(run.outcome.exitCode, run.output),
-      };
-    }
-  }
+  const setUp = await setUpSandbox(sandbox, {
+    setup: config.setup,
+    story: null,
+    onEvent,
+  });
+  if (setUp.kind === "needs-human") return setUp;
   const polished = await polish(sandbox, {
     work,
     findings: review.findings,
@@ -255,44 +218,4 @@ async function reviewAndPolish(
     dispositions: polished.dispositions,
     ...(polished.subject === undefined ? {} : { subject: polished.subject }),
   };
-}
-
-/**
- * Cuts the feature review branch from the feature branch, keeping one an
- * earlier drain left as its first free attempt name (ADR 0006), unless a
- * worktree has it checked out.
- */
-async function cutBranch(
-  featureReviewBranch: string,
-  featureBranch: string,
-  git: Git,
-): Promise<
-  | { readonly kind: "cut"; readonly keptAs?: string }
-  | { readonly kind: "checked-out"; readonly worktree: string }
-> {
-  const cut = await git.createBranch(featureReviewBranch, featureBranch);
-  switch (cut.kind) {
-    case "created":
-      return { kind: "cut" };
-    case "exists": {
-      const kept = await keepEarlierAttempt(featureReviewBranch, git);
-      if (kept.kind === "checked-out") return kept;
-      const again = await git.createBranch(featureReviewBranch, featureBranch);
-      if (again.kind !== "created") {
-        throw new Error(
-          `${featureReviewBranch} was kept as ${kept.keptAs}, but cutting it again from ${featureBranch} came to ${again.kind}.`,
-        );
-      }
-      return { kind: "cut", keptAs: kept.keptAs };
-    }
-    case "missing-base":
-      // The drain landed a story on the feature branch moments ago.
-      throw new Error(
-        `${featureBranch} is gone, so ${featureReviewBranch} can't be cut from it.`,
-      );
-    default:
-      throw new Error(
-        `A branch creation of an unknown kind: ${JSON.stringify(cut satisfies never)}`,
-      );
-  }
 }
