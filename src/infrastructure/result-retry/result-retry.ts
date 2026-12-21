@@ -1,5 +1,5 @@
 import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
-import { resultRetryPrompt } from "../filled-template/result-retry-prompt.ts";
+import { resultRetryPrompt } from "./utils/result-retry-prompt.ts";
 import type { StructuredCall } from "../types/structured-call.ts";
 import { resumeArgs } from "../utils/resume-args.ts";
 

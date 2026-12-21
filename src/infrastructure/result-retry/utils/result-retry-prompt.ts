@@ -1,4 +1,4 @@
-import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
+import type { ResultRetry } from "../../../application/contracts/agent-runner/types/result-retry.ts";
 
 /**
  * What a result retry sends back (ADR 0004): sandcastle 0.19's text for an
