@@ -1,3 +1,4 @@
+import { storyHeadingOf } from "../../domain/work/story/story-heading-of.ts";
 import { afterImplementer } from "../../domain/agents/implementer-result/after-implementer.ts";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
 import { setupFailure } from "../../domain/checks/setup-run/setup-failure.ts";
@@ -49,7 +50,7 @@ export async function runStory(
   readonly outcome: StoryRunOutcome;
   readonly latest?: readonly CheckRun[];
 }> {
-  const heading = { id: story.id, title: story.title };
+  const heading = storyHeadingOf(story);
   const cut = await git.createBranch(storyBranch, featureBranch);
   switch (cut.kind) {
     case "created":

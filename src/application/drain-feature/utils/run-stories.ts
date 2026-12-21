@@ -1,3 +1,4 @@
+import { storyHeadingOf } from "../../../domain/work/story/story-heading-of.ts";
 import type { ConsideredStory } from "../../../domain/accounting/drain-summary/types/considered-story.ts";
 import type { CheckRun } from "../../../domain/checks/check-run/check-run.ts";
 import type { DrainEvent } from "../../../domain/drains/drain-event/drain-event.ts";
@@ -86,7 +87,7 @@ export async function runStories(
     }));
   for (const story of ready) {
     const storyBranch = `story/${slug}/${story.id}`;
-    const storyHeading = { id: story.id, title: story.title };
+    const storyHeading = storyHeadingOf(story);
     const skip = (reason: SkipReason): void => {
       onEvent({ kind: "story-skipped", story: storyHeading, reason });
       skipped.push({ story: storyHeading, reason });
@@ -97,9 +98,9 @@ export async function runStories(
     if (waiting.length > 0) {
       skip({
         kind: "waiting",
-        on: waiting.map(({ id, title, status }) => ({
-          story: { id, title },
-          status,
+        on: waiting.map((each) => ({
+          story: storyHeadingOf(each),
+          status: each.status,
         })),
       });
       continue;
