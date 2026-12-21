@@ -12,7 +12,7 @@ import type { LensResult } from "../../agents/lens-result/lens-result.ts";
 import type { CompletedStep } from "../../drains/story-run/types/completed-step.ts";
 import type { CheckTier } from "../../checks/check-tier/check-tier.ts";
 import type { DeclinedFinding } from "../../review/declined-finding/declined-finding.ts";
-import type { Step } from "../../drains/step/step.ts";
+import type { AgentStep } from "../../agents/agent-step/agent-step.ts";
 import type { StoryRunOutcome } from "../../drains/story-run-outcome/story-run-outcome.ts";
 import { drainSummaryOf } from "./drain-summary-of.ts";
 import type { ConsideredStory } from "./types/considered-story.ts";
@@ -324,7 +324,7 @@ test.each<[string, readonly CompletedStep[]]>([
       polisherStep(1, [DECLINED]),
       reviewRound(2, {
         lenses: [
-          { lens: "security", outcome: previous({ "security-1": false }) },
+          { lens: "security", outcome: answered({ "security-1": false }) },
         ],
       }),
     ],
@@ -358,8 +358,8 @@ test.each<[string, readonly CompletedStep[]]>([
       polisherStep(1, [DECLINED]),
       reviewRound(2, {
         lenses: [
-          { lens: "security", outcome: previous({}) },
-          { lens: "conventions", outcome: previous({ "security-1": true }) },
+          { lens: "security", outcome: answered({}) },
+          { lens: "conventions", outcome: answered({ "security-1": true }) },
         ],
       }),
     ],
@@ -371,13 +371,13 @@ test.each<[string, readonly CompletedStep[]]>([
       polisherStep(1, [DECLINED]),
       reviewRound(2, {
         lenses: [
-          { lens: "security", outcome: previous({ "security-1": false }) },
+          { lens: "security", outcome: answered({ "security-1": false }) },
         ],
       }),
       polisherStep(2, []),
       reviewRound(3, {
         lenses: [
-          { lens: "security", outcome: previous({ "security-1": true }) },
+          { lens: "security", outcome: answered({ "security-1": true }) },
         ],
       }),
     ],
@@ -408,9 +408,9 @@ test("leaves out a finding the polisher declined once its lens reports it resolv
           lenses: [
             {
               lens: "conventions",
-              outcome: previous({ "conventions-2": false }),
+              outcome: answered({ "conventions-2": false }),
             },
-            { lens: "security", outcome: previous({ "security-1": true }) },
+            { lens: "security", outcome: answered({ "security-1": true }) },
           ],
         }),
       ]),
@@ -519,14 +519,14 @@ function polisherStep(
  * A lens's agent call in a re-review that found nothing new, and reported
  * its earlier findings, by id, resolved or not.
  */
-function previous(
+function answered(
   resolved: Readonly<Record<string, boolean>>,
 ): AgentCallOutcome<LensResult> {
   return {
     kind: "returned",
     result: {
       findings: [],
-      previous: Object.entries(resolved).map(([id, isResolved]) => ({
+      earlier: Object.entries(resolved).map(([id, isResolved]) => ({
         id,
         resolved: isResolved,
       })),
@@ -559,7 +559,7 @@ function finding(lens: Lens, n: number, category: Category): Finding {
  */
 function call(
   story: string | null,
-  step: Step,
+  step: AgentStep,
   n: number,
   figures: Partial<
     Pick<

@@ -13,7 +13,7 @@ import type { LensResult } from "../../../src/domain/agents/lens-result/lens-res
 import type { StoryRun } from "../../../src/domain/drains/story-run/story-run.ts";
 import type { CompletedStep } from "../../../src/domain/drains/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../../src/domain/drains/story-run-outcome/story-run-outcome.ts";
-import type { Triage } from "../../../src/domain/review/triage/types/triage.ts";
+import type { TriagedFindings } from "../../../src/domain/review/triage/types/triaged-findings.ts";
 import { JsonStoryRunRepository } from "../../../src/infrastructure/json-story-run-repository/json-story-run-repository.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
 
@@ -205,15 +205,15 @@ function polished(commits: number): CompletedStep {
 /** A lens's call that returned these findings. */
 function returned(
   findings: readonly Finding[],
-  previous: LensResult["previous"] = [],
+  earlier: LensResult["earlier"] = [],
 ): AgentCallOutcome<LensResult> {
-  return { kind: "returned", result: { findings, previous }, commits: 0 };
+  return { kind: "returned", result: { findings, earlier }, commits: 0 };
 }
 
 /** The first review round, its lenses ended so, its findings routed so. */
 function reviewRound(
   lenses: Extract<CompletedStep, { step: "review-round" }>["lenses"],
-  triage: Triage = { polisher: [], deferred: [], dropped: [] },
+  triage: TriagedFindings = { polisher: [], deferred: [], dropped: [] },
 ): CompletedStep {
   return {
     step: "review-round",
@@ -1026,7 +1026,7 @@ describe("JsonStoryRunRepository, at the edge", () => {
             {
               outcome: {
                 commits: 0,
-                result: { previous: [], findings: [unproven] },
+                result: { earlier: [], findings: [unproven] },
                 kind: "returned",
               },
               lens: "conventions",
@@ -1076,7 +1076,7 @@ describe("JsonStoryRunRepository, at the edge", () => {
         '                  "suggestedFix": ""',
         "                }",
         "              ],",
-        '              "previous": []',
+        '              "earlier": []',
         "            },",
         '            "commits": 0',
         "          }",

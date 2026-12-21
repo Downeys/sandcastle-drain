@@ -1,5 +1,5 @@
 import type { Tokens } from "../../../domain/accounting/tokens/tokens.ts";
-import type { ModelUsage } from "../types/model-usage.ts";
+import type { UsageByModel } from "../types/usage-by-model.ts";
 import type { ResultEvent } from "../types/result-event.ts";
 
 /**
@@ -13,7 +13,7 @@ import type { ResultEvent } from "../types/result-event.ts";
  */
 export function thisCallSpend(
   event: ResultEvent,
-  previous: ModelUsage | undefined,
+  previous: UsageByModel | undefined,
 ): { readonly tokens: Tokens; readonly costUsd: number } | undefined {
   if (event.sinceLastResult !== undefined) return summed(event.sinceLastResult);
   if (event.modelUsage === undefined) return undefined;
@@ -22,8 +22,8 @@ export function thisCallSpend(
 
 /** Every model's tokens and cost, less what `before` had, added up. */
 function summed(
-  usage: ModelUsage,
-  before: ModelUsage = {},
+  usage: UsageByModel,
+  before: UsageByModel = {},
 ): { readonly tokens: Tokens; readonly costUsd: number } {
   const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   let costUsd = 0;

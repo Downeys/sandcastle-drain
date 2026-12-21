@@ -111,11 +111,15 @@ The agent that resolves the findings routed to it, within the story's changes, o
 _Avoid_: refactorer, cleanup agent
 
 **Agent call**:
-One invocation of an agent for one step.
+One invocation of an agent for one agent step.
 _Avoid_: agent run, turn
 
+**Agent step**:
+A step done by one agent: the implementer's, the fixer's, the polisher's or one lens's. Each has its own step settings.
+_Avoid_: agent phase, agent stage
+
 **Step settings**:
-The model, effort, turn limit, budget and compaction window that every agent call of one step runs with.
+The model, effort, turn limit, budget and compaction window that every agent call of one agent step runs with.
 _Avoid_: agent options, step config
 
 **Early end**:
@@ -182,6 +186,10 @@ _Avoid_: diff (for the concept), changeset, delta
 A review round after the first, limited to what changed since the previous round.
 _Avoid_: second pass, follow-up review
 
+**Review loop**:
+A story's review rounds, each one that sends findings to the polisher followed by its polish and fix loop, until a round sends the polisher nothing, the polish changed nothing, or the re-reviews run out.
+_Avoid_: review cycle, review pass
+
 **Feature review**:
 The single review round over a whole feature after its last story, together with its polish and checks.
 _Avoid_: final review, feature-level pass
@@ -210,8 +218,12 @@ _Avoid_: follow-up, tech debt, backlog item
 A finding routed to the polisher that it declined to fix, with its reason, left for a person to decide on.
 _Avoid_: rejected finding, won't-fix
 
+**Earlier finding**:
+A lens's finding that the previous review round sent to the polisher. In a re-review, the lens is told of it with its disposition, and says whether it's resolved.
+_Avoid_: previous finding, old finding
+
 **Reopened finding**:
-A finding the polisher said it fixed that its lens, in the next review round, reports unresolved, so it goes to the polisher again.
+An earlier finding the polisher said it fixed that its lens reports unresolved, so it goes to the polisher again.
 _Avoid_: regressed finding, reopened issue
 
 **Disposition**:

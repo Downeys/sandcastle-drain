@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
@@ -5,7 +6,6 @@ import type { Check } from "../../domain/checks/check/check.ts";
 import type { CompletedStep } from "../../domain/drains/story-run/types/completed-step.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
 import { fakeStorySandbox } from "../contracts/agent-runner/fakes/fake-story-sandbox.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { callName } from "../fixtures/call-name.ts";
 import { failing } from "../fixtures/failing.ts";
 import { FIXED } from "../fixtures/fixed.ts";
@@ -317,7 +317,7 @@ async function loop(
 ) {
   const { sandbox, runner } = await fakeStorySandbox(script, LEDGER_SANDBOX);
   const state = storyRunStateInMemory();
-  const events: DrainFeatureEvent[] = [];
+  const events: DrainEvent[] = [];
   const result = await fixLoop(sandbox, {
     work: { story: LEDGER },
     fullChecks,

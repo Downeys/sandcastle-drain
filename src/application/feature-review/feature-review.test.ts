@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { expect, test } from "vitest";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
 import type { Finding } from "../../domain/review/finding/finding.ts";
@@ -5,7 +6,6 @@ import type { Config } from "../../domain/work/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
 import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { callName } from "../fixtures/call-name.ts";
 import { configWith } from "../fixtures/config-with.ts";
 import { declinedIt } from "../fixtures/declined-it.ts";
@@ -544,7 +544,7 @@ async function reviewingFeature(
   await landEarlier(git, "ledger", "Recorded every agent call.");
   const landed = git.tipOf("feature/accounting");
   const runner = new FakeAgentRunner({ [FEATURE_REVIEW_SANDBOX]: script });
-  const events: DrainFeatureEvent[] = [];
+  const events: DrainEvent[] = [];
   const result = await featureReview(feature([LEDGER]), {
     featureBranch: "feature/accounting",
     latest,

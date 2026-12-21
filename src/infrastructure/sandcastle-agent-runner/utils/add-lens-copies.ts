@@ -11,7 +11,7 @@ import type { LENS_RESULT_SCHEMA } from "../../lens-call/constants/lens-result-s
 import { lensCall } from "../../lens-call/lens-call.ts";
 import { lensResultFrom } from "../../lens-call/lens-result-from.ts";
 import { lensRetry } from "../../lens-call/lens-retry.ts";
-import type { StructuredPrompt } from "../../types/structured-prompt.ts";
+import type { StructuredCall } from "../../types/structured-call.ts";
 import { singleQuoted } from "../../utils/single-quoted.ts";
 import { LEFTOVERS_FILE } from "../constants/leftovers-file.ts";
 import type { CallEnd } from "../types/call-end.ts";
@@ -24,7 +24,7 @@ import { mustExec } from "./must-exec.ts";
 import { oneLine } from "./one-line.ts";
 import { outcomeOf } from "./outcome-of.ts";
 import { runAgent } from "./run-agent.ts";
-import { saveSandboxCommits } from "./save-sandbox-commits.ts";
+import { endWithCommitsSaved } from "./end-with-commits-saved.ts";
 import { treeCheck } from "./tree-check.ts";
 import { withFigures } from "./with-figures.ts";
 
@@ -116,7 +116,7 @@ async function removeLensCopies(
 /**
  * Runs a lens's agent call in its copy, with its step's settings, and reads
  * its structured result (ADR 0005) against what the lens was told: its
- * `previous` must answer each of its earlier findings once, and its findings
+ * `earlier` must answer each of its earlier findings once, and its findings
  * are numbered on from its first number in the round. It claims its number
  * in the sandbox's sequence before anything else, even its prompt, so lenses
  * started together are numbered in the order they started.
@@ -131,9 +131,7 @@ async function runLensCall(
   lens: Lens,
   input: LensInput,
   settings: StepSettings,
-  prompted: () => Promise<
-    StructuredPrompt<z.output<typeof LENS_RESULT_SCHEMA>>
-  >,
+  prompted: () => Promise<StructuredCall<z.output<typeof LENS_RESULT_SCHEMA>>>,
 ): Promise<AgentCall<LensResult>> {
   const copy = copies.get(lens);
   if (copy === undefined) {
@@ -192,14 +190,10 @@ async function afterLensCall(
     const broken = await storyCheck(open, end);
     if (broken !== undefined) outcome = { kind: "out-of-step", reason: broken };
   }
-  if (outcome.kind === "out-of-step") {
-    const saved = await saveSandboxCommits(open, inCopy.call);
-    return {
-      end: { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` },
-      ...left,
-    };
-  }
-  return { end: outcome, ...left };
+  return {
+    end: await endWithCommitsSaved(open, inCopy.call, outcome),
+    ...left,
+  };
 }
 
 /**

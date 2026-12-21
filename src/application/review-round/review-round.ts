@@ -1,4 +1,6 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { afterReviewRound } from "../../domain/review/after-review-round/after-review-round.ts";
+import type { RoundLenses } from "../../domain/agents/lens/types/round-lenses.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { Changes } from "../../domain/review/changes/changes.ts";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
@@ -6,18 +8,16 @@ import type { Config } from "../../domain/work/config/config.ts";
 import type { Finding } from "../../domain/review/finding/finding.ts";
 import type { Lens } from "../../domain/agents/lens/lens.ts";
 import type { LensResult } from "../../domain/agents/lens-result/lens-result.ts";
-import { reopenedFindings } from "../../domain/review/re-review/reopened-findings.ts";
+import { reopenedFindings } from "../../domain/review/earlier-finding/reopened-findings.ts";
 import { triage } from "../../domain/review/triage/triage.ts";
-import type { EarlierFinding } from "../../domain/review/re-review/types/earlier-finding.ts";
-import type { NotApplicableLens } from "../../domain/agents/lens/types/not-applicable-lens.ts";
+import type { EarlierFinding } from "../../domain/review/earlier-finding/earlier-finding.ts";
 import type { LensInput } from "../contracts/agent-runner/types/lens-input.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
-import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
+import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts";
 
 /** A lens's step, once its last agent call has settled. */
 type LensStep = {
@@ -66,10 +66,7 @@ export async function reviewRound(
      * The config's lenses that review the story in this round, in its
      * order, and its other lenses, with why they don't.
      */
-    readonly lenses: {
-      readonly applying: readonly Lens[];
-      readonly notApplicable: readonly NotApplicableLens[];
-    };
+    readonly lenses: RoundLenses;
     /**
      * The changes the lenses review: the story's in round 1, and in a
      * re-review those since the previous round, from the commit the sandbox
@@ -91,7 +88,7 @@ export async function reviewRound(
     readonly config: Config;
     /** Where each step it completes is saved. */
     readonly state: Pick<StoryRunState, "completed">;
-    readonly onEvent: (event: DrainFeatureEvent) => void;
+    readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<
   | { readonly kind: "reviewed" }
@@ -112,7 +109,7 @@ export async function reviewRound(
        */
       readonly reported: readonly Finding[];
     }
-  | { readonly kind: "needs-human"; readonly reason: string }
+  | NeedsHuman
 > {
   const heading = headingOf(work);
   if (applying.length === 0) return { kind: "reviewed" };
@@ -155,27 +152,7 @@ export async function reviewRound(
       const { outcome, session } = await withResultRetries(
         () => copies.runLens(lens, input, settings),
         (retry) => copies.retryLens(lens, input, retry, settings),
-        {
-          onCall: (call) => {
-            onEvent({
-              kind: "agent-call-ended",
-              story: heading,
-              step: lens,
-              settings,
-              call,
-            });
-          },
-          onRetry: (retry, problem) => {
-            onEvent({
-              kind: "result-retry-started",
-              story: heading,
-              step: lens,
-              retry,
-              retries: RESULT_RETRIES,
-              problem,
-            });
-          },
-        },
+        { story: heading, step: lens, settings, onEvent },
       );
       return { lens, outcome, ...(session === undefined ? {} : { session }) };
     }),
@@ -200,7 +177,7 @@ export async function reviewRound(
   );
   const reopened = steps.flatMap(({ lens, outcome }) =>
     outcome.kind === "returned"
-      ? reopenedFindings(earlierOf(lens), outcome.result.previous)
+      ? reopenedFindings(earlierOf(lens), outcome.result.earlier)
       : [],
   );
   const routed = triage(reported, storyFiles);

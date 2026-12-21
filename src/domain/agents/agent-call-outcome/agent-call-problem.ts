@@ -1,6 +1,6 @@
 import type { AgentCallOutcome } from "./agent-call-outcome.ts";
-import type { Step } from "../../drains/step/step.ts";
-import { stepName } from "../../drains/step/step-name.ts";
+import type { AgentStep } from "../agent-step/agent-step.ts";
+import { stepName } from "../agent-step/step-name.ts";
 
 /**
  * Why a step's agent call stops its story run or the feature review, if it
@@ -13,7 +13,7 @@ import { stepName } from "../../drains/step/step-name.ts";
  * didn't all reach the host.
  */
 export function agentCallProblem(
-  step: Step,
+  step: AgentStep,
   outcome: AgentCallOutcome<unknown>,
 ): string | undefined {
   const name = stepName(step);

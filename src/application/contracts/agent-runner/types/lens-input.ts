@@ -1,6 +1,6 @@
 import type { Changes } from "../../../../domain/review/changes/changes.ts";
 import type { CheckRun } from "../../../../domain/checks/check-run/check-run.ts";
-import type { EarlierFinding } from "../../../../domain/review/re-review/types/earlier-finding.ts";
+import type { EarlierFinding } from "../../../../domain/review/earlier-finding/earlier-finding.ts";
 import type { StoryOrFeature } from "./story-or-feature.ts";
 
 /**
@@ -36,7 +36,7 @@ export type LensInput = StoryOrFeature & {
   /**
    * The lens's findings that the previous round sent to the polisher, newly
    * routed or reopened, each with the polisher's disposition. Its result's
-   * `previous` answers each exactly once. None in round 1.
+   * `earlier` answers each exactly once. None in round 1.
    */
   readonly earlier: readonly EarlierFinding[];
 };

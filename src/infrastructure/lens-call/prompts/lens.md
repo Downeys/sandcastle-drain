@@ -50,7 +50,7 @@ Give each finding one category:
 End your reply with one `<lens-result>` block that holds JSON of this shape, and nothing after it:
 
 <lens-result>
-{"findings": [{"category": "defect", "summary": "The ledger drops the last line when the file has no line end.", "file": "src/ledger.ts", "lines": "12-18", "evidence": {"source": "code", "quote": "lines.slice(0, -1)"}, "suggestedFix": "Split on line ends and keep the last part when it isn't empty."}], "previous": []}
+{"findings": [{"category": "defect", "summary": "The ledger drops the last line when the file has no line end.", "file": "src/ledger.ts", "lines": "12-18", "evidence": {"source": "code", "quote": "lines.slice(0, -1)"}, "suggestedFix": "Split on line ends and keep the last part when it isn't empty."}], "earlier": []}
 </lens-result>
 
 - `summary` says what is wrong, in one sentence.
@@ -59,4 +59,4 @@ End your reply with one `<lens-result>` block that holds JSON of this shape, and
 - `suggestedFix` says how you would fix it, in a sentence or two.
 - With nothing to report, `findings` is empty.
 
-{{previous}}
+{{earlier}}

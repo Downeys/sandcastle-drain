@@ -1,5 +1,6 @@
 import type { Lens } from "./lens.ts";
-import { matchesGlob } from "./utils/matches-glob.ts";
+import type { RoundLenses } from "./types/round-lenses.ts";
+import { matchesGlob } from "../../work/config/matches-glob.ts";
 import type { NotApplicableLens } from "./types/not-applicable-lens.ts";
 
 /**
@@ -19,10 +20,7 @@ export function lensesThatApply(
     /** The config's UI globs. */
     readonly uiFiles: readonly string[];
   },
-): {
-  readonly applying: readonly Lens[];
-  readonly notApplicable: readonly NotApplicableLens[];
-} {
+): RoundLenses {
   const applying: Lens[] = [];
   const notApplicable: NotApplicableLens[] = [];
   for (const lens of lenses) {

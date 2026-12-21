@@ -13,9 +13,9 @@ import type { SetupRun } from "../../checks/setup-run/setup-run.ts";
 import type { StepSettings } from "../../agents/step-settings/step-settings.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../../work/story/types/story-status.ts";
-import type { Triage } from "../../review/triage/types/triage.ts";
+import type { TriagedFindings } from "../../review/triage/types/triaged-findings.ts";
 import type { SkipReason } from "./types/skip-reason.ts";
-import type { Step } from "../step/step.ts";
+import type { AgentStep } from "../../agents/agent-step/agent-step.ts";
 import type { StoryHeading } from "../../work/story/types/story-heading.ts";
 
 /**
@@ -81,7 +81,7 @@ export type DrainEvent =
   | {
       readonly kind: "step-started";
       readonly story: StoryHeading | null;
-      readonly step: Step;
+      readonly step: AgentStep;
       /** What every agent call of the step runs with. */
       readonly settings: StepSettings;
       /**
@@ -94,7 +94,7 @@ export type DrainEvent =
       /** A result retry (GLOSSARY.md) of the step's starts. */
       readonly kind: "result-retry-started";
       readonly story: StoryHeading | null;
-      readonly step: Step;
+      readonly step: AgentStep;
       /** Which of the step's retries this is, counting from 1. */
       readonly retry: number;
       /** How many retries a step gets. */
@@ -105,38 +105,15 @@ export type DrainEvent =
   | {
       /**
        * One of the step's agent calls ended, a result retry included, with
-       * what it took (ADR 0008).
+       * what it took (ADR 0008). Its result, if any, comes with the step's
+       * end.
        */
       readonly kind: "agent-call-ended";
       readonly story: StoryHeading | null;
-      readonly step: "implementer";
+      readonly step: AgentStep;
       /** What the call ran with. */
       readonly settings: StepSettings;
-      readonly call: AgentCall<ImplementerResult>;
-    }
-  | {
-      /** As the implementer's, for one of the fixer's agent calls. */
-      readonly kind: "agent-call-ended";
-      readonly story: StoryHeading | null;
-      readonly step: "fixer";
-      readonly settings: StepSettings;
-      readonly call: AgentCall<null>;
-    }
-  | {
-      /** As the implementer's, for one of a lens's agent calls. */
-      readonly kind: "agent-call-ended";
-      readonly story: StoryHeading | null;
-      readonly step: Lens;
-      readonly settings: StepSettings;
-      readonly call: AgentCall<LensResult>;
-    }
-  | {
-      /** As the implementer's, for one of the polisher's agent calls. */
-      readonly kind: "agent-call-ended";
-      readonly story: StoryHeading | null;
-      readonly step: "polisher";
-      readonly settings: StepSettings;
-      readonly call: AgentCall<PolisherResult>;
+      readonly call: AgentCall<unknown>;
     }
   | {
       /** The ledger didn't take a line, and the drain carries on. */
@@ -144,7 +121,7 @@ export type DrainEvent =
       readonly story: StoryHeading | null;
       /** What the line was about: a step's agent call, or a check's run. */
       readonly about:
-        | { readonly kind: "agent-call"; readonly step: Step }
+        | { readonly kind: "agent-call"; readonly step: AgentStep }
         | { readonly kind: "check-run"; readonly check: string };
       readonly reason: string;
     }
@@ -196,7 +173,7 @@ export type DrainEvent =
       readonly story: StoryHeading | null;
       readonly round: number;
       /** Where triage routed the round's new findings. */
-      readonly triage: Triage;
+      readonly triage: TriagedFindings;
       /**
        * The reopened findings (GLOSSARY.md): earlier findings the polisher said
        * it fixed that their lenses report unresolved, in the config's order of

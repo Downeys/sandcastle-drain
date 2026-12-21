@@ -4,10 +4,10 @@ import { EVIDENCE_SOURCES } from "../../../domain/review/finding/constants/evide
 
 /**
  * A lens's structured result, as its reply gives it (ADR 0005): findings
- * without drain's ids, and what became of the previous round's. It isn't
+ * without drain's ids, and its answers to its earlier findings. It isn't
  * strict, so a key the agent adds, such as an id or a lens of its own, is
  * dropped. A finding's file, lines and evidence may be missing or null, its
- * suggested fix is `""` when it's missing, and `previous` is `[]`.
+ * suggested fix is `""` when it's missing, and `earlier` is `[]`.
  */
 export const LENS_RESULT_SCHEMA = z.object({
   findings: z.array(
@@ -22,7 +22,7 @@ export const LENS_RESULT_SCHEMA = z.object({
       suggestedFix: z.string().nullish(),
     }),
   ),
-  previous: z
+  earlier: z
     .array(z.object({ id: z.string(), resolved: z.boolean() }))
     .default([]),
 });

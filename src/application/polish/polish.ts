@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { afterPolisher } from "../../domain/agents/polisher-result/after-polisher.ts";
 import type { Changes } from "../../domain/review/changes/changes.ts";
 import type { Config } from "../../domain/work/config/config.ts";
@@ -6,11 +7,10 @@ import type { Disposition } from "../../domain/review/disposition/disposition.ts
 import type { Finding } from "../../domain/review/finding/finding.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
-import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
+import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts";
 
 /**
  * The polisher's step (GLOSSARY.md, ADR 0004, ADR 0005): a fresh session
@@ -51,7 +51,7 @@ export async function polish(
     readonly config: Config;
     /** Where each step it completes is saved. */
     readonly state: Pick<StoryRunState, "completed">;
-    readonly onEvent: (event: DrainFeatureEvent) => void;
+    readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<
   | {
@@ -61,7 +61,7 @@ export async function polish(
       /** The subject the polisher proposes for the commit of its fixes. */
       readonly subject?: string;
     }
-  | { readonly kind: "needs-human"; readonly reason: string }
+  | NeedsHuman
 > {
   const heading = headingOf(work);
   const settings = config.steps.polisher;
@@ -70,27 +70,7 @@ export async function polish(
   const { outcome, session } = await withResultRetries(
     () => sandbox.runPolisher(input, settings),
     (retry) => sandbox.retryPolisher(findings, retry, settings),
-    {
-      onCall: (call) => {
-        onEvent({
-          kind: "agent-call-ended",
-          story: heading,
-          step: "polisher",
-          settings,
-          call,
-        });
-      },
-      onRetry: (retry, problem) => {
-        onEvent({
-          kind: "result-retry-started",
-          story: heading,
-          step: "polisher",
-          retry,
-          retries: RESULT_RETRIES,
-          problem,
-        });
-      },
-    },
+    { story: heading, step: "polisher", settings, onEvent },
   );
   onEvent({
     kind: "step-ended",

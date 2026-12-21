@@ -1,8 +1,7 @@
-import { agentCallProblem } from "../agent-call-outcome/agent-call-problem.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "./implementer-result.ts";
 import type { StoryRunOutcome } from "../../drains/story-run-outcome/story-run-outcome.ts";
-import { resultProblemText } from "../agent-call-outcome/result-problem-text.ts";
+import { structuredCallProblem } from "../agent-call-outcome/structured-call-problem.ts";
 
 /**
  * Whether a story is drained or needs a human once its implementer has
@@ -14,23 +13,26 @@ import { resultProblemText } from "../agent-call-outcome/result-problem-text.ts"
 export function afterImplementer(
   call: AgentCallOutcome<ImplementerResult>,
 ): StoryRunOutcome {
-  const problem = agentCallProblem("implementer", call);
-  if (problem !== undefined) return needsHuman(problem);
-  if (call.kind === "no-result") {
-    return needsHuman(
-      resultProblemText("implementer", "implementer-result", call.problem),
-    );
-  }
+  const problem = structuredCallProblem(
+    "implementer",
+    "implementer-result",
+    call,
+  );
+  if (problem !== undefined) return { kind: "needs-human", reason: problem };
   if (call.kind !== "returned") {
-    throw new Error(`agentCallProblem passed over a call that ${call.kind}.`);
+    throw new Error(
+      `structuredCallProblem passed over a call that ${call.kind}.`,
+    );
   }
   const { result, commits } = call;
   switch (result.outcome.kind) {
     case "done":
       if (commits === 0) {
-        return needsHuman(
-          "the implementer said it was done, but no commit reached its story branch",
-        );
+        return {
+          kind: "needs-human",
+          reason:
+            "the implementer said it was done, but no commit reached its story branch",
+        };
       }
       return {
         kind: "drained",
@@ -38,21 +40,21 @@ export function afterImplementer(
         ...(result.subject === undefined ? {} : { subject: result.subject }),
       };
     case "needs-human":
-      return needsHuman(`the implementer asks: ${result.outcome.question}`);
+      return {
+        kind: "needs-human",
+        reason: `the implementer asks: ${result.outcome.question}`,
+      };
     case "split-proposed": {
       const { stories } = result.outcome;
       const titles = stories.map((story) => story.title).join("; ");
-      return needsHuman(
-        `the implementer proposes splitting it into ${stories.length} stories (${titles}), which drain doesn't create`,
-      );
+      return {
+        kind: "needs-human",
+        reason: `the implementer proposes splitting it into ${stories.length} stories (${titles}), which drain doesn't create`,
+      };
     }
     default:
       throw new Error(
         `An implementer's outcome of an unknown kind: ${JSON.stringify(result.outcome satisfies never)}`,
       );
   }
-}
-
-function needsHuman(reason: string): StoryRunOutcome {
-  return { kind: "needs-human", reason };
 }

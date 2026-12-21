@@ -1,6 +1,6 @@
 import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
 import type { ImplementerResult } from "../../domain/agents/implementer-result/implementer-result.ts";
-import type { StructuredPrompt } from "../types/structured-prompt.ts";
+import type { StructuredCall } from "../types/structured-call.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { IMPLEMENTER_TAG } from "./constants/implementer-tag.ts";
 import { implementerPrompt } from "./utils/implementer-prompt.ts";
@@ -13,7 +13,7 @@ import { implementerPrompt } from "./utils/implementer-prompt.ts";
  */
 export async function implementerCall(
   input: ImplementerInput,
-): Promise<StructuredPrompt<ImplementerResult>> {
+): Promise<StructuredCall<ImplementerResult>> {
   return {
     step: "implementer",
     prompt: await implementerPrompt(input),

@@ -2,6 +2,9 @@ import { expect, test } from "vitest";
 import type { AgentCall } from "../../domain/agents/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { ResultProblem } from "../../domain/agents/agent-call-outcome/types/result-problem.ts";
+import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
+import type { StoryHeading } from "../../domain/work/story/types/story-heading.ts";
 import type { ResultRetry } from "../contracts/agent-runner/types/result-retry.ts";
 import { withResultRetries } from "./with-result-retries.ts";
 
@@ -68,21 +71,67 @@ test("runs no result retry after a call that failed, and gives back its failure 
   expect(result).toEqual({ outcome: failed });
 });
 
-test("hears of each agent call as it ends, and of each result retry before it starts", async () => {
-  const { heard } = await retrying([
-    call(1, noResult("session-1", MISSING), "session-1"),
-    call(2, noResult("session-2", NOT_JSON), "session-2"),
-    call(3, { kind: "returned", result: "done", commits: 0 }, "session-3"),
-  ]);
+test("reports each agent call as it ends, and each result retry before it starts, as events of its story's step", async () => {
+  const first = call(1, noResult("session-1", MISSING), "session-1");
+  const second = call(2, noResult("session-2", NOT_JSON), "session-2");
+  const third = call(
+    3,
+    { kind: "returned", result: "done", commits: 0 },
+    "session-3",
+  );
 
-  expect(heard).toEqual([
-    "call ledger/1-implementer.transcript.jsonl",
-    "retry 1 missing",
-    "call ledger/2-implementer.transcript.jsonl",
-    "retry 2 invalid-json",
-    "call ledger/3-implementer.transcript.jsonl",
+  const { events } = await retrying([first, second, third]);
+
+  expect(events).toEqual([
+    {
+      kind: "agent-call-ended",
+      story: LEDGER,
+      step: "implementer",
+      settings: SETTINGS,
+      call: first,
+    },
+    {
+      kind: "result-retry-started",
+      story: LEDGER,
+      step: "implementer",
+      retry: 1,
+      retries: 2,
+      problem: MISSING,
+    },
+    {
+      kind: "agent-call-ended",
+      story: LEDGER,
+      step: "implementer",
+      settings: SETTINGS,
+      call: second,
+    },
+    {
+      kind: "result-retry-started",
+      story: LEDGER,
+      step: "implementer",
+      retry: 2,
+      retries: 2,
+      problem: NOT_JSON,
+    },
+    {
+      kind: "agent-call-ended",
+      story: LEDGER,
+      step: "implementer",
+      settings: SETTINGS,
+      call: third,
+    },
   ]);
 });
+
+/** The story whose implementer's calls these are. */
+const LEDGER: StoryHeading = { id: "ledger", title: "Record each agent call" };
+
+/** What the implementer's calls run with. */
+const SETTINGS: StepSettings = {
+  model: "claude-opus-5-5",
+  effort: "high",
+  compactAt: 200_000,
+};
 
 /** A reply with no result block. */
 const MISSING: ResultProblem = { kind: "missing" };
@@ -120,15 +169,16 @@ function noResult(
 }
 
 /**
- * Runs the first of these agent calls, then each next one as a result
- * retry, while it asks for one. Gives back what it came to, each retry it
- * asked for, and what `onCall` and `onRetry` heard, in order.
+ * Runs the first of these agent calls, as the ledger story's implementer's,
+ * then each next one as a result retry, while it asks for one. Gives back
+ * what it came to, each retry it asked for, and the events it reported, in
+ * order.
  */
 async function retrying(calls: readonly AgentCall<string>[]) {
   const [first, ...retries] = calls;
   if (first === undefined) throw new Error("The test scripts no call.");
   const asked: ResultRetry[] = [];
-  const heard: string[] = [];
+  const events: DrainEvent[] = [];
   const result = await withResultRetries(
     () => Promise.resolve(first),
     (retry) => {
@@ -138,10 +188,11 @@ async function retrying(calls: readonly AgentCall<string>[]) {
       return Promise.resolve(next);
     },
     {
-      onCall: ({ transcript }) => heard.push(`call ${transcript}`),
-      onRetry: (number, problem) =>
-        heard.push(`retry ${number} ${problem.kind}`),
+      story: LEDGER,
+      step: "implementer",
+      settings: SETTINGS,
+      onEvent: (event) => events.push(event),
     },
   );
-  return { result, asked, heard };
+  return { result, asked, events };
 }

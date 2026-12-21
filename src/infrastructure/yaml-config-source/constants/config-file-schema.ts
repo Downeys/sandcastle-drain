@@ -2,6 +2,7 @@ import * as z from "zod";
 import { LENSES } from "../../../domain/agents/lens/constants/lenses.ts";
 import { EFFORTS } from "../../../domain/agents/step-settings/constants/efforts.ts";
 import { MIN_COMPACT_AT } from "../../../domain/agents/step-settings/constants/min-compact-at.ts";
+import { isGlob } from "../../../domain/work/config/is-glob.ts";
 
 /** The steps a config file sets, each lens by its name. */
 const STEPS = ["implementer", "fixer", "polisher", ...LENSES];
@@ -203,26 +204,6 @@ export const CONFIG_FILE_SCHEMA = z.preprocess(
     { error: map("key", "must be a map of settings, such as checks") },
   ),
 );
-
-/**
- * Whether drain matches a glob: one that isn't blank, has no `[`, `]` or
- * `\`, doesn't start with `!` or `/`, and closes each `{` before the next
- * (ADR 0005).
- */
-function isGlob(glob: string): boolean {
-  if (glob.trim() === "" || /^[!/]|[[\\\]]/u.test(glob)) return false;
-  let open = false;
-  for (const character of glob) {
-    if (character === "{") {
-      if (open) return false;
-      open = true;
-    } else if (character === "}") {
-      if (!open) return false;
-      open = false;
-    }
-  }
-  return !open;
-}
 
 /**
  * A setting's message: `noValue` for a key a file leaves empty, which a

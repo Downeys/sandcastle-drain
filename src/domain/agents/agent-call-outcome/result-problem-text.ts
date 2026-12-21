@@ -1,13 +1,13 @@
 import type { ResultProblem } from "./types/result-problem.ts";
-import type { Step } from "../../drains/step/step.ts";
-import { stepName } from "../../drains/step/step-name.ts";
+import type { AgentStep } from "../agent-step/agent-step.ts";
+import { stepName } from "../agent-step/step-name.ts";
 
 /**
  * Why a step's structured result is no use, in words for a person: `tag` is
  * the result's block, such as `implementer-result`.
  */
 export function resultProblemText(
-  step: Step,
+  step: AgentStep,
   tag: string,
   problem: ResultProblem,
 ): string {

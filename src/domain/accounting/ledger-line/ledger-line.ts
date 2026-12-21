@@ -2,7 +2,7 @@ import type { AgentCallOutcome } from "../../agents/agent-call-outcome/agent-cal
 import type { CheckRun } from "../../checks/check-run/check-run.ts";
 import type { StepSettings } from "../../agents/step-settings/step-settings.ts";
 import type { CheckTier } from "../../checks/check-tier/check-tier.ts";
-import type { Step } from "../../drains/step/step.ts";
+import type { AgentStep } from "../../agents/agent-step/agent-step.ts";
 import type { Tokens } from "../tokens/tokens.ts";
 
 /**
@@ -20,7 +20,7 @@ export type LedgerLine =
       readonly feature: string;
       /** The story's id, or `null` in the feature review. */
       readonly story: string | null;
-      readonly step: Step;
+      readonly step: AgentStep;
       /** The model drain passed. */
       readonly model: string;
       /** The effort drain passed, which Claude Code may have lowered. */

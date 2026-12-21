@@ -1,6 +1,6 @@
 import type { AgentCallOutcome } from "../../../agents/agent-call-outcome/agent-call-outcome.ts";
 import type { CheckTier } from "../../../checks/check-tier/check-tier.ts";
-import type { Step } from "../../../drains/step/step.ts";
+import type { AgentStep } from "../../../agents/agent-step/agent-step.ts";
 import type { Totals } from "./totals.ts";
 
 /**
@@ -10,7 +10,7 @@ import type { Totals } from "./totals.ts";
 export type StepTotals =
   | {
       readonly kind: "agent-calls";
-      readonly step: Step;
+      readonly step: AgentStep;
       /**
        * Each agent call's transcript, as a POSIX path from the drain's
        * folder, and what the call came to, in the order the calls started:

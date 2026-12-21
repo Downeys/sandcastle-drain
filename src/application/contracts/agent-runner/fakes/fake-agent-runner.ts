@@ -8,7 +8,7 @@ import type { PolisherResult } from "../../../../domain/agents/polisher-result/p
 import type { StepSettings } from "../../../../domain/agents/step-settings/step-settings.ts";
 import type { Check } from "../../../../domain/checks/check/check.ts";
 import type { CheckTier } from "../../../../domain/checks/check-tier/check-tier.ts";
-import type { Step } from "../../../../domain/drains/step/step.ts";
+import type { AgentStep } from "../../../../domain/agents/agent-step/agent-step.ts";
 import { FakeCheckRunner } from "../../check-runner/fakes/fake-check-runner.ts";
 import type { AgentRunner } from "../agent-runner.ts";
 import type { FixerInput } from "../types/fixer-input.ts";
@@ -45,7 +45,7 @@ type ScriptedLensCall =
 /** What an unscripted lens's agent call comes to: no findings. */
 const NO_FINDINGS: AgentCallOutcome<LensResult> = {
   kind: "returned",
-  result: { findings: [], previous: [] },
+  result: { findings: [], earlier: [] },
   commits: 0,
 };
 
@@ -86,7 +86,7 @@ type ScriptedStory =
        * works, before it ends, as a person's work on the host might, or the
        * agent's own commits would. It's told the call's step.
        */
-      readonly whileRunning?: (step: Step) => void;
+      readonly whileRunning?: (step: AgentStep) => void;
       /** What setup and each check come to, as the fake check runner takes it. */
       readonly checks?: ConstructorParameters<
         typeof FakeCheckRunner
@@ -213,7 +213,7 @@ export class FakeAgentRunner implements AgentRunner {
     const numbered = () => (runs += 1);
     const replay = <R>(
       call: ScriptedCall<R>,
-      step: Step,
+      step: AgentStep,
       session: string,
     ): AgentCall<R> => {
       const number = numbered();

@@ -16,8 +16,8 @@ import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts
 import { addLensCopies } from "./utils/add-lens-copies.ts";
 import { headOf } from "./utils/head-of.ts";
 import { isTagged } from "./utils/is-tagged.ts";
-import { plainCall } from "./utils/plain-call.ts";
-import { structuredCall } from "./utils/structured-call.ts";
+import { runPlainCall } from "./utils/run-plain-call.ts";
+import { runStructuredCall } from "./utils/run-structured-call.ts";
 
 /**
  * The folders in the target repo that drain's sandboxes write to, as
@@ -109,18 +109,18 @@ export class SandcastleAgentRunner implements AgentRunner {
       kind: "opened",
       sandbox: {
         runImplementer: async (input, settings) =>
-          structuredCall(open, settings, await implementerCall(input)),
+          runStructuredCall(open, settings, await implementerCall(input)),
         retryImplementer: async (retry, settings) =>
-          structuredCall(open, settings, implementerRetry(retry)),
+          runStructuredCall(open, settings, implementerRetry(retry)),
         addLensCopies: (lenses) => addLensCopies(open, lenses),
         runFixer: async (input, settings) =>
-          plainCall(open, settings, await fixerCall(input)),
+          runPlainCall(open, settings, await fixerCall(input)),
         resumeFixer: async (resume, settings) =>
-          plainCall(open, settings, await resumedFixerCall(resume)),
+          runPlainCall(open, settings, await resumedFixerCall(resume)),
         runPolisher: async (input, settings) =>
-          structuredCall(open, settings, await polisherCall(input)),
+          runStructuredCall(open, settings, await polisherCall(input)),
         retryPolisher: async (findings, retry, settings) =>
-          structuredCall(open, settings, polisherRetry(findings, retry)),
+          runStructuredCall(open, settings, polisherRetry(findings, retry)),
         checks: new SandcastleCheckRunner({
           sandbox,
           story: story.id,

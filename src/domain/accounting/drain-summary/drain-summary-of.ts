@@ -11,7 +11,7 @@ import { LENSES } from "../../agents/lens/constants/lenses.ts";
 import type { CompletedStep } from "../../drains/story-run/types/completed-step.ts";
 import type { CheckTier } from "../../checks/check-tier/check-tier.ts";
 import type { DeclinedFinding } from "../../review/declined-finding/declined-finding.ts";
-import type { Step } from "../../drains/step/step.ts";
+import type { AgentStep } from "../../agents/agent-step/agent-step.ts";
 import type { ConsideredStory } from "./types/considered-story.ts";
 
 /**
@@ -20,7 +20,7 @@ import type { ConsideredStory } from "./types/considered-story.ts";
  * in drain's order, since lenses end in whatever order they finish.
  */
 const STEP_ORDER: readonly (
-  | { readonly kind: "agent-calls"; readonly step: Step }
+  | { readonly kind: "agent-calls"; readonly step: AgentStep }
   | { readonly kind: "check-runs"; readonly tier: CheckTier }
 )[] = [
   { kind: "agent-calls", step: "implementer" },
@@ -121,7 +121,7 @@ function resolvedIn(
     ({ lens, outcome }) =>
       lens === finding.lens &&
       outcome.kind === "returned" &&
-      outcome.result.previous.some(
+      outcome.result.earlier.some(
         ({ id, resolved }) => id === finding.id && resolved,
       ),
   );

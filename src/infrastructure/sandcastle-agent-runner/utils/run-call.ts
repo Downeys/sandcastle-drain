@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
-import type { Step } from "../../../domain/drains/step/step.ts";
+import type { AgentStep } from "../../../domain/agents/agent-step/agent-step.ts";
 import { BRING_BACK_AGENT } from "../constants/bring-back-agent.ts";
 import { LEFTOVERS_FILE } from "../constants/leftovers-file.ts";
 import { SYNC_ERRORS } from "../constants/sync-errors.ts";
@@ -9,11 +9,11 @@ import type { CallEnd } from "../types/call-end.ts";
 import type { OpenSandbox } from "../types/open-sandbox.ts";
 import type { RanCall } from "../types/ran-call.ts";
 import { asAgentCall } from "./as-agent-call.ts";
+import { endWithCommitsSaved } from "./end-with-commits-saved.ts";
 import { isTagged } from "./is-tagged.ts";
 import { mustExec } from "./must-exec.ts";
 import { oneLine } from "./one-line.ts";
 import { runAgent } from "./run-agent.ts";
-import { saveSandboxCommits } from "./save-sandbox-commits.ts";
 import { syncFailure } from "./sync-failure.ts";
 import { treeCheck } from "./tree-check.ts";
 import { withCleanTree } from "./with-clean-tree.ts";
@@ -57,7 +57,7 @@ export async function runCall(
   }: {
     readonly agent: AgentProvider;
     readonly prompt: string;
-    readonly step: Step;
+    readonly step: AgentStep;
   },
 ): Promise<RanCall> {
   open.runs += 1;
@@ -103,14 +103,7 @@ async function afterCall(
       outcome = { kind: "out-of-step", reason: difference };
     }
   }
-  if (outcome.kind === "out-of-step") {
-    const saved = await saveSandboxCommits(open, call);
-    return {
-      end: { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` },
-      ...left,
-    };
-  }
-  return { end: outcome, ...left };
+  return { end: await endWithCommitsSaved(open, call, outcome), ...left };
 }
 
 /**

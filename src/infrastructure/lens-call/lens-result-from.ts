@@ -33,7 +33,7 @@ export function lensResultFrom(
   );
   return {
     findings: identifiedFindings(lens, findings, { from }),
-    previous: reported.previous,
+    earlier: reported.earlier,
   };
 }
 
