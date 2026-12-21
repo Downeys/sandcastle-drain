@@ -1,6 +1,6 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import type { StoryHeading } from "../../domain/work/story/types/story-heading.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { QUIET_LENSES } from "./quiet-lenses.ts";
 
 /**
@@ -29,7 +29,7 @@ export function quietRound({
   /** The fake agent runner's calls, by their kind. */
   readonly calls: readonly string[];
   /** The round's events, all but its agent calls'. */
-  readonly events: readonly DrainFeatureEvent[];
+  readonly events: readonly DrainEvent[];
   /** Its lenses' step events and agent calls' events, as `<kind> <step>`. */
   readonly steps: readonly string[];
   /** Its agent calls' ledger lines, as `<step> <transcript>`. */
@@ -57,13 +57,13 @@ export function quietRound({
         lenses: QUIET_LENSES,
         notApplicable: [{ lens: "ui-ux", because: uiUx }],
       },
-      ...QUIET_LENSES.map((lens): DrainFeatureEvent => ({
+      ...QUIET_LENSES.map((lens): DrainEvent => ({
         kind: "step-started",
         story: heading,
         step: lens,
         settings: DEFAULT_STEPS.lenses[lens],
       })),
-      ...QUIET_LENSES.map((lens): DrainFeatureEvent => ({
+      ...QUIET_LENSES.map((lens): DrainEvent => ({
         kind: "step-ended",
         story: heading,
         step: lens,

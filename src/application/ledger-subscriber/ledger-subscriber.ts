@@ -1,8 +1,8 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import type { StoryHeading } from "../../domain/work/story/types/story-heading.ts";
 import { failureFingerprintOf } from "../../domain/checks/failure-fingerprint/failure-fingerprint-of.ts";
 import type { LedgerLine } from "../../domain/accounting/ledger-line/ledger-line.ts";
 import type { Ledger } from "../contracts/ledger/ledger.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 
 /** What a drain's ledger lines all hold. */
 type DrainFields = {
@@ -26,9 +26,9 @@ type DrainFields = {
 export function ledgerSubscriber(
   ledger: Ledger,
   drain: DrainFields,
-  onEvent: (event: DrainFeatureEvent) => void,
+  onEvent: (event: DrainEvent) => void,
 ): {
-  readonly hear: (event: DrainFeatureEvent) => void;
+  readonly hear: (event: DrainEvent) => void;
   readonly settled: () => Promise<void>;
   readonly lines: () => readonly LedgerLine[];
 } {
@@ -68,14 +68,14 @@ export function ledgerSubscriber(
  * event that says it wasn't written.
  */
 function recordedOf(
-  event: DrainFeatureEvent,
+  event: DrainEvent,
   drain: DrainFields,
 ):
   | {
       readonly story: StoryHeading | null;
       readonly line: LedgerLine;
       readonly about: Extract<
-        DrainFeatureEvent,
+        DrainEvent,
         { kind: "ledger-not-written" }
       >["about"];
     }
@@ -104,7 +104,7 @@ function agentCallLine(
     step,
     settings,
     call,
-  }: Extract<DrainFeatureEvent, { kind: "agent-call-ended" }>,
+  }: Extract<DrainEvent, { kind: "agent-call-ended" }>,
   { drain, feature, label }: DrainFields,
 ): LedgerLine {
   return {
@@ -135,7 +135,7 @@ function agentCallLine(
  * fingerprint, or `null` once it passes.
  */
 function checkRunLine(
-  { story, run }: Extract<DrainFeatureEvent, { kind: "check-run-ended" }>,
+  { story, run }: Extract<DrainEvent, { kind: "check-run-ended" }>,
   { drain, feature, label }: DrainFields,
 ): LedgerLine {
   const failed = failureFingerprintOf([run])?.[0];

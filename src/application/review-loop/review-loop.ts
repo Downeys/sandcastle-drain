@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { lensesThatApply } from "../../domain/agents/lens/lenses-that-apply.ts";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
 import { pathsOf } from "../../domain/review/changes/paths-of.ts";
@@ -9,7 +10,6 @@ import type { Config } from "../../domain/work/config/config.ts";
 import type { Story } from "../../domain/work/story/story.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
 import type { Git } from "../contracts/git/git.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { fixLoop } from "../fix-loop/fix-loop.ts";
 import { polish } from "../polish/polish.ts";
 import { reviewRound } from "../review-round/review-round.ts";
@@ -48,7 +48,7 @@ export async function reviewLoop(
     readonly config: Config;
     readonly git: Git;
     readonly state: StoryRunState;
-    readonly onEvent: (event: DrainFeatureEvent) => void;
+    readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<
   { readonly kind: "green"; readonly latest: readonly CheckRun[] } | NeedsHuman

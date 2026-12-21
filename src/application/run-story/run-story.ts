@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { storyHeadingOf } from "../../domain/work/story/story-heading-of.ts";
 import { afterImplementer } from "../../domain/agents/implementer-result/after-implementer.ts";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
@@ -10,7 +11,6 @@ import type { Story } from "../../domain/work/story/story.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
 import type { Git } from "../contracts/git/git.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { fixLoop } from "../fix-loop/fix-loop.ts";
 import { keepEarlierAttempt } from "../keep-earlier-attempt/keep-earlier-attempt.ts";
 import { reviewLoop } from "../review-loop/review-loop.ts";
@@ -44,7 +44,7 @@ export async function runStory(
     readonly agentRunner: AgentRunner;
     /** The story run's state, which saves each step it completes. */
     readonly state: StoryRunState;
-    readonly onEvent: (event: DrainFeatureEvent) => void;
+    readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<{
   readonly outcome: StoryRunOutcome;

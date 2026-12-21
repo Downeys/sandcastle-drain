@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { PolisherResult } from "../../domain/agents/polisher-result/polisher-result.ts";
@@ -7,7 +8,6 @@ import type { Finding } from "../../domain/review/finding/finding.ts";
 import type { Config } from "../../domain/work/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
 import { fakeStorySandbox } from "../contracts/agent-runner/fakes/fake-story-sandbox.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { callName } from "../fixtures/call-name.ts";
 import { configWith } from "../fixtures/config-with.ts";
 import { declinedIt } from "../fixtures/declined-it.ts";
@@ -233,7 +233,7 @@ async function polishing(
 ) {
   const { sandbox, runner } = await fakeStorySandbox(script, LEDGER_SANDBOX);
   const state = storyRunStateInMemory();
-  const events: DrainFeatureEvent[] = [];
+  const events: DrainEvent[] = [];
   const result = await polish(sandbox, {
     work: { story: LEDGER },
     findings,

@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import { LENSES } from "../../domain/agents/lens/constants/lenses.ts";
@@ -8,7 +9,6 @@ import type { Config } from "../../domain/work/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
 import { fakeStorySandbox } from "../contracts/agent-runner/fakes/fake-story-sandbox.ts";
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { callName } from "../fixtures/call-name.ts";
 import { commitsEach } from "../fixtures/commits-each.ts";
 import { configWith } from "../fixtures/config-with.ts";
@@ -586,7 +586,7 @@ async function looped(
   script.whileRunning?.("implementer");
   const { sandbox, runner } = await fakeStorySandbox(script, LEDGER_SANDBOX);
   const state = storyRunStateInMemory();
-  const events: DrainFeatureEvent[] = [];
+  const events: DrainEvent[] = [];
   const result = await reviewLoop(sandbox, {
     story: LEDGER,
     storyBranch: "story/accounting/ledger",

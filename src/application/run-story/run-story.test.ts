@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../domain/agents/implementer-result/implementer-result.ts";
@@ -7,7 +8,6 @@ import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.
 import type { Story } from "../../domain/work/story/story.ts";
 import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { agentCall } from "../fixtures/agent-call.ts";
 import { callName } from "../fixtures/call-name.ts";
 import { asks } from "../fixtures/asks.ts";
@@ -792,7 +792,7 @@ function storyRun({
 }) {
   const agentRunner = new FakeAgentRunner({ [of.id]: script });
   const state = storyRunStateInMemory();
-  const events: DrainFeatureEvent[] = [];
+  const events: DrainEvent[] = [];
   const running = git.createBranch("feature/accounting", "main").then(() =>
     runStory(of, `story/accounting/${of.id}`, {
       feature: feature([of]),

@@ -1,8 +1,8 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { expect, test } from "vitest";
 import type { LedgerLine } from "../../domain/accounting/ledger-line/ledger-line.ts";
 import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
 import { FakeLedger } from "../contracts/ledger/fakes/fake-ledger.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { agentCall } from "../fixtures/agent-call.ts";
 import { done } from "../fixtures/done.ts";
 import { FIXED } from "../fixtures/fixed.ts";
@@ -342,7 +342,7 @@ const SETTINGS: StepSettings = {
 };
 
 /** The ledger story's implementer's agent call ended, done. */
-const IMPLEMENTED: DrainFeatureEvent = {
+const IMPLEMENTED: DrainEvent = {
   kind: "agent-call-ended",
   story: HEADING,
   step: "implementer",
@@ -351,7 +351,7 @@ const IMPLEMENTED: DrainFeatureEvent = {
 };
 
 /** The ledger story's run of the full check `tests` ended, passed. */
-const TESTS_PASSED: DrainFeatureEvent = {
+const TESTS_PASSED: DrainEvent = {
   kind: "check-run-ended",
   story: HEADING,
   run: PASSED_RUN,
@@ -365,7 +365,7 @@ const TESTS_PASSED: DrainFeatureEvent = {
  * kept, in order, the lines the subscriber made, and the events it emitted.
  */
 async function recorded(
-  events: readonly DrainFeatureEvent[],
+  events: readonly DrainEvent[],
   {
     ledger = new FakeLedger(),
     label = "",
@@ -373,9 +373,9 @@ async function recorded(
 ): Promise<{
   readonly lines: readonly LedgerLine[];
   readonly made: readonly LedgerLine[];
-  readonly said: readonly DrainFeatureEvent[];
+  readonly said: readonly DrainEvent[];
 }> {
-  const said: DrainFeatureEvent[] = [];
+  const said: DrainEvent[] = [];
   const subscriber = ledgerSubscriber(
     ledger,
     { drain: "2026-12-14T103205Z", feature: "accounting", label },

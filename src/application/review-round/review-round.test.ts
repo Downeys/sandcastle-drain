@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { expect, test } from "vitest";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { Lens } from "../../domain/agents/lens/lens.ts";
@@ -8,7 +9,6 @@ import type { Config } from "../../domain/work/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
 import type { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
 import { fakeStorySandbox } from "../contracts/agent-runner/fakes/fake-story-sandbox.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { callName } from "../fixtures/call-name.ts";
 import { configWith } from "../fixtures/config-with.ts";
 import { finding } from "../fixtures/finding.ts";
@@ -418,14 +418,14 @@ async function reviewing(
     };
     readonly config?: Config;
     readonly onEvent?: (
-      event: DrainFeatureEvent,
+      event: DrainEvent,
       calls: FakeAgentRunner["calls"],
     ) => void;
   } = {},
 ) {
   const { sandbox, runner } = await fakeStorySandbox(script, LEDGER_SANDBOX);
   const state = storyRunStateInMemory();
-  const events: DrainFeatureEvent[] = [];
+  const events: DrainEvent[] = [];
   const review = reviewRound(sandbox, {
     work: { story: LEDGER },
     round: 1,

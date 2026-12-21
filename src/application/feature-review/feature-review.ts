@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
 import type { Config } from "../../domain/work/config/config.ts";
 import type { Disposition } from "../../domain/review/disposition/disposition.ts";
@@ -11,7 +12,6 @@ import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
 import type { Git } from "../contracts/git/git.ts";
 import { FEATURE_REVIEW_SANDBOX } from "./constants/feature-review-sandbox.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import type { FeatureReviewResult } from "./types/feature-review-result.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { fixLoop } from "../fix-loop/fix-loop.ts";
@@ -32,7 +32,7 @@ type Context = {
   readonly config: Config;
   readonly git: Git;
   readonly agentRunner: AgentRunner;
-  readonly onEvent: (event: DrainFeatureEvent) => void;
+  readonly onEvent: (event: DrainEvent) => void;
 };
 
 /**

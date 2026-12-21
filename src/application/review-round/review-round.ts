@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { afterReviewRound } from "../../domain/review/after-review-round/after-review-round.ts";
 import type { RoundLenses } from "../../domain/agents/lens/types/round-lenses.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
@@ -14,7 +15,6 @@ import type { LensInput } from "../contracts/agent-runner/types/lens-input.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
 import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
@@ -89,7 +89,7 @@ export async function reviewRound(
     readonly config: Config;
     /** Where each step it completes is saved. */
     readonly state: Pick<StoryRunState, "completed">;
-    readonly onEvent: (event: DrainFeatureEvent) => void;
+    readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<
   | { readonly kind: "reviewed" }

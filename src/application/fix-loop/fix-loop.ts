@@ -1,3 +1,4 @@
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import { agentCallProblem } from "../../domain/agents/agent-call-outcome/agent-call-problem.ts";
 import { afterFullChecks } from "../../domain/checks/after-full-checks/after-full-checks.ts";
 import { FIXER_RUNS } from "../../domain/checks/after-full-checks/constants/fixer-runs.ts";
@@ -8,7 +9,6 @@ import { failureFingerprintOf } from "../../domain/checks/failure-fingerprint/fa
 import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
-import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts";
@@ -44,7 +44,7 @@ export async function fixLoop(
     readonly settings: StepSettings;
     /** Where each step it completes is saved. */
     readonly state: Pick<StoryRunState, "completed">;
-    readonly onEvent: (event: DrainFeatureEvent) => void;
+    readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<
   { readonly kind: "green"; readonly latest: readonly CheckRun[] } | NeedsHuman
