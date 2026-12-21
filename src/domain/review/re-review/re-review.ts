@@ -1,6 +1,7 @@
 import type { Finding } from "../finding/finding.ts";
 import type { Lens } from "../../agents/lens/lens.ts";
 import type { NotApplicableLens } from "../../agents/lens/types/not-applicable-lens.ts";
+import type { RoundLenses } from "../../agents/lens/types/round-lenses.ts";
 import { RE_REVIEWS } from "./constants/re-reviews.ts";
 
 /**
@@ -31,13 +32,11 @@ export function reReview({
   };
 }):
   | { readonly kind: "reviewed" }
-  | {
+  | ({
       readonly kind: "re-review";
       /** The re-review's round. */
       readonly round: number;
-      readonly applying: readonly Lens[];
-      readonly notApplicable: readonly NotApplicableLens[];
-    } {
+    } & RoundLenses) {
   if (round >= 1 + RE_REVIEWS) return { kind: "reviewed" };
   const applying: Lens[] = [];
   const notApplicable: NotApplicableLens[] = [];

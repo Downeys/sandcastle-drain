@@ -1,4 +1,5 @@
 import { afterReviewRound } from "../../domain/review/after-review-round/after-review-round.ts";
+import type { RoundLenses } from "../../domain/agents/lens/types/round-lenses.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { Changes } from "../../domain/review/changes/changes.ts";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
@@ -9,7 +10,6 @@ import type { LensResult } from "../../domain/agents/lens-result/lens-result.ts"
 import { reopenedFindings } from "../../domain/review/earlier-finding/reopened-findings.ts";
 import { triage } from "../../domain/review/triage/triage.ts";
 import type { EarlierFinding } from "../../domain/review/earlier-finding/earlier-finding.ts";
-import type { NotApplicableLens } from "../../domain/agents/lens/types/not-applicable-lens.ts";
 import type { LensInput } from "../contracts/agent-runner/types/lens-input.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
@@ -67,10 +67,7 @@ export async function reviewRound(
      * The config's lenses that review the story in this round, in its
      * order, and its other lenses, with why they don't.
      */
-    readonly lenses: {
-      readonly applying: readonly Lens[];
-      readonly notApplicable: readonly NotApplicableLens[];
-    };
+    readonly lenses: RoundLenses;
     /**
      * The changes the lenses review: the story's in round 1, and in a
      * re-review those since the previous round, from the commit the sandbox
