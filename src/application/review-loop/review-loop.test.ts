@@ -18,16 +18,15 @@ import { failing } from "../fixtures/failing.ts";
 import { finding } from "../fixtures/finding.ts";
 import { FIXED } from "../fixtures/fixed.ts";
 import { fixedIt } from "../fixtures/fixed-it.ts";
-import { fixerCall } from "../fixtures/fixer-call.ts";
 import { found } from "../fixtures/found.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
 import { LEDGER_SANDBOX } from "../fixtures/ledger-sandbox.ts";
-import { PASSING } from "../fixtures/passing.ts";
+import { PASSED_RUN } from "../fixtures/passed-run.ts";
 import { polished } from "../fixtures/polished.ts";
 import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
 import { storyRunStateInMemory } from "../fixtures/story-run-state-in-memory.ts";
 import { TESTS } from "../fixtures/tests.ts";
-import { fixReviewAndPolish } from "./review-loop.ts";
+import { reviewLoop } from "./review-loop.ts";
 
 test.each([
   {
@@ -45,7 +44,7 @@ test.each([
   async ({ changed, lenses, notApplicable }) => {
     const git = new FakeGit();
 
-    const { runner, events } = await afterImplementer(
+    const { runner, events } = await looped(
       {
         whileRunning: () => {
           git.commit("story/accounting/ledger", { [changed]: "1\n" });
@@ -83,7 +82,7 @@ test.each<[Category, string]>([
     const git = new FakeGit();
     const routed = finding("security", 1, category, { file });
 
-    const { result, runner } = await afterImplementer(
+    const { result, runner } = await looped(
       {
         whileRunning: commitsEach(git),
         lenses: { security: [found(routed)] },
@@ -94,7 +93,6 @@ test.each<[Category, string]>([
 
     expect(runner.calls.map(callName)).toEqual([
       "opened",
-      "full tests",
       "lens-copies-added",
       ...QUIET_LENSES.map(() => "lens-ran"),
       "lens-copies-removed",
@@ -114,16 +112,29 @@ test.each<[Category, string]>([
   },
 );
 
+test("tells each lens of the first round the latest run of each full check, and gives them back when the round sends the polisher nothing", async () => {
+  const { result, runner } = await looped({});
+
+  expect({
+    told: runner.calls.flatMap((call) =>
+      call.kind === "lens-ran" ? [call.input.fullChecks] : [],
+    ),
+    result,
+  }).toEqual({
+    told: QUIET_LENSES.map(() => [PASSED_RUN]),
+    result: { kind: "green", latest: [PASSED_RUN] },
+  });
+});
+
 test("a story whose full checks fail after its polish, and fail the same way after the fixer, needs a human", async () => {
   const git = new FakeGit();
 
-  const { result, runner } = await afterImplementer(
+  const { result, runner } = await looped(
     {
       whileRunning: commitsEach(git),
       checks: {
         checks: {
           tests: [
-            PASSING,
             failing(1, "FAIL ledger.test.ts\n"),
             failing(1, "FAIL ledger.test.ts\n"),
           ],
@@ -150,79 +161,13 @@ test("a story whose full checks fail after its polish, and fail the same way aft
   });
 });
 
-test("starts a fresh fix loop after the polish: a new fixer session, with its own 5 runs, and its full checks' rounds from 0", async () => {
-  const { result, runner, events, state } = await afterImplementer({
-    checks: {
-      checks: {
-        tests: [
-          failing(1, "FAIL one\n"),
-          PASSING,
-          failing(1, "FAIL two\n"),
-          PASSING,
-        ],
-      },
-    },
-    fixer: [fixerCall(2, FIXED, "fixer-session-1"), FIXED],
-    lenses: { security: [found(DEFECT)] },
-    polisher: [polished([fixedIt(DEFECT)])],
-  });
-
-  expect(runner.calls.map(callName)).toEqual([
-    "opened",
-    "full tests",
-    "fixed",
-    "full tests",
-    "lens-copies-added",
-    ...QUIET_LENSES.map(() => "lens-ran"),
-    "lens-copies-removed",
-    "polished",
-    "full tests",
-    "fixed",
-    "full tests",
-  ]);
-  expect(
-    runner.calls.flatMap((call) =>
-      call.kind === "fixed"
-        ? [call.input.failing.map(({ output }) => output)]
-        : [],
-    ),
-  ).toEqual([["FAIL one\n"], ["FAIL two\n"]]);
-  expect(
-    events.flatMap((event) =>
-      event.kind === "step-started" && event.step === "fixer"
-        ? [event.run]
-        : [],
-    ),
-  ).toEqual([
-    { number: 1, of: 5 },
-    { number: 1, of: 5 },
-  ]);
-  expect(
-    state
-      .steps()
-      .map((step) =>
-        "round" in step ? `${step.step} ${step.round}` : step.step,
-      ),
-  ).toEqual([
-    "full-checks 0",
-    "fixer 1",
-    "full-checks 1",
-    "review-round 1",
-    "polisher 1",
-    "full-checks 0",
-    "fixer 1",
-    "full-checks 1",
-  ]);
-  expect(result).toMatchObject({ kind: "green" });
-});
-
 test("re-reviews what the polish changed, each lens in a new agent call told its round, the changes since the commit the previous round reviewed, its earlier findings with the polisher's dispositions, and its first number", async () => {
   const git = new FakeGit();
   const gap = finding("completeness", 1, "acceptance gap");
   const suggestion = finding("completeness", 2, "suggestion");
   const injection = finding("security", 1, "security");
 
-  const { result, runner } = await afterImplementer(
+  const { result, runner } = await looped(
     {
       whileRunning: commitsEach(git),
       lenses: {
@@ -265,7 +210,7 @@ test("re-reviews what the polish changed, each lens in a new agent call told its
           durationMs: 1_000,
           outcome: { kind: "passed" },
           output: "",
-          log: "ledger/6-full-tests.log",
+          log: "ledger/5-full-tests.log",
         },
       ],
       numberFrom,
@@ -294,7 +239,7 @@ test("re-runs conventions, security and each lens the polisher got a finding of,
   const git = new FakeGit();
   const gap = finding("completeness", 1, "acceptance gap");
 
-  const { events } = await afterImplementer(
+  const { events } = await looped(
     {
       whileRunning: (step) => {
         if (step === "implementer") {
@@ -336,7 +281,7 @@ test("ends green after one polish when its re-review sends the polisher nothing"
   const unproven = finding("security", 2, "defect", { proven: false });
   const slow = finding("conventions", 1, "performance");
 
-  const { result, runner, state } = await afterImplementer(
+  const { result, runner, state } = await looped(
     {
       whileRunning: commitsEach(git),
       lenses: {
@@ -366,7 +311,7 @@ test("re-reviews a story at most twice: the third round's findings are polished 
   const git = new FakeGit();
   const defects = [1, 2, 3].map((n) => finding("security", n, "defect"));
 
-  const { result, runner } = await afterImplementer(
+  const { result, runner } = await looped(
     {
       whileRunning: commitsEach(git),
       lenses: { security: defects.map((defect) => found(defect)) },
@@ -385,7 +330,6 @@ test("re-reviews a story at most twice: the third round's findings are polished 
   ];
   expect(runner.calls.map(callName)).toEqual([
     "opened",
-    "full tests",
     "lens-copies-added",
     ...QUIET_LENSES.map(() => "lens-ran"),
     "lens-copies-removed",
@@ -403,7 +347,7 @@ test("re-reviews a story at most twice: the third round's findings are polished 
 test("runs no re-review when nothing changed since the previous round: the polisher declined everything, with no commit, and the fix loop changed nothing", async () => {
   const git = new FakeGit();
 
-  const { result, runner, events, state } = await afterImplementer(
+  const { result, runner, events, state } = await looped(
     {
       whileRunning: (step) => {
         if (step === "implementer") {
@@ -429,7 +373,7 @@ test("reopens a finding the polisher said it fixed that its lens reports unresol
   const git = new FakeGit();
   const naming = finding("conventions", 1, "convention");
 
-  const { result, runner, events, state } = await afterImplementer(
+  const { result, runner, events, state } = await looped(
     {
       whileRunning: commitsEach(git),
       lenses: {
@@ -466,7 +410,7 @@ test("reopens a finding the polisher said it fixed that its lens reports unresol
 test("numbers a lens's findings in each re-review on from every finding it returned in earlier rounds, triaged anywhere, but not its reopened ones", async () => {
   const git = new FakeGit();
 
-  const { runner } = await afterImplementer(
+  const { runner } = await looped(
     {
       whileRunning: commitsEach(git),
       lenses: {
@@ -513,7 +457,7 @@ test("in a re-review, tells the polisher the story's whole changes, and routes i
   // ledger.txt changed in the implementer's commit, before round 2.
   const design = finding("security", 2, "design", { file: "ledger.txt" });
 
-  const { runner, state } = await afterImplementer(
+  const { runner, state } = await looped(
     {
       whileRunning: commitsEach(git),
       lenses: { security: [found(DEFECT), found(design)] },
@@ -549,7 +493,7 @@ test("saves each step of a re-reviewed story in order, each review round with th
   const tips: string[] = [];
   const commits = commitsEach(git);
 
-  const { state } = await afterImplementer(
+  const { state } = await looped(
     {
       whileRunning: () => {
         commits();
@@ -567,7 +511,6 @@ test("saves each step of a re-reviewed story in order, each review round with th
       "round" in step ? `${step.step} ${step.round}` : step.step,
     ),
   ).toEqual([
-    "full-checks 0",
     "review-round 1",
     "polisher 1",
     "full-checks 0",
@@ -586,7 +529,7 @@ test("saves each step of a re-reviewed story in order, each review round with th
 test("a story whose lens has a problem in a re-review needs a human", async () => {
   const git = new FakeGit();
 
-  const { result } = await afterImplementer(
+  const { result } = await looped(
     {
       whileRunning: commitsEach(git),
       lenses: {
@@ -607,27 +550,6 @@ test("a story whose lens has a problem in a re-review needs a human", async () =
   });
 });
 
-test("runs no review round for a story whose fix loop needs a human", async () => {
-  const { runner } = await afterImplementer({
-    checks: {
-      checks: {
-        tests: [
-          failing(1, "FAIL ledger.test.ts\n"),
-          failing(1, "FAIL ledger.test.ts\n"),
-        ],
-      },
-    },
-    fixer: [FIXED],
-  });
-
-  expect(runner.calls.map(callName)).toEqual([
-    "opened",
-    "full tests",
-    "fixed",
-    "full tests",
-  ]);
-});
-
 /** The ledger story's heading, which its events carry. */
 const HEADING = { id: "ledger", title: "Story ledger" };
 
@@ -644,15 +566,15 @@ function unresolved(id: string): AgentCallOutcome<LensResult> {
 }
 
 /**
- * Runs the ledger story's steps after its implementer, in its sandbox, which
- * replays this script, under the fake config's defaults unless the test
- * gives its own. Its story branch is cut from the accounting feature branch,
- * cut from main, in the test's git if it gives one. The script's
- * `whileRunning` runs once first, as it ran during the implementer's agent
- * call. Gives back how the steps ended, the sandbox's runner, its events,
- * and its state.
+ * Runs the ledger story's review loop, after full checks that passed, in its
+ * sandbox, which replays this script, under the fake config's defaults
+ * unless the test gives its own. Its story branch is cut from the accounting
+ * feature branch, cut from main, in the test's git if it gives one. The
+ * script's `whileRunning` runs once first, as it ran during the
+ * implementer's agent call. Gives back how the loop ended, the sandbox's
+ * runner, its events, and its state.
  */
-async function afterImplementer(
+async function looped(
   script: Parameters<typeof fakeStorySandbox>[0],
   {
     git = new FakeGit(),
@@ -665,10 +587,11 @@ async function afterImplementer(
   const { sandbox, runner } = await fakeStorySandbox(script, LEDGER_SANDBOX);
   const state = storyRunStateInMemory();
   const events: DrainFeatureEvent[] = [];
-  const result = await fixReviewAndPolish(sandbox, {
+  const result = await reviewLoop(sandbox, {
     story: LEDGER,
     storyBranch: "story/accounting/ledger",
     featureBranch: "feature/accounting",
+    latest: [PASSED_RUN],
     config,
     git,
     state,

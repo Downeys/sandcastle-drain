@@ -9,13 +9,23 @@ import { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runn
 import { FakeGit } from "../contracts/git/fakes/fake-git.ts";
 import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import { agentCall } from "../fixtures/agent-call.ts";
+import { callName } from "../fixtures/call-name.ts";
 import { asks } from "../fixtures/asks.ts";
 import { configWith } from "../fixtures/config-with.ts";
+import { DEFECT } from "../fixtures/defect.ts";
 import { done } from "../fixtures/done.ts";
+import { failing } from "../fixtures/failing.ts";
+import { FIXED } from "../fixtures/fixed.ts";
+import { fixedIt } from "../fixtures/fixed-it.ts";
+import { fixerCall } from "../fixtures/fixer-call.ts";
+import { found } from "../fixtures/found.ts";
 import { feature } from "../fixtures/feature.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
 import { noResult } from "../fixtures/no-result.ts";
 import { opens } from "../fixtures/opens.ts";
+import { PASSING } from "../fixtures/passing.ts";
+import { polished } from "../fixtures/polished.ts";
+import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
 import { quietRound } from "../fixtures/quiet-round.ts";
 import { SESSION } from "../fixtures/session.ts";
 import { story } from "../fixtures/story.ts";
@@ -355,6 +365,111 @@ test("closes a story's sandbox after its implementer, its full checks and its re
     ...quietReview(3).calls,
     "closed",
   ]);
+});
+
+test("runs no review round for a story whose fix loop needs a human", async () => {
+  const { running, agentRunner } = storyRun({
+    script: {
+      ...LEDGER_DRAINS,
+      checks: {
+        checks: {
+          tests: [
+            failing(1, "FAIL ledger.test.ts\n"),
+            failing(1, "FAIL ledger.test.ts\n"),
+          ],
+        },
+      },
+      fixer: [FIXED],
+    },
+  });
+  const { outcome } = await running;
+
+  expect(agentRunner.calls.map(callName)).toEqual([
+    "opened",
+    "implemented",
+    "full tests",
+    "fixed",
+    "full tests",
+    "closed",
+  ]);
+  expect(outcome).toEqual({
+    kind: "needs-human",
+    reason:
+      "the fixer's run 1 left the full checks failing the same way: tests",
+  });
+});
+
+test("starts a fresh fix loop after the polish: a new fixer session, with its own 5 runs, and its full checks' rounds from 0", async () => {
+  const { running, agentRunner, events, state } = storyRun({
+    script: {
+      ...LEDGER_DRAINS,
+      checks: {
+        checks: {
+          tests: [
+            failing(1, "FAIL one\n"),
+            PASSING,
+            failing(1, "FAIL two\n"),
+            PASSING,
+          ],
+        },
+      },
+      fixer: [fixerCall(2, FIXED, "fixer-session-1"), FIXED],
+      lenses: { security: [found(DEFECT)] },
+      polisher: [polished([fixedIt(DEFECT)])],
+    },
+  });
+  const { outcome } = await running;
+
+  expect(agentRunner.calls.map(callName)).toEqual([
+    "opened",
+    "implemented",
+    "full tests",
+    "fixed",
+    "full tests",
+    "lens-copies-added",
+    ...QUIET_LENSES.map(() => "lens-ran"),
+    "lens-copies-removed",
+    "polished",
+    "full tests",
+    "fixed",
+    "full tests",
+    "closed",
+  ]);
+  expect(
+    agentRunner.calls.flatMap((call) =>
+      call.kind === "fixed"
+        ? [call.input.failing.map(({ output }) => output)]
+        : [],
+    ),
+  ).toEqual([["FAIL one\n"], ["FAIL two\n"]]);
+  expect(
+    events.flatMap((event) =>
+      event.kind === "step-started" && event.step === "fixer"
+        ? [event.run]
+        : [],
+    ),
+  ).toEqual([
+    { number: 1, of: 5 },
+    { number: 1, of: 5 },
+  ]);
+  expect(
+    state
+      .steps()
+      .map((step) =>
+        "round" in step ? `${step.step} ${step.round}` : step.step,
+      ),
+  ).toEqual([
+    "implementer",
+    "full-checks 0",
+    "fixer 1",
+    "full-checks 1",
+    "review-round 1",
+    "polisher 1",
+    "full-checks 0",
+    "fixer 1",
+    "full-checks 1",
+  ]);
+  expect(outcome).toMatchObject({ kind: "drained" });
 });
 
 test("closes a story's sandbox when its implementer throws, and throws its error", async () => {

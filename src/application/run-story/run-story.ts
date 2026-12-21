@@ -10,11 +10,12 @@ import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
 import type { Git } from "../contracts/git/git.ts";
 import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
+import { fixLoop } from "../fix-loop/fix-loop.ts";
 import { keepEarlierAttempt } from "../keep-earlier-attempt/keep-earlier-attempt.ts";
+import { reviewLoop } from "../review-loop/review-loop.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
-import { fixReviewAndPolish } from "../review-loop/review-loop.ts";
 
 /**
  * One story run (GLOSSARY.md), on its own story branch and sandbox. Gives
@@ -159,15 +160,26 @@ export async function runStory(
     });
     outcome = afterImplementer(call);
     if (outcome.kind === "drained") {
-      const after = await fixReviewAndPolish(sandbox, {
-        story,
-        storyBranch,
-        featureBranch,
-        config,
-        git,
+      const fixed = await fixLoop(sandbox, {
+        work: { story },
+        fullChecks: config.checks.full,
+        settings: config.steps.fixer,
         state,
         onEvent,
       });
+      const after =
+        fixed.kind === "needs-human"
+          ? fixed
+          : await reviewLoop(sandbox, {
+              story,
+              storyBranch,
+              featureBranch,
+              latest: fixed.latest,
+              config,
+              git,
+              state,
+              onEvent,
+            });
       if (after.kind === "needs-human") {
         outcome = needsHuman(after.reason);
       } else {

@@ -186,6 +186,10 @@ _Avoid_: diff (for the concept), changeset, delta
 A review round after the first, limited to what changed since the previous round.
 _Avoid_: second pass, follow-up review
 
+**Review loop**:
+A story's review rounds, each one that sends findings to the polisher followed by its polish and fix loop, until a round sends the polisher nothing, the polish changed nothing, or the re-reviews run out.
+_Avoid_: review cycle, review pass
+
 **Feature review**:
 The single review round over a whole feature after its last story, together with its polish and checks.
 _Avoid_: final review, feature-level pass

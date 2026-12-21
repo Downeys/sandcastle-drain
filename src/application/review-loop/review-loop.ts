@@ -16,23 +16,24 @@ import { reviewRound } from "../review-round/review-round.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 
 /**
- * A story's steps after an implementer that's done (ADR 0004): the fix loop,
- * then a review round, and when the round sends findings to the polisher,
- * the polish and a fresh fix loop, with its own fixer runs and session. Then
- * up to two re-reviews, each of what changed since the previous round, each
- * followed in turn by its polish and fix loop. The review ends with a round
- * that sends the polisher nothing, after the last re-review's fix loop, or
- * when nothing changed since the previous round.
+ * The review loop (GLOSSARY.md, ADR 0004) of a story whose full checks pass
+ * after its implementer: a review round, and when the round sends findings
+ * to the polisher, the polish and a fresh fix loop, with its own fixer runs
+ * and session. Then up to two re-reviews, each of what changed since the
+ * previous round, each followed in turn by its polish and fix loop. The loop
+ * ends with a round that sends the polisher nothing, after the last
+ * re-review's fix loop, or when nothing changed since the previous round.
  *
  * Gives back `green` once the full checks pass after the last step, with
  * their latest runs, or why the story needs a human.
  */
-export async function fixReviewAndPolish(
+export async function reviewLoop(
   sandbox: StorySandbox,
   {
     story,
     storyBranch,
     featureBranch,
+    latest: passed,
     config,
     git,
     state,
@@ -41,6 +42,8 @@ export async function fixReviewAndPolish(
     readonly story: Story;
     readonly storyBranch: string;
     readonly featureBranch: string;
+    /** The latest run of each full check, which all passed. */
+    readonly latest: readonly CheckRun[];
     readonly config: Config;
     readonly git: Git;
     readonly state: StoryRunState;
@@ -57,8 +60,6 @@ export async function fixReviewAndPolish(
     state,
     onEvent,
   };
-  const fixed = await fixLoop(sandbox, loop);
-  if (fixed.kind === "needs-human") return fixed;
   // The story's whole changes bound the polisher's work, and triage's design
   // rule, in every round. Lenses can't change the story, so in round 1 they
   // are the changes the lenses review.
@@ -68,7 +69,7 @@ export async function fixReviewAndPolish(
     changedFiles: pathsOf(storyChanges),
     uiFiles: config.uiFiles,
   });
-  let latest = fixed.latest;
+  let latest = passed;
   // What the previous round sent to the polisher, and its answers.
   let previous: {
     readonly routed: readonly Finding[];
