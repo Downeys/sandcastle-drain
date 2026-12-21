@@ -479,7 +479,7 @@ test("numbers a lens's findings in each re-review on from every finding it retur
             kind: "returned",
             result: {
               findings: [finding("security", 3, "defect")],
-              previous: [{ id: "security-1", resolved: false }],
+              earlier: [{ id: "security-1", resolved: false }],
             },
             commits: 0,
           },
@@ -638,7 +638,7 @@ const HEADING = { id: "ledger", title: "Story ledger" };
 function unresolved(id: string): AgentCallOutcome<LensResult> {
   return {
     kind: "returned",
-    result: { findings: [], previous: [{ id, resolved: false }] },
+    result: { findings: [], earlier: [{ id, resolved: false }] },
     commits: 0,
   };
 }

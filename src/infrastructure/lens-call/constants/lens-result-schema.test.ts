@@ -14,13 +14,13 @@ const injection = {
 };
 
 test("reads a finding with all a finding can have", () => {
-  expect(parse({ findings: [injection], previous: [] })).toStrictEqual({
+  expect(parse({ findings: [injection], earlier: [] })).toStrictEqual({
     kind: "ok",
-    value: { findings: [injection], previous: [] },
+    value: { findings: [injection], earlier: [] },
   });
 });
 
-test("reads a finding without a file, lines, evidence or a suggested fix, and a result without previous", () => {
+test("reads a finding without a file, lines, evidence or a suggested fix, and a result without `earlier`", () => {
   expect(
     parse({
       findings: [
@@ -43,7 +43,7 @@ test("reads a finding without a file, lines, evidence or a suggested fix, and a 
           evidence: null,
         },
       ],
-      previous: [],
+      earlier: [],
     },
   });
 });
@@ -55,7 +55,7 @@ test("drops an id, a lens and any other key the agent adds", () => {
     }),
   ).toStrictEqual({
     kind: "ok",
-    value: { findings: [injection], previous: [] },
+    value: { findings: [injection], earlier: [] },
   });
 });
 

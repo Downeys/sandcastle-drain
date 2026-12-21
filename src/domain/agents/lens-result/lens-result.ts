@@ -5,10 +5,11 @@ export type LensResult = {
   /** Its findings, in the order it reported them. */
   readonly findings: readonly Finding[];
   /**
-   * What became of each of its findings from the round before, by id, in a
-   * re-review. Empty in a story's first review round.
+   * Its answer to each of its earlier findings (GLOSSARY.md), by id, in a
+   * re-review: whether the code now resolves it. Empty in a story's first
+   * review round.
    */
-  readonly previous: readonly {
+  readonly earlier: readonly {
     readonly id: string;
     readonly resolved: boolean;
   }[];

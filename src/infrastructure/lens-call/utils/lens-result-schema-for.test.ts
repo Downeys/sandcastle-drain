@@ -31,22 +31,22 @@ const DECLINED: EarlierFinding = {
   },
 };
 
-test("reads a previous that answers each earlier finding once", () => {
-  const previous = [
+test("reads answers in `earlier` that answer each earlier finding once", () => {
+  const answers = [
     { id: "security-2", resolved: false },
     { id: "security-1", resolved: true },
   ];
 
-  expect(parse([FIXED, DECLINED], previous)).toStrictEqual({
+  expect(parse([FIXED, DECLINED], answers)).toStrictEqual({
     kind: "ok",
-    value: { findings: [], previous },
+    value: { findings: [], earlier: answers },
   });
 });
 
-test("reads a missing previous as empty for a lens with no earlier findings", () => {
+test("reads a missing `earlier` as no answers for a lens with no earlier findings", () => {
   expect(parse([], undefined)).toStrictEqual({
     kind: "ok",
-    value: { findings: [], previous: [] },
+    value: { findings: [], earlier: [] },
   });
 });
 
@@ -55,7 +55,7 @@ test.each([
     "misses an earlier finding",
     [FIXED, DECLINED],
     [{ id: "security-1", resolved: true }],
-    "✖ no answer for security-2\n  → at previous",
+    "✖ no answer for security-2\n  → at earlier",
   ],
   [
     "answers an earlier finding twice",
@@ -64,7 +64,7 @@ test.each([
       { id: "security-1", resolved: true },
       { id: "security-1", resolved: false },
     ],
-    "✖ security-1 is answered 2 times\n  → at previous",
+    "✖ security-1 is answered 2 times\n  → at earlier",
   ],
   [
     "answers a finding that isn't an earlier one",
@@ -73,44 +73,44 @@ test.each([
       { id: "security-1", resolved: true },
       { id: "security-9", resolved: true },
     ],
-    "✖ security-9 isn't one of its earlier findings\n  → at previous",
+    "✖ security-9 isn't one of its earlier findings\n  → at earlier",
   ],
   [
     "answers anything when the lens has no earlier findings",
     [],
     [{ id: "security-1", resolved: true }],
-    "✖ security-1 isn't one of its earlier findings\n  → at previous",
+    "✖ security-1 isn't one of its earlier findings\n  → at earlier",
   ],
   [
-    "has no previous when the lens has earlier findings",
+    "has no `earlier` when the lens has earlier findings",
     [FIXED],
     undefined,
-    "✖ no answer for security-1\n  → at previous",
+    "✖ no answer for security-1\n  → at earlier",
   ],
 ])(
   "refuses a result that %s, in words for its result retry",
-  (_, earlier, previous, detail) => {
-    expect(parse(earlier, previous)).toMatchObject({
+  (_, earlier, answers, detail) => {
+    expect(parse(earlier, answers)).toMatchObject({
       kind: "fails-schema",
       detail,
     });
   },
 );
 
-test("refuses a previous of the wrong shape for its shape alone", () => {
+test("refuses answers of the wrong shape for their shape alone", () => {
   const parsed = parse([FIXED], [{ id: "security-1" }]);
 
   const detail = parsed.kind === "fails-schema" ? parsed.detail : "";
   expect(detail.split("\n")).toEqual([
     expect.stringMatching(/^✖ /u),
-    "  → at previous[0].resolved",
+    "  → at earlier[0].resolved",
   ]);
 });
 
 /** Reads a lens's result with no findings, told of these earlier findings. */
-function parse(earlier: readonly EarlierFinding[], previous: unknown) {
+function parse(earlier: readonly EarlierFinding[], answers: unknown) {
   return parseTagged(
-    `<lens-result>${JSON.stringify({ findings: [], previous })}</lens-result>`,
+    `<lens-result>${JSON.stringify({ findings: [], earlier: answers })}</lens-result>`,
     "lens-result",
     lensResultSchemaFor(earlier),
   );

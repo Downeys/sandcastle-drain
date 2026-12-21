@@ -214,8 +214,12 @@ _Avoid_: follow-up, tech debt, backlog item
 A finding routed to the polisher that it declined to fix, with its reason, left for a person to decide on.
 _Avoid_: rejected finding, won't-fix
 
+**Earlier finding**:
+A lens's finding that the previous review round sent to the polisher. In a re-review, the lens is told of it with its disposition, and says whether it's resolved.
+_Avoid_: previous finding, old finding
+
 **Reopened finding**:
-A finding the polisher said it fixed that its lens, in the next review round, reports unresolved, so it goes to the polisher again.
+An earlier finding the polisher said it fixed that its lens reports unresolved, so it goes to the polisher again.
 _Avoid_: regressed finding, reopened issue
 
 **Disposition**:

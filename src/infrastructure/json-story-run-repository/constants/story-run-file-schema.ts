@@ -62,7 +62,7 @@ const finding = z
 
 const lensResult = z.object({
   findings: z.array(finding),
-  previous: z.array(z.object({ id: z.string(), resolved: z.boolean() })),
+  earlier: z.array(z.object({ id: z.string(), resolved: z.boolean() })),
 });
 
 const polisherResult = z

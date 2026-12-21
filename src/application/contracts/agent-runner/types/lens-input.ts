@@ -36,7 +36,7 @@ export type LensInput = StoryOrFeature & {
   /**
    * The lens's findings that the previous round sent to the polisher, newly
    * routed or reopened, each with the polisher's disposition. Its result's
-   * `previous` answers each exactly once. None in round 1.
+   * `earlier` answers each exactly once. None in round 1.
    */
   readonly earlier: readonly EarlierFinding[];
 };

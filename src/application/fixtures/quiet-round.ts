@@ -39,7 +39,7 @@ export function quietRound({
 } {
   const nothing = {
     kind: "returned",
-    result: { findings: [], previous: [] },
+    result: { findings: [], earlier: [] },
     commits: 0,
   } as const;
   const routed = { polisher: [], deferred: [], dropped: [] };

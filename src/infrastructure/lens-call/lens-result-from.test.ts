@@ -26,7 +26,7 @@ test("gives each finding drain's id and the lens that ran, numbered from 1 in th
             suggestedFix: null,
           },
         ],
-        previous: [{ id: "security-1", resolved: true }],
+        earlier: [{ id: "security-1", resolved: true }],
       },
       COPY,
       { from: 1 },
@@ -51,7 +51,7 @@ test("gives each finding drain's id and the lens that ran, numbered from 1 in th
         suggestedFix: "",
       },
     ],
-    previous: [{ id: "security-1", resolved: true }],
+    earlier: [{ id: "security-1", resolved: true }],
   });
 });
 
@@ -63,7 +63,7 @@ test("numbers the findings on from the lens's first number in its round", () => 
         { category: "defect", summary: "Wrong." },
         { category: "test gap", summary: "Untested." },
       ],
-      previous: [],
+      earlier: [],
     },
     COPY,
     { from: 3 },
@@ -86,7 +86,7 @@ test.each([
     "security",
     {
       findings: [{ category: "defect", summary: "Wrong.", file }],
-      previous: [],
+      earlier: [],
     },
     COPY,
     { from: 1 },
@@ -100,7 +100,7 @@ test("gives lines given as a number as text", () => {
     "security",
     {
       findings: [{ category: "defect", summary: "Wrong.", lines: 12 }],
-      previous: [],
+      earlier: [],
     },
     COPY,
     { from: 1 },

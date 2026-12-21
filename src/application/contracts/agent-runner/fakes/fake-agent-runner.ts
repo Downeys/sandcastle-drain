@@ -45,7 +45,7 @@ type ScriptedLensCall =
 /** What an unscripted lens's agent call comes to: no findings. */
 const NO_FINDINGS: AgentCallOutcome<LensResult> = {
   kind: "returned",
-  result: { findings: [], previous: [] },
+  result: { findings: [], earlier: [] },
   commits: 0,
 };
 

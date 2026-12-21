@@ -22,7 +22,7 @@ export type LensCopies = {
   /**
    * Runs a lens on the changes it's told of, in its copy, in a new session,
    * with the lens's step settings, and reads its structured result: its
-   * findings numbered from `input.numberFrom`, and a `previous` that must
+   * findings numbered from `input.numberFrom`, and an `earlier` that must
    * answer each of `input.earlier` exactly once. Throws for a lens that has
    * no copy.
    */

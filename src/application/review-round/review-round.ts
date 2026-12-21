@@ -200,7 +200,7 @@ export async function reviewRound(
   );
   const reopened = steps.flatMap(({ lens, outcome }) =>
     outcome.kind === "returned"
-      ? reopenedFindings(earlierOf(lens), outcome.result.previous)
+      ? reopenedFindings(earlierOf(lens), outcome.result.earlier)
       : [],
   );
   const routed = triage(reported, storyFiles);

@@ -10,7 +10,7 @@ import { lensResultSchemaFor } from "./utils/lens-result-schema-for.ts";
 
 /**
  * A lens's agent call (ADR 0005), without Claude Code's editing tools: what
- * it's told, and how its result is read. Its `previous` must answer each of
+ * it's told, and how its result is read. Its `earlier` must answer each of
  * its earlier findings once. `lensResultFrom` makes the result drain's.
  */
 export async function lensCall(

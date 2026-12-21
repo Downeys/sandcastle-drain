@@ -205,9 +205,9 @@ function polished(commits: number): CompletedStep {
 /** A lens's call that returned these findings. */
 function returned(
   findings: readonly Finding[],
-  previous: LensResult["previous"] = [],
+  earlier: LensResult["earlier"] = [],
 ): AgentCallOutcome<LensResult> {
-  return { kind: "returned", result: { findings, previous }, commits: 0 };
+  return { kind: "returned", result: { findings, earlier }, commits: 0 };
 }
 
 /** The first review round, its lenses ended so, its findings routed so. */
@@ -1026,7 +1026,7 @@ describe("JsonStoryRunRepository, at the edge", () => {
             {
               outcome: {
                 commits: 0,
-                result: { previous: [], findings: [unproven] },
+                result: { earlier: [], findings: [unproven] },
                 kind: "returned",
               },
               lens: "conventions",
@@ -1076,7 +1076,7 @@ describe("JsonStoryRunRepository, at the edge", () => {
         '                  "suggestedFix": ""',
         "                }",
         "              ],",
-        '              "previous": []',
+        '              "earlier": []',
         "            },",
         '            "commits": 0',
         "          }",

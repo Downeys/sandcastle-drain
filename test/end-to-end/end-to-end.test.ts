@@ -195,11 +195,11 @@ const RE_REVIEWING = {
   conventions: {
     session: "1e45e55a-5e55-4c4e-8f00-00000000000b",
     // The polisher declined it, so it stays with a person: it isn't reopened.
-    previous: [{ id: "conventions-3", resolved: false }],
+    earlier: [{ id: "conventions-3", resolved: false }],
   },
   security: {
     session: "1e45e55a-5e55-4c4e-8f00-00000000000c",
-    previous: [{ id: "security-2", resolved: true }],
+    earlier: [{ id: "security-2", resolved: true }],
   },
 } as const;
 
@@ -477,7 +477,7 @@ test(
             : {}),
           stream: [
             {
-              text: `Reviewed.\n\n<lens-result>\n${JSON.stringify({ findings: LENS_FINDINGS[lens], previous: [] })}\n</lens-result>`,
+              text: `Reviewed.\n\n<lens-result>\n${JSON.stringify({ findings: LENS_FINDINGS[lens], earlier: [] })}\n</lens-result>`,
             },
           ],
           result: {
@@ -487,23 +487,21 @@ test(
           },
         })),
         // The review round after the polish: each lens's second call.
-        ...Object.entries(RE_REVIEWING).map(
-          ([lens, { session, previous }]) => ({
-            promptContains: lensText(lens),
-            matchesBefore: 1,
-            sessionId: session,
-            stream: [
-              {
-                text: `Reviewed again.\n\n<lens-result>\n${JSON.stringify({ findings: [], previous })}\n</lens-result>`,
-              },
-            ],
-            result: {
-              num_turns: 4,
-              modelUsage: { [MODEL]: LENS_USAGE },
-              model_usage_since_last_result: { [MODEL]: LENS_USAGE },
+        ...Object.entries(RE_REVIEWING).map(([lens, { session, earlier }]) => ({
+          promptContains: lensText(lens),
+          matchesBefore: 1,
+          sessionId: session,
+          stream: [
+            {
+              text: `Reviewed again.\n\n<lens-result>\n${JSON.stringify({ findings: [], earlier })}\n</lens-result>`,
             },
-          }),
-        ),
+          ],
+          result: {
+            num_turns: 4,
+            modelUsage: { [MODEL]: LENS_USAGE },
+            model_usage_since_last_result: { [MODEL]: LENS_USAGE },
+          },
+        })),
         {
           promptContains: [IMPLEMENTER_TEXT, REPORT_TEXT],
           stream: [
@@ -528,7 +526,7 @@ test(
           sessionId: FEATURE_LENS_SESSIONS[lens],
           stream: [
             {
-              text: `Reviewed the feature.\n\n<lens-result>\n${JSON.stringify({ findings: FEATURE_LENS_FINDINGS[lens], previous: [] })}\n</lens-result>`,
+              text: `Reviewed the feature.\n\n<lens-result>\n${JSON.stringify({ findings: FEATURE_LENS_FINDINGS[lens], earlier: [] })}\n</lens-result>`,
             },
           ],
           result: {
@@ -811,7 +809,7 @@ test(
     });
     const commit: unknown = expect.stringMatching(/^[0-9a-f]{40}$/u);
     expect(reReviewed).toEqual(
-      Object.entries(RE_REVIEWING).map(([lens, { previous }]) => ({
+      Object.entries(RE_REVIEWING).map(([lens, { earlier }]) => ({
         cwd: path.join(root, "s", "ledger", "lenses", lens),
         resumed: undefined,
         disallowed: "Edit,Write,NotebookEdit",
@@ -819,8 +817,8 @@ test(
         files: ["- `polished.txt`: +1 -0"],
         change: true,
         reviewedChange: false,
-        earlier: previous.map(({ id }) => id),
-        polisher: previous.map(({ id }) => id),
+        earlier: earlier.map(({ id }) => id),
+        polisher: earlier.map(({ id }) => id),
       })),
     );
     // The polisher ran in the story's clone, with every tool, and its prompt
@@ -1424,7 +1422,7 @@ test(
             session: LENS_SESSIONS[lens],
             outcome: {
               kind: "returned",
-              result: { findings: savedOf(lens), previous: [] },
+              result: { findings: savedOf(lens), earlier: [] },
               commits: 0,
             },
           })),
@@ -1474,12 +1472,12 @@ test(
           head: await repo.git("rev-parse", "story/accounting/ledger"),
           sandboxHead: anyCommit,
           lenses: Object.entries(RE_REVIEWING).map(
-            ([lens, { session, previous }]) => ({
+            ([lens, { session, earlier }]) => ({
               lens,
               session,
               outcome: {
                 kind: "returned",
-                result: { findings: [], previous },
+                result: { findings: [], earlier },
                 commits: 0,
               },
             }),

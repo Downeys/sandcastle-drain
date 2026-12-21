@@ -22,7 +22,7 @@ test("records a line in the ledger for a lens's agent call, with the lens's step
       call: {
         outcome: {
           kind: "returned",
-          result: { findings: [], previous: [] },
+          result: { findings: [], earlier: [] },
           commits: 0,
         },
         startedAt: "2026-12-14T10:34:00.000Z",

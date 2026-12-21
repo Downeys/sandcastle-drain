@@ -355,7 +355,7 @@ function implementerResultFile(result: ImplementerResult) {
 function lensResultFile(result: LensResult) {
   return {
     findings: result.findings.map(findingFile),
-    previous: result.previous.map(({ id, resolved }) => ({ id, resolved })),
+    earlier: result.earlier.map(({ id, resolved }) => ({ id, resolved })),
   };
 }
 

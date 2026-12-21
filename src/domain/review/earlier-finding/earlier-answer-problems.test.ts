@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { Finding } from "../finding/finding.ts";
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
 import type { EarlierFinding } from "./earlier-finding.ts";
-import { previousProblems } from "./earlier-answer-problems.ts";
+import { earlierAnswerProblems } from "./earlier-answer-problems.ts";
 
 /** A convention the conventions lens found, which the polisher declined. */
 const CONVENTION: EarlierFinding = {
@@ -32,9 +32,9 @@ const OTHER: EarlierFinding = {
   },
 };
 
-type Previous = LensResult["previous"];
+type Answers = LensResult["earlier"];
 
-test.each<[string, Previous]>([
+test.each<[string, Answers]>([
   [
     "resolved",
     [
@@ -57,19 +57,19 @@ test.each<[string, Previous]>([
     ],
   ],
 ])(
-  "a previous that answers each earlier finding once covers them, whether %s",
-  (_, previous) => {
-    expect(previousProblems(previous, [CONVENTION, OTHER])).toEqual([]);
+  "answers that answer each earlier finding once cover them, whether %s",
+  (_, answers) => {
+    expect(earlierAnswerProblems(answers, [CONVENTION, OTHER])).toEqual([]);
   },
 );
 
-test("an empty previous covers a lens with no earlier findings", () => {
-  expect(previousProblems([], [])).toEqual([]);
+test("no answers cover a lens with no earlier findings", () => {
+  expect(earlierAnswerProblems([], [])).toEqual([]);
 });
 
 test("an earlier finding with no answer is a problem", () => {
   expect(
-    previousProblems(
+    earlierAnswerProblems(
       [{ id: "conventions-4", resolved: true }],
       [CONVENTION, OTHER],
     ),
@@ -78,7 +78,7 @@ test("an earlier finding with no answer is a problem", () => {
 
 test("an earlier finding answered twice is a problem", () => {
   expect(
-    previousProblems(
+    earlierAnswerProblems(
       [
         { id: "conventions-3", resolved: true },
         { id: "conventions-4", resolved: true },
@@ -91,7 +91,7 @@ test("an earlier finding answered twice is a problem", () => {
 
 test("an answer for an id that isn't one of the lens's earlier findings is a problem, once for each id", () => {
   expect(
-    previousProblems(
+    earlierAnswerProblems(
       [
         { id: "conventions-3", resolved: true },
         { id: "conventions-4", resolved: true },
@@ -109,13 +109,13 @@ test("an answer for an id that isn't one of the lens's earlier findings is a pro
 
 test("any answer is a problem for a lens with no earlier findings, as in a story's first round", () => {
   expect(
-    previousProblems([{ id: "conventions-1", resolved: true }], []),
+    earlierAnswerProblems([{ id: "conventions-1", resolved: true }], []),
   ).toEqual(["conventions-1 isn't one of its earlier findings"]);
 });
 
 test("names every problem, the earlier findings' first in their order, then the unknown ids", () => {
   expect(
-    previousProblems(
+    earlierAnswerProblems(
       [
         { id: "conventions-9", resolved: true },
         { id: "conventions-4", resolved: true },

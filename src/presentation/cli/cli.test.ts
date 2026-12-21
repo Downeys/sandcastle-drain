@@ -594,7 +594,7 @@ test.each<[string, DrainFeatureEvent, string]>([
       call: {
         outcome: {
           kind: "returned",
-          result: { findings: [], previous: [] },
+          result: { findings: [], earlier: [] },
           commits: 0,
         },
         startedAt: "2026-12-14T10:40:00.000Z",
@@ -630,7 +630,7 @@ test.each<[string, DrainFeatureEvent, string]>([
       step: "completeness",
       call: {
         kind: "returned",
-        result: { findings: [FINDING, FINDING], previous: [] },
+        result: { findings: [FINDING, FINDING], earlier: [] },
         commits: 0,
       },
     },
@@ -644,7 +644,7 @@ test.each<[string, DrainFeatureEvent, string]>([
       step: "security",
       call: {
         kind: "returned",
-        result: { findings: [FINDING], previous: [] },
+        result: { findings: [FINDING], earlier: [] },
         commits: 0,
       },
     },
@@ -658,7 +658,7 @@ test.each<[string, DrainFeatureEvent, string]>([
       step: "security",
       call: {
         kind: "returned",
-        result: { findings: [], previous: [] },
+        result: { findings: [], earlier: [] },
         commits: 0,
       },
     },

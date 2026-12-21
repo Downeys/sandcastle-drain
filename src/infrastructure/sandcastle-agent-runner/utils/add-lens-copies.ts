@@ -116,7 +116,7 @@ async function removeLensCopies(
 /**
  * Runs a lens's agent call in its copy, with its step's settings, and reads
  * its structured result (ADR 0005) against what the lens was told: its
- * `previous` must answer each of its earlier findings once, and its findings
+ * `earlier` must answer each of its earlier findings once, and its findings
  * are numbered on from its first number in the round. It claims its number
  * in the sandbox's sequence before anything else, even its prompt, so lenses
  * started together are numbered in the order they started.

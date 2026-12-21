@@ -159,6 +159,6 @@ function returned(
 ): { readonly lens: Lens; readonly call: AgentCallOutcome<LensResult> } {
   return {
     lens,
-    call: { kind: "returned", result: { findings, previous: [] }, commits: 0 },
+    call: { kind: "returned", result: { findings, earlier: [] }, commits: 0 },
   };
 }

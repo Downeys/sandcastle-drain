@@ -121,7 +121,7 @@ function resolvedIn(
     ({ lens, outcome }) =>
       lens === finding.lens &&
       outcome.kind === "returned" &&
-      outcome.result.previous.some(
+      outcome.result.earlier.some(
         ({ id, resolved }) => id === finding.id && resolved,
       ),
   );

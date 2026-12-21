@@ -91,7 +91,7 @@ describe("SandcastleAgentRunner, the feature review", () => {
         `The feature changed these files since its base commit, ${lensInput.changes.base}:\n\n- \`ledger.txt\`: +1 -0`,
         '<check name="tests">',
         "It passed. Its output:\n\n<output>\n1 passed\n</output>",
-        "`previous` stays empty.",
+        "`earlier` stays empty.",
       ]) {
         expect(prompt).toContain(text);
       }

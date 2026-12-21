@@ -1927,7 +1927,7 @@ function quietFeatureReview(from = 1) {
 function resolved(id: string): AgentCallOutcome<LensResult> {
   return {
     kind: "returned",
-    result: { findings: [], previous: [{ id, resolved: true }] },
+    result: { findings: [], earlier: [{ id, resolved: true }] },
     commits: 0,
   };
 }

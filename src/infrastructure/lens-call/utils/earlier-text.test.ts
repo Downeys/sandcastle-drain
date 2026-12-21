@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { EarlierFinding } from "../../../domain/review/earlier-finding/earlier-finding.ts";
-import { previousText } from "./earlier-text.ts";
+import { earlierText } from "./earlier-text.ts";
 
 /** The security lens's finding the polisher fixed in the previous round. */
 const FIXED: EarlierFinding = {
@@ -37,13 +37,13 @@ const DECLINED: EarlierFinding = {
   },
 };
 
-test("tells a lens with no earlier findings that previous stays empty", () => {
-  expect(previousText([])).toBe("`previous` stays empty.");
+test("tells a lens with no earlier findings that its result's `earlier` stays empty", () => {
+  expect(earlierText([])).toBe("`earlier` stays empty.");
 });
 
-test("tells a lens each of its earlier findings, with what the polisher did, and to answer each once in previous", () => {
-  expect(previousText([FIXED, DECLINED]))
-    .toBe(`The previous review round sent these findings of yours to the polisher. Answer each exactly once in \`previous\`, by its id: \`resolved\` is true when the code now resolves it, and false when it doesn't. Don't report them again among \`findings\`.
+test("tells a lens each of its earlier findings, with what the polisher did, and to answer each once in its result's `earlier`", () => {
+  expect(earlierText([FIXED, DECLINED]))
+    .toBe(`The previous review round sent these findings of yours to the polisher. Answer each exactly once in \`earlier\`, by its id: \`resolved\` is true when the code now resolves it, and false when it doesn't. Don't report them again among \`findings\`.
 
 <finding id="security-1">
 The security lens found a security problem: The ledger's path comes from the story's id unchecked.
