@@ -111,11 +111,15 @@ The agent that resolves the findings routed to it, within the story's changes, o
 _Avoid_: refactorer, cleanup agent
 
 **Agent call**:
-One invocation of an agent for one step.
+One invocation of an agent for one agent step.
 _Avoid_: agent run, turn
 
+**Agent step**:
+A step done by one agent: the implementer's, the fixer's, the polisher's or one lens's. Each has its own step settings.
+_Avoid_: agent phase, agent stage
+
 **Step settings**:
-The model, effort, turn limit, budget and compaction window that every agent call of one step runs with.
+The model, effort, turn limit, budget and compaction window that every agent call of one agent step runs with.
 _Avoid_: agent options, step config
 
 **Early end**:

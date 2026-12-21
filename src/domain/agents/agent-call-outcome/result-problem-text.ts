@@ -1,5 +1,5 @@
 import type { ResultProblem } from "./types/result-problem.ts";
-import type { Step } from "../agent-step/agent-step.ts";
+import type { AgentStep } from "../agent-step/agent-step.ts";
 import { stepName } from "../agent-step/step-name.ts";
 
 /**
@@ -7,7 +7,7 @@ import { stepName } from "../agent-step/step-name.ts";
  * the result's block, such as `implementer-result`.
  */
 export function resultProblemText(
-  step: Step,
+  step: AgentStep,
   tag: string,
   problem: ResultProblem,
 ): string {

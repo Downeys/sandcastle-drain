@@ -15,7 +15,7 @@ import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts"
 import type { StoryStatus } from "../../work/story/types/story-status.ts";
 import type { TriagedFindings } from "../../review/triage/types/triaged-findings.ts";
 import type { SkipReason } from "./types/skip-reason.ts";
-import type { Step } from "../../agents/agent-step/agent-step.ts";
+import type { AgentStep } from "../../agents/agent-step/agent-step.ts";
 import type { StoryHeading } from "../../work/story/types/story-heading.ts";
 
 /**
@@ -81,7 +81,7 @@ export type DrainEvent =
   | {
       readonly kind: "step-started";
       readonly story: StoryHeading | null;
-      readonly step: Step;
+      readonly step: AgentStep;
       /** What every agent call of the step runs with. */
       readonly settings: StepSettings;
       /**
@@ -94,7 +94,7 @@ export type DrainEvent =
       /** A result retry (GLOSSARY.md) of the step's starts. */
       readonly kind: "result-retry-started";
       readonly story: StoryHeading | null;
-      readonly step: Step;
+      readonly step: AgentStep;
       /** Which of the step's retries this is, counting from 1. */
       readonly retry: number;
       /** How many retries a step gets. */
@@ -144,7 +144,7 @@ export type DrainEvent =
       readonly story: StoryHeading | null;
       /** What the line was about: a step's agent call, or a check's run. */
       readonly about:
-        | { readonly kind: "agent-call"; readonly step: Step }
+        | { readonly kind: "agent-call"; readonly step: AgentStep }
         | { readonly kind: "check-run"; readonly check: string };
       readonly reason: string;
     }

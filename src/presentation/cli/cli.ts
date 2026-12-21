@@ -12,7 +12,7 @@ type StoryStatus = Extract<
   DrainFeatureEvent,
   { kind: "status-not-written" }
 >["status"];
-type Step = Extract<DrainFeatureEvent, { kind: "step-started" }>["step"];
+type AgentStep = Extract<DrainFeatureEvent, { kind: "step-started" }>["step"];
 type StepEnded = Extract<DrainFeatureEvent, { kind: "step-ended" }>;
 type Lens = Extract<
   DrainFeatureEvent,
@@ -310,7 +310,7 @@ function broughtText({
 }
 
 /** A step by its name in a line, such as `implementer` or `security lens`. */
-function stepText(step: Step): string {
+function stepText(step: AgentStep): string {
   switch (step) {
     case "implementer":
     case "fixer":

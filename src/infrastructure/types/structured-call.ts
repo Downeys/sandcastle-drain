@@ -1,5 +1,5 @@
 import type { ZodType } from "zod";
-import type { Step } from "../../domain/agents/agent-step/agent-step.ts";
+import type { AgentStep } from "../../domain/agents/agent-step/agent-step.ts";
 
 /**
  * What drain sends an agent whose call ends with a structured result, and
@@ -7,7 +7,7 @@ import type { Step } from "../../domain/agents/agent-step/agent-step.ts";
  * reply, checked against `schema`.
  */
 export type StructuredPrompt<R> = {
-  readonly step: Step;
+  readonly step: AgentStep;
   readonly prompt: string;
   readonly tag: string;
   readonly schema: ZodType<R>;

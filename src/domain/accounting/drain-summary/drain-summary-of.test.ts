@@ -12,7 +12,7 @@ import type { LensResult } from "../../agents/lens-result/lens-result.ts";
 import type { CompletedStep } from "../../drains/story-run/types/completed-step.ts";
 import type { CheckTier } from "../../checks/check-tier/check-tier.ts";
 import type { DeclinedFinding } from "../../review/declined-finding/declined-finding.ts";
-import type { Step } from "../../agents/agent-step/agent-step.ts";
+import type { AgentStep } from "../../agents/agent-step/agent-step.ts";
 import type { StoryRunOutcome } from "../../drains/story-run-outcome/story-run-outcome.ts";
 import { drainSummaryOf } from "./drain-summary-of.ts";
 import type { ConsideredStory } from "./types/considered-story.ts";
@@ -559,7 +559,7 @@ function finding(lens: Lens, n: number, category: Category): Finding {
  */
 function call(
   story: string | null,
-  step: Step,
+  step: AgentStep,
   n: number,
   figures: Partial<
     Pick<

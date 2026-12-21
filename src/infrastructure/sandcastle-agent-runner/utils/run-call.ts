@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
-import type { Step } from "../../../domain/agents/agent-step/agent-step.ts";
+import type { AgentStep } from "../../../domain/agents/agent-step/agent-step.ts";
 import { BRING_BACK_AGENT } from "../constants/bring-back-agent.ts";
 import { LEFTOVERS_FILE } from "../constants/leftovers-file.ts";
 import { SYNC_ERRORS } from "../constants/sync-errors.ts";
@@ -57,7 +57,7 @@ export async function runCall(
   }: {
     readonly agent: AgentProvider;
     readonly prompt: string;
-    readonly step: Step;
+    readonly step: AgentStep;
   },
 ): Promise<RanCall> {
   open.runs += 1;

@@ -1,5 +1,5 @@
 import type { AgentCallOutcome } from "./agent-call-outcome.ts";
-import type { Step } from "../agent-step/agent-step.ts";
+import type { AgentStep } from "../agent-step/agent-step.ts";
 import { stepName } from "../agent-step/step-name.ts";
 
 /**
@@ -13,7 +13,7 @@ import { stepName } from "../agent-step/step-name.ts";
  * didn't all reach the host.
  */
 export function agentCallProblem(
-  step: Step,
+  step: AgentStep,
   outcome: AgentCallOutcome<unknown>,
 ): string | undefined {
   const name = stepName(step);
