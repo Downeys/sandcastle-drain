@@ -1,6 +1,6 @@
-import type { Changes } from "../../../domain/review/changes/changes.ts";
-import type { ChangedFile } from "../../../domain/review/changes/types/changed-file.ts";
-import { singleQuoted } from "./single-quoted.ts";
+import type { Changes } from "../../domain/review/changes/changes.ts";
+import type { ChangedFile } from "../../domain/review/changes/types/changed-file.ts";
+import { singleQuoted } from "../utils/single-quoted.ts";
 
 /** How many characters of diffs a prompt gives, at most. */
 const DIFF_BUDGET = 100_000;

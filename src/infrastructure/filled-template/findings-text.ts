@@ -1,7 +1,7 @@
-import type { Category } from "../../../domain/review/category/category.ts";
-import type { Evidence } from "../../../domain/review/finding/types/evidence.ts";
-import type { Finding } from "../../../domain/review/finding/finding.ts";
-import { evidenceSourceText } from "../../utils/evidence-source-text.ts";
+import type { Category } from "../../domain/review/category/category.ts";
+import type { Evidence } from "../../domain/review/finding/types/evidence.ts";
+import type { Finding } from "../../domain/review/finding/finding.ts";
+import { evidenceSourceText } from "../utils/evidence-source-text.ts";
 
 /**
  * Findings for the polisher's prompt, or a lens's earlier findings for its

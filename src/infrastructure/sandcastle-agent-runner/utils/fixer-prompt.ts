@@ -1,7 +1,10 @@
 import type { FixerInput } from "../../../application/contracts/agent-runner/types/fixer-input.ts";
-import { checksText } from "./checks-text.ts";
+import { checksText } from "../../filled-template/checks-text.ts";
 import { failingChecksText } from "./failing-checks-text.ts";
-import { filledTemplate } from "./filled-template.ts";
+import { filledTemplate } from "../../filled-template/filled-template.ts";
+
+/** The folder of this agent's prompt templates. */
+const PROMPTS = new URL("../prompts/", import.meta.url);
 
 /**
  * The prompt of a fix loop's first fixer call: its template,
@@ -15,12 +18,12 @@ export async function fixerPrompt(input: FixerInput): Promise<string> {
     failingChecks: failingChecksText(input.failing),
   };
   return "story" in input
-    ? filledTemplate("fixer", {
+    ? filledTemplate(PROMPTS, "fixer", {
         ...shared,
         storyTitle: input.story.title,
         storyText: input.story.text,
       })
-    : filledTemplate("feature-review-fixer", {
+    : filledTemplate(PROMPTS, "feature-review-fixer", {
         ...shared,
         featureTitle: input.feature.title,
         featureDescription: input.feature.description,

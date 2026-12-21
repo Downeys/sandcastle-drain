@@ -1,4 +1,4 @@
-import type { Check } from "../../../domain/checks/check/check.ts";
+import type { Check } from "../../domain/checks/check/check.ts";
 
 /**
  * Checks as a Markdown list, each by its name with its command. A command

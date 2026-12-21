@@ -1,5 +1,5 @@
 import type { CheckRun } from "../../../domain/checks/check-run/check-run.ts";
-import { outputText } from "./output-text.ts";
+import { outputText } from "../../filled-template/output-text.ts";
 
 /**
  * The latest run of each full check, for a lens: its check's name and

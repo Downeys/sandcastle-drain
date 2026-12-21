@@ -1,6 +1,9 @@
 import type { ImplementerInput } from "../../../application/contracts/agent-runner/types/implementer-input.ts";
-import { fastChecksText } from "./fast-checks-text.ts";
-import { filledTemplate } from "./filled-template.ts";
+import { fastChecksText } from "../../filled-template/fast-checks-text.ts";
+import { filledTemplate } from "../../filled-template/filled-template.ts";
+
+/** The folder of this agent's prompt templates. */
+const PROMPTS = new URL("../prompts/", import.meta.url);
 
 /**
  * The implementer's prompt: its template, `prompts/implementer.md`, with the
@@ -9,7 +12,7 @@ import { filledTemplate } from "./filled-template.ts";
 export async function implementerPrompt(
   input: ImplementerInput,
 ): Promise<string> {
-  return filledTemplate("implementer", {
+  return filledTemplate(PROMPTS, "implementer", {
     featureTitle: input.feature.title,
     featureDescription: input.feature.description,
     drainedStories: drainedStories(input.drainedStories),

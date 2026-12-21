@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { parseTagged } from "../utils/parse-tagged.ts";
+import { parseTagged } from "../../tagged-result/parse-tagged.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./implementer-result-schema.ts";
 
 const criterion = {

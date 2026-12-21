@@ -1,8 +1,11 @@
 import type { PolisherInput } from "../../../application/contracts/agent-runner/types/polisher-input.ts";
-import { changesText } from "./changes-text.ts";
-import { fastChecksText } from "./fast-checks-text.ts";
-import { filledTemplate } from "./filled-template.ts";
-import { findingsText } from "./findings-text.ts";
+import { changesText } from "../../filled-template/changes-text.ts";
+import { fastChecksText } from "../../filled-template/fast-checks-text.ts";
+import { filledTemplate } from "../../filled-template/filled-template.ts";
+import { findingsText } from "../../filled-template/findings-text.ts";
+
+/** The folder of this agent's prompt templates. */
+const PROMPTS = new URL("../prompts/", import.meta.url);
 
 /**
  * The polisher's prompt: its template, `prompts/polisher.md`, with the
@@ -19,14 +22,14 @@ export async function polisherPrompt(input: PolisherInput): Promise<string> {
   // The polisher works within the story's whole changes, in a re-review
   // too, or the feature's.
   if ("story" in input) {
-    return filledTemplate("polisher", {
+    return filledTemplate(PROMPTS, "polisher", {
       ...shared,
       storyTitle: input.story.title,
       storyText: input.story.text,
       changes: changesText(input.changes, { whose: "story", since: "base" }),
     });
   }
-  return filledTemplate("feature-review-polisher", {
+  return filledTemplate(PROMPTS, "feature-review-polisher", {
     ...shared,
     featureTitle: input.feature.title,
     featureDescription: input.feature.description,

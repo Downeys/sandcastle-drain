@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Finding } from "../../../domain/review/finding/finding.ts";
-import { parseTagged } from "./parse-tagged.ts";
+import { parseTagged } from "../../tagged-result/parse-tagged.ts";
 import { polisherResultSchemaFor } from "./polisher-result-schema-for.ts";
 
 const DEFECT: Finding = {

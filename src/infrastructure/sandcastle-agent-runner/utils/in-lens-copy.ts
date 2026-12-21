@@ -1,5 +1,5 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
-import { singleQuoted } from "./single-quoted.ts";
+import { singleQuoted } from "../../utils/single-quoted.ts";
 
 /**
  * Runs the agent's command in its lens copy (GLOSSARY.md), outside the

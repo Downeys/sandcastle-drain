@@ -1,5 +1,5 @@
 import * as z from "zod";
-import type { TaggedResult } from "../types/tagged-result.ts";
+import type { TaggedResult } from "./tagged-result.ts";
 
 /** A JSON body in one code fence, with or without `json` after its backticks. */
 const FENCED = /^```(?:json)?[^\S\n]*\n(?<body>[\s\S]*?)\n\s*```$/;

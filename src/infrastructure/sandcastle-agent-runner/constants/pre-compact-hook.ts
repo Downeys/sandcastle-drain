@@ -1,4 +1,4 @@
-import { singleQuoted } from "../utils/single-quoted.ts";
+import { singleQuoted } from "../../utils/single-quoted.ts";
 import { COMPACT_INSTRUCTIONS } from "./compact-instructions.ts";
 
 /**

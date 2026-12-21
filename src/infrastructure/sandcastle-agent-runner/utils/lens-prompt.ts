@@ -1,9 +1,12 @@
 import type { LensInput } from "../../../application/contracts/agent-runner/types/lens-input.ts";
 import type { Lens } from "../../../domain/agents/lens/lens.ts";
-import { changesText } from "./changes-text.ts";
-import { filledTemplate } from "./filled-template.ts";
+import { changesText } from "../../filled-template/changes-text.ts";
+import { filledTemplate } from "../../filled-template/filled-template.ts";
 import { fullChecksText } from "./full-checks-text.ts";
 import { previousText } from "./previous-text.ts";
+
+/** The folder of this agent's prompt templates. */
+const PROMPTS = new URL("../prompts/", import.meta.url);
 
 /**
  * A lens's prompt: the lenses' template, `prompts/lens.md`, with the lens,
@@ -33,8 +36,8 @@ export async function lensPrompt(
     previous: previousText(input.earlier),
   };
   if ("story" in input) {
-    const focus = await filledTemplate(`lens-${lens}`, {});
-    return filledTemplate("lens", {
+    const focus = await filledTemplate(PROMPTS, `lens-${lens}`, {});
+    return filledTemplate(PROMPTS, "lens", {
       ...shared,
       focus: focus.trim(),
       storyTitle: input.story.title,
@@ -42,12 +45,13 @@ export async function lensPrompt(
     });
   }
   const focus = await filledTemplate(
+    PROMPTS,
     lens === "completeness"
       ? "feature-review-lens-completeness"
       : `lens-${lens}`,
     {},
   );
-  return filledTemplate("feature-review-lens", {
+  return filledTemplate(PROMPTS, "feature-review-lens", {
     ...shared,
     focus: focus.trim(),
     featureTitle: input.feature.title,

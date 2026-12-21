@@ -1,5 +1,5 @@
 import type { EarlierFinding } from "../../../domain/review/re-review/types/earlier-finding.ts";
-import { findingsText } from "./findings-text.ts";
+import { findingsText } from "../../filled-template/findings-text.ts";
 
 /**
  * What a lens's prompt says of its `previous`: that it stays empty, for a

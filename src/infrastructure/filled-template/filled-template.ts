@@ -3,26 +3,25 @@ import { readFile } from "node:fs/promises";
 /** A `{{name}}` in a template. */
 const PLACEHOLDER = /\{\{(\w+)\}\}/g;
 
-/** Each template's text, by its name, read once. */
+/** Each template's text, by its file's URL, read once. */
 const templates = new Map<string, Promise<string>>();
 
 /**
- * A prompt: its template, `prompts/<template>.md`, with each placeholder
- * filled in. Each placeholder is filled in one pass, so the text that fills
- * one is never read for others. A placeholder without a value is drain's
- * bug.
+ * A prompt: its template, `<template>.md` in the `prompts` folder, with each
+ * placeholder filled in. Each placeholder is filled in one pass, so the text
+ * that fills one is never read for others. A placeholder without a value is
+ * drain's bug.
  */
 export async function filledTemplate(
+  prompts: URL,
   template: string,
   values: Readonly<Record<string, string>>,
 ): Promise<string> {
-  let text = templates.get(template);
+  const file = new URL(`${template}.md`, prompts);
+  let text = templates.get(file.href);
   if (text === undefined) {
-    text = readFile(
-      new URL(`../prompts/${template}.md`, import.meta.url),
-      "utf8",
-    );
-    templates.set(template, text);
+    text = readFile(file, "utf8");
+    templates.set(file.href, text);
   }
   return (await text).replaceAll(
     PLACEHOLDER,

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { Finding } from "../../../domain/review/finding/finding.ts";
+import type { Finding } from "../../domain/review/finding/finding.ts";
 import { findingsText } from "./findings-text.ts";
 
 /** A finding with all a finding can have. */

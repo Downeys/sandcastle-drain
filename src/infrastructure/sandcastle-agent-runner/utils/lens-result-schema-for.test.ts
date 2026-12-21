@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { EarlierFinding } from "../../../domain/review/re-review/types/earlier-finding.ts";
 import { lensResultSchemaFor } from "./lens-result-schema-for.ts";
-import { parseTagged } from "./parse-tagged.ts";
+import { parseTagged } from "../../tagged-result/parse-tagged.ts";
 
 /** The security lens's finding the polisher fixed in the previous round. */
 const FIXED: EarlierFinding = {
