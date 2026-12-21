@@ -7,7 +7,7 @@ import type { Story } from "../../work/story/story.ts";
  * implementer proposes, or else the story's title, and its body is the
  * implementer's summary.
  */
-export function squashCommitFor(
+export function storyCommitFor(
   story: Story,
   drained: Extract<StoryRunOutcome, { kind: "drained" }>,
 ): SquashCommit {

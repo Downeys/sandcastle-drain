@@ -1,7 +1,7 @@
 import { afterImplementer } from "../../domain/agents/implementer-result/after-implementer.ts";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
 import { setupFailure } from "../../domain/checks/setup-run/setup-failure.ts";
-import { squashCommitFor } from "../../domain/delivery/squash-commit/story-commit-for.ts";
+import { storyCommitFor } from "../../domain/delivery/squash-commit/story-commit-for.ts";
 import type { StoryRunOutcome } from "../../domain/drains/story-run-outcome/story-run-outcome.ts";
 import type { Config } from "../../domain/work/config/config.ts";
 import type { Feature } from "../../domain/work/feature/feature.ts";
@@ -184,7 +184,7 @@ export async function runStory(
   const squash = await git.squashBranch(
     storyBranch,
     featureBranch,
-    squashCommitFor(story, outcome),
+    storyCommitFor(story, outcome),
   );
   switch (squash.kind) {
     case "squashed":

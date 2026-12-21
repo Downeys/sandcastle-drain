@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import type { Story } from "../../work/story/story.ts";
-import { squashCommitFor } from "./story-commit-for.ts";
+import { storyCommitFor } from "./story-commit-for.ts";
 
 test("takes the subject that the implementer proposes, and its summary", () => {
-  const commit = squashCommitFor(story("Record every agent call"), {
+  const commit = storyCommitFor(story("Record every agent call"), {
     kind: "drained",
     summary: "Added a ledger.",
     subject: "feat(ledger): record every agent call",
@@ -18,7 +18,7 @@ test("takes the subject that the implementer proposes, and its summary", () => {
 });
 
 test("takes the story's title when the implementer proposes no subject", () => {
-  const commit = squashCommitFor(story("Record every agent call"), {
+  const commit = storyCommitFor(story("Record every agent call"), {
     kind: "drained",
     summary: "Added a ledger.",
   });
@@ -32,7 +32,7 @@ test("takes the story's title when the implementer proposes no subject", () => {
 });
 
 test("puts a title that runs over several lines on one", () => {
-  const commit = squashCommitFor(story("Record every\n  agent call "), {
+  const commit = storyCommitFor(story("Record every\n  agent call "), {
     kind: "drained",
     summary: "Added a ledger.",
   });
