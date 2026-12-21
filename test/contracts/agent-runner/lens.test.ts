@@ -826,6 +826,7 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
       name: "writes into the story's clone",
       call: { uncommitted: { "../../repo/sneaky.txt": "sneaky\n" } },
       reason: textContaining("it changed the sandbox's clone: sneaky.txt"),
+      saved: "The sandbox made no commits since it opened",
     },
     {
       name: "moves the story branch",
@@ -837,10 +838,11 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
       reason: textContaining(
         "sandcastle brought a commit from its run to the sandbox's branch",
       ),
+      saved: "The sandbox's commits since it opened are in ",
     },
   ])(
-    "a lens that $name leaves its branch out of step",
-    async ({ call, reason }) => {
+    "a lens that $name leaves its branch out of step, and the reason says where the sandbox's commits are saved",
+    async ({ call, reason, saved }) => {
       const { runner } = await sandcastleRunner([
         {
           promptContains: SECURITY_TEXT,
@@ -852,6 +854,10 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
       const [made] = await review(runner, 1);
 
       expect(made?.outcome).toEqual({ kind: "out-of-step", reason });
+      expect(made?.outcome).toEqual({
+        kind: "out-of-step",
+        reason: textContaining(`. ${saved}`),
+      });
     },
     SANDBOX_TIMEOUT,
   );
