@@ -1,5 +1,6 @@
 import type { FixerResume } from "../../application/contracts/agent-runner/types/fixer-resume.ts";
 import type { PlainCall } from "../types/plain-call.ts";
+import { resumeArgs } from "../utils/resume-args.ts";
 import { fixerResumedPrompt } from "./utils/fixer-resumed-prompt.ts";
 
 /**
@@ -12,6 +13,6 @@ export async function resumedFixerCall(
   return {
     step: "fixer",
     prompt: await fixerResumedPrompt(resume),
-    extraArgs: ["--resume", resume.session],
+    extraArgs: resumeArgs(resume.session),
   };
 }
