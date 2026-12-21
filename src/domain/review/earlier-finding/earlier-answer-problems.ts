@@ -1,4 +1,5 @@
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
+import { coverageOf } from "../finding/coverage-of.ts";
 import type { EarlierFinding } from "./earlier-finding.ts";
 
 /**
@@ -13,19 +14,14 @@ export function earlierAnswerProblems(
   answers: LensResult["earlier"],
   earlier: readonly EarlierFinding[],
 ): string[] {
-  const ids = new Set(earlier.map(({ finding }) => finding.id));
-  const answering = (id: string) =>
-    answers.filter((answer) => answer.id === id).length;
-  const covering = earlier.flatMap(({ finding: { id } }) => {
-    const count = answering(id);
-    if (count === 0) return [`no answer for ${id}`];
-    return count === 1 ? [] : [`${id} is answered ${count} times`];
-  });
-  const unknown = new Set(
-    answers.map(({ id }) => id).filter((id) => !ids.has(id)),
+  const { uncovered, unknown } = coverageOf(
+    earlier.map(({ finding }) => finding.id),
+    answers.map(({ id }) => id),
   );
   return [
-    ...covering,
-    ...[...unknown].map((id) => `${id} isn't one of its earlier findings`),
+    ...uncovered.map(({ id, count }) =>
+      count === 0 ? `no answer for ${id}` : `${id} is answered ${count} times`,
+    ),
+    ...unknown.map((id) => `${id} isn't one of its earlier findings`),
   ];
 }

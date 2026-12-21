@@ -1,5 +1,6 @@
 import type { Disposition } from "./disposition.ts";
 import type { Finding } from "../finding/finding.ts";
+import { coverageOf } from "../finding/coverage-of.ts";
 
 /**
  * Why the polisher's dispositions don't answer each finding routed to it
@@ -12,21 +13,16 @@ export function dispositionProblems(
   dispositions: readonly Disposition[],
   findings: readonly Finding[],
 ): string[] {
-  const routed = new Set(findings.map(({ id }) => id));
-  const answering = (id: string) =>
-    dispositions.filter(({ findingId }) => findingId === id).length;
-  const covering = findings.flatMap(({ id }) => {
-    const count = answering(id);
-    if (count === 0) return [`no disposition for ${id}`];
-    return count === 1 ? [] : [`${id} has ${count} dispositions`];
-  });
-  const unknown = new Set(
-    dispositions
-      .map(({ findingId }) => findingId)
-      .filter((id) => !routed.has(id)),
+  const { uncovered, unknown } = coverageOf(
+    findings.map(({ id }) => id),
+    dispositions.map(({ findingId }) => findingId),
   );
   return [
-    ...covering,
-    ...[...unknown].map((id) => `${id} isn't a routed finding`),
+    ...uncovered.map(({ id, count }) =>
+      count === 0
+        ? `no disposition for ${id}`
+        : `${id} has ${count} dispositions`,
+    ),
+    ...unknown.map((id) => `${id} isn't a routed finding`),
   ];
 }
