@@ -1,10 +1,9 @@
-import { agentCallProblem } from "../../agents/agent-call-outcome/agent-call-problem.ts";
 import type { AgentCallOutcome } from "../../agents/agent-call-outcome/agent-call-outcome.ts";
 import type { Finding } from "../finding/finding.ts";
 import type { Lens } from "../../agents/lens/lens.ts";
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
 import type { TriagedFindings } from "../triage/types/triaged-findings.ts";
-import { resultProblemText } from "../../agents/agent-call-outcome/result-problem-text.ts";
+import { structuredCallProblem } from "../../agents/agent-call-outcome/structured-call-problem.ts";
 import type { NeedsHuman } from "../../drains/needs-human/needs-human.ts";
 
 /**
@@ -43,11 +42,7 @@ export function afterReviewRound({
   | { readonly kind: "polish"; readonly findings: readonly Finding[] }
   | NeedsHuman {
   const problems = lenses.flatMap(({ lens, call }) => {
-    const problem =
-      agentCallProblem(lens, call) ??
-      (call.kind === "no-result"
-        ? resultProblemText(lens, "lens-result", call.problem)
-        : undefined);
+    const problem = structuredCallProblem(lens, "lens-result", call);
     return problem === undefined ? [] : [problem];
   });
   if (problems.length > 0) {

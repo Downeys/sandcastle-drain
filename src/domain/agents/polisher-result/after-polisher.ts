@@ -1,7 +1,6 @@
-import { agentCallProblem } from "../agent-call-outcome/agent-call-problem.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { PolisherResult } from "./polisher-result.ts";
-import { resultProblemText } from "../agent-call-outcome/result-problem-text.ts";
+import { structuredCallProblem } from "../agent-call-outcome/structured-call-problem.ts";
 import type { NeedsHuman } from "../../drains/needs-human/needs-human.ts";
 
 /**
@@ -17,14 +16,12 @@ import type { NeedsHuman } from "../../drains/needs-human/needs-human.ts";
 export function afterPolisher(
   call: AgentCallOutcome<PolisherResult>,
 ): { readonly kind: "polished" } | NeedsHuman {
-  const problem =
-    agentCallProblem("polisher", call) ??
-    (call.kind === "no-result"
-      ? resultProblemText("polisher", "polisher-result", call.problem)
-      : undefined);
+  const problem = structuredCallProblem("polisher", "polisher-result", call);
   if (problem !== undefined) return { kind: "needs-human", reason: problem };
   if (call.kind !== "returned") {
-    throw new Error(`agentCallProblem passed over a call that ${call.kind}.`);
+    throw new Error(
+      `structuredCallProblem passed over a call that ${call.kind}.`,
+    );
   }
   const fixed = call.result.dispositions.filter(
     ({ outcome }) => outcome === "fixed",

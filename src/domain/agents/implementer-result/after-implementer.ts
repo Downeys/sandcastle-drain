@@ -1,8 +1,7 @@
-import { agentCallProblem } from "../agent-call-outcome/agent-call-problem.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "./implementer-result.ts";
 import type { StoryRunOutcome } from "../../drains/story-run-outcome/story-run-outcome.ts";
-import { resultProblemText } from "../agent-call-outcome/result-problem-text.ts";
+import { structuredCallProblem } from "../agent-call-outcome/structured-call-problem.ts";
 
 /**
  * Whether a story is drained or needs a human once its implementer has
@@ -14,20 +13,16 @@ import { resultProblemText } from "../agent-call-outcome/result-problem-text.ts"
 export function afterImplementer(
   call: AgentCallOutcome<ImplementerResult>,
 ): StoryRunOutcome {
-  const problem = agentCallProblem("implementer", call);
+  const problem = structuredCallProblem(
+    "implementer",
+    "implementer-result",
+    call,
+  );
   if (problem !== undefined) return { kind: "needs-human", reason: problem };
-  if (call.kind === "no-result") {
-    return {
-      kind: "needs-human",
-      reason: resultProblemText(
-        "implementer",
-        "implementer-result",
-        call.problem,
-      ),
-    };
-  }
   if (call.kind !== "returned") {
-    throw new Error(`agentCallProblem passed over a call that ${call.kind}.`);
+    throw new Error(
+      `structuredCallProblem passed over a call that ${call.kind}.`,
+    );
   }
   const { result, commits } = call;
   switch (result.outcome.kind) {
