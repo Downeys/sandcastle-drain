@@ -24,7 +24,7 @@ import { mustExec } from "./must-exec.ts";
 import { oneLine } from "./one-line.ts";
 import { outcomeOf } from "./outcome-of.ts";
 import { runAgent } from "./run-agent.ts";
-import { saveSandboxCommits } from "./save-sandbox-commits.ts";
+import { endWithCommitsSaved } from "./end-with-commits-saved.ts";
 import { treeCheck } from "./tree-check.ts";
 import { withFigures } from "./with-figures.ts";
 
@@ -190,14 +190,10 @@ async function afterLensCall(
     const broken = await storyCheck(open, end);
     if (broken !== undefined) outcome = { kind: "out-of-step", reason: broken };
   }
-  if (outcome.kind === "out-of-step") {
-    const saved = await saveSandboxCommits(open, inCopy.call);
-    return {
-      end: { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` },
-      ...left,
-    };
-  }
-  return { end: outcome, ...left };
+  return {
+    end: await endWithCommitsSaved(open, inCopy.call, outcome),
+    ...left,
+  };
 }
 
 /**

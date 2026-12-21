@@ -9,11 +9,11 @@ import type { CallEnd } from "../types/call-end.ts";
 import type { OpenSandbox } from "../types/open-sandbox.ts";
 import type { RanCall } from "../types/ran-call.ts";
 import { asAgentCall } from "./as-agent-call.ts";
+import { endWithCommitsSaved } from "./end-with-commits-saved.ts";
 import { isTagged } from "./is-tagged.ts";
 import { mustExec } from "./must-exec.ts";
 import { oneLine } from "./one-line.ts";
 import { runAgent } from "./run-agent.ts";
-import { saveSandboxCommits } from "./save-sandbox-commits.ts";
 import { syncFailure } from "./sync-failure.ts";
 import { treeCheck } from "./tree-check.ts";
 import { withCleanTree } from "./with-clean-tree.ts";
@@ -103,14 +103,7 @@ async function afterCall(
       outcome = { kind: "out-of-step", reason: difference };
     }
   }
-  if (outcome.kind === "out-of-step") {
-    const saved = await saveSandboxCommits(open, call);
-    return {
-      end: { kind: "out-of-step", reason: `${outcome.reason}. ${saved}` },
-      ...left,
-    };
-  }
-  return { end: outcome, ...left };
+  return { end: await endWithCommitsSaved(open, call, outcome), ...left };
 }
 
 /**
