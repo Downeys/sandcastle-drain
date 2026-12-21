@@ -60,7 +60,7 @@ A stub `claude` that replays a script stands in for the model, and a test sandbo
 
 The stage's stories are in [`docs/features/walking-skeleton/`](features/walking-skeleton/), built by hand one pull request per story, in number order.
 
-- [ ] Lay out the code by glossary section, with steps and agents as concepts ([ADR 0010](adr/0010-concept-folders-grouped-by-glossary-section.md))
+- [x] Lay out the code by glossary section, with steps and agents as concepts ([ADR 0010](adr/0010-concept-folders-grouped-by-glossary-section.md))
 
 ## Stage 3: first real drain
 
