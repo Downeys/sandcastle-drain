@@ -1,6 +1,6 @@
 import type { Lens } from "./lens.ts";
 import type { RoundLenses } from "./types/round-lenses.ts";
-import { matchesGlob } from "./utils/matches-glob.ts";
+import { matchesGlob } from "../../work/config/matches-glob.ts";
 import type { NotApplicableLens } from "./types/not-applicable-lens.ts";
 
 /**
