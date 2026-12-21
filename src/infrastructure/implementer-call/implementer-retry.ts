@@ -1,7 +1,7 @@
 import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { ImplementerResult } from "../../domain/agents/implementer-result/implementer-result.ts";
 import { resultRetryPrompt } from "../filled-template/result-retry-prompt.ts";
-import type { StructuredPrompt } from "../types/structured-call.ts";
+import type { StructuredCall } from "../types/structured-call.ts";
 import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { IMPLEMENTER_TAG } from "./constants/implementer-tag.ts";
 
@@ -14,7 +14,7 @@ import { IMPLEMENTER_TAG } from "./constants/implementer-tag.ts";
  */
 export function implementerRetry(
   retry: ResultRetry,
-): StructuredPrompt<ImplementerResult> {
+): StructuredCall<ImplementerResult> {
   return {
     step: "implementer",
     prompt: resultRetryPrompt(IMPLEMENTER_TAG, retry),

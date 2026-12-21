@@ -2,7 +2,7 @@ import type { ResultRetry } from "../../application/contracts/agent-runner/types
 import type { PolisherResult } from "../../domain/agents/polisher-result/polisher-result.ts";
 import type { Finding } from "../../domain/review/finding/finding.ts";
 import { resultRetryPrompt } from "../filled-template/result-retry-prompt.ts";
-import type { StructuredPrompt } from "../types/structured-call.ts";
+import type { StructuredCall } from "../types/structured-call.ts";
 import { POLISHER_TAG } from "./constants/polisher-tag.ts";
 import { polisherResultSchemaFor } from "./utils/polisher-result-schema-for.ts";
 
@@ -13,7 +13,7 @@ import { polisherResultSchemaFor } from "./utils/polisher-result-schema-for.ts";
 export function polisherRetry(
   findings: readonly Finding[],
   retry: ResultRetry,
-): StructuredPrompt<PolisherResult> {
+): StructuredCall<PolisherResult> {
   return {
     step: "polisher",
     prompt: resultRetryPrompt(POLISHER_TAG, retry),

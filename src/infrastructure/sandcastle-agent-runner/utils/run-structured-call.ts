@@ -1,6 +1,6 @@
 import type { AgentCall } from "../../../domain/agents/agent-call/agent-call.ts";
 import type { StepSettings } from "../../../domain/agents/step-settings/step-settings.ts";
-import type { StructuredPrompt } from "../../types/structured-call.ts";
+import type { StructuredCall } from "../../types/structured-call.ts";
 import type { OpenSandbox } from "../types/open-sandbox.ts";
 import { agentFor } from "./agent-for.ts";
 import { outcomeOf } from "./outcome-of.ts";
@@ -13,10 +13,10 @@ import { withFigures } from "./with-figures.ts";
  * last block tagged for the step, checked against the step's schema. It
  * gives back the call with what it took (ADR 0008).
  */
-export async function structuredCall<R>(
+export async function runStructuredCall<R>(
   open: OpenSandbox,
   settings: StepSettings,
-  { tag, schema, extraArgs, ...call }: StructuredPrompt<R>,
+  { tag, schema, extraArgs, ...call }: StructuredCall<R>,
 ): Promise<AgentCall<R>> {
   const agent = agentFor(settings, extraArgs);
   return withFigures(open, await runCall(open, { ...call, agent }), (end) =>

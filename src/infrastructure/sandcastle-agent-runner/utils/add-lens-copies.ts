@@ -11,7 +11,7 @@ import type { LENS_RESULT_SCHEMA } from "../../lens-call/constants/lens-result-s
 import { lensCall } from "../../lens-call/lens-call.ts";
 import { lensResultFrom } from "../../lens-call/lens-result-from.ts";
 import { lensRetry } from "../../lens-call/lens-retry.ts";
-import type { StructuredPrompt } from "../../types/structured-call.ts";
+import type { StructuredCall } from "../../types/structured-call.ts";
 import { singleQuoted } from "../../utils/single-quoted.ts";
 import { LEFTOVERS_FILE } from "../constants/leftovers-file.ts";
 import type { CallEnd } from "../types/call-end.ts";
@@ -131,9 +131,7 @@ async function runLensCall(
   lens: Lens,
   input: LensInput,
   settings: StepSettings,
-  prompted: () => Promise<
-    StructuredPrompt<z.output<typeof LENS_RESULT_SCHEMA>>
-  >,
+  prompted: () => Promise<StructuredCall<z.output<typeof LENS_RESULT_SCHEMA>>>,
 ): Promise<AgentCall<LensResult>> {
   const copy = copies.get(lens);
   if (copy === undefined) {

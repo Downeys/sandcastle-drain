@@ -1,6 +1,6 @@
 import type { PolisherInput } from "../../application/contracts/agent-runner/types/polisher-input.ts";
 import type { PolisherResult } from "../../domain/agents/polisher-result/polisher-result.ts";
-import type { StructuredPrompt } from "../types/structured-call.ts";
+import type { StructuredCall } from "../types/structured-call.ts";
 import { POLISHER_TAG } from "./constants/polisher-tag.ts";
 import { polisherPrompt } from "./utils/polisher-prompt.ts";
 import { polisherResultSchemaFor } from "./utils/polisher-result-schema-for.ts";
@@ -12,7 +12,7 @@ import { polisherResultSchemaFor } from "./utils/polisher-result-schema-for.ts";
  */
 export async function polisherCall(
   input: PolisherInput,
-): Promise<StructuredPrompt<PolisherResult>> {
+): Promise<StructuredCall<PolisherResult>> {
   return {
     step: "polisher",
     prompt: await polisherPrompt(input),
