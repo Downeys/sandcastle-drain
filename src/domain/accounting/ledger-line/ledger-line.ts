@@ -2,7 +2,7 @@ import type { AgentCallOutcome } from "../../agents/agent-call-outcome/agent-cal
 import type { CheckRun } from "../../checks/check-run/check-run.ts";
 import type { StepSettings } from "../../agents/step-settings/step-settings.ts";
 import type { CheckTier } from "../../checks/check-tier/check-tier.ts";
-import type { Step } from "../../drains/step/step.ts";
+import type { Step } from "../../agents/agent-step/agent-step.ts";
 import type { Tokens } from "../tokens/tokens.ts";
 
 /**

@@ -1,5 +1,5 @@
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
-import type { EarlierFinding } from "./types/earlier-finding.ts";
+import type { EarlierFinding } from "./earlier-finding.ts";
 
 /**
  * Why a lens's `previous` doesn't answer each of its earlier findings exactly

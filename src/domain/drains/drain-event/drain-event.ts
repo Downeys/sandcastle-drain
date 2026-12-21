@@ -13,9 +13,9 @@ import type { SetupRun } from "../../checks/setup-run/setup-run.ts";
 import type { StepSettings } from "../../agents/step-settings/step-settings.ts";
 import type { StoryRunOutcome } from "../story-run-outcome/story-run-outcome.ts";
 import type { StoryStatus } from "../../work/story/types/story-status.ts";
-import type { Triage } from "../../review/triage/types/triage.ts";
+import type { Triage } from "../../review/triage/types/triaged-findings.ts";
 import type { SkipReason } from "./types/skip-reason.ts";
-import type { Step } from "../step/step.ts";
+import type { Step } from "../../agents/agent-step/agent-step.ts";
 import type { StoryHeading } from "../../work/story/types/story-heading.ts";
 
 /**

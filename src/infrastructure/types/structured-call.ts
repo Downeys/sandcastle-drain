@@ -1,5 +1,5 @@
 import type { ZodType } from "zod";
-import type { Step } from "../../domain/drains/step/step.ts";
+import type { Step } from "../../domain/agents/agent-step/agent-step.ts";
 
 /**
  * What drain sends an agent whose call ends with a structured result, and

@@ -1,7 +1,7 @@
 import type { Disposition } from "../disposition/disposition.ts";
 import type { Finding } from "../finding/finding.ts";
 import type { Lens } from "../../agents/lens/lens.ts";
-import type { EarlierFinding } from "./types/earlier-finding.ts";
+import type { EarlierFinding } from "./earlier-finding.ts";
 
 /**
  * A lens's findings that a review round sent to the polisher, newly routed

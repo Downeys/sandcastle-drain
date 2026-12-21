@@ -3,7 +3,7 @@ import type { Lens } from "../../../domain/agents/lens/lens.ts";
 import { changesText } from "../../filled-template/changes-text.ts";
 import { filledTemplate } from "../../filled-template/filled-template.ts";
 import { fullChecksText } from "./full-checks-text.ts";
-import { previousText } from "./previous-text.ts";
+import { previousText } from "./earlier-text.ts";
 
 /** The folder of this agent's prompt templates. */
 const PROMPTS = new URL("../prompts/", import.meta.url);

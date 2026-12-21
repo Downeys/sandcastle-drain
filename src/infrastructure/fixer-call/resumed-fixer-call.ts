@@ -1,5 +1,5 @@
 import type { FixerResume } from "../../application/contracts/agent-runner/types/fixer-resume.ts";
-import type { PlainPrompt } from "../types/plain-prompt.ts";
+import type { PlainPrompt } from "../types/plain-call.ts";
 import { fixerResumedPrompt } from "./utils/fixer-resumed-prompt.ts";
 
 /**

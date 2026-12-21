@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
-import type { Step } from "../../../domain/drains/step/step.ts";
+import type { Step } from "../../../domain/agents/agent-step/agent-step.ts";
 import { BRING_BACK_AGENT } from "../constants/bring-back-agent.ts";
 import { LEFTOVERS_FILE } from "../constants/leftovers-file.ts";
 import { SYNC_ERRORS } from "../constants/sync-errors.ts";

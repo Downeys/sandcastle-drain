@@ -1,6 +1,6 @@
 import type { Changes } from "../../../../domain/review/changes/changes.ts";
 import type { CheckRun } from "../../../../domain/checks/check-run/check-run.ts";
-import type { EarlierFinding } from "../../../../domain/review/re-review/types/earlier-finding.ts";
+import type { EarlierFinding } from "../../../../domain/review/earlier-finding/earlier-finding.ts";
 import type { StoryOrFeature } from "./story-or-feature.ts";
 
 /**

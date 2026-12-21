@@ -1,5 +1,5 @@
-import type { Disposition } from "../../disposition/disposition.ts";
-import type { Finding } from "../../finding/finding.ts";
+import type { Disposition } from "../disposition/disposition.ts";
+import type { Finding } from "../finding/finding.ts";
 
 /**
  * A lens's finding that the previous review round sent to the polisher, with

@@ -1,4 +1,4 @@
-import type { Lens } from "../../agents/lens/lens.ts";
+import type { Lens } from "../lens/lens.ts";
 
 /**
  * A stage of a story run (GLOSSARY.md) whose agent calls an agent makes:

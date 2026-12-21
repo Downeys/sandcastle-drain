@@ -1,6 +1,6 @@
 import type { AgentCallOutcome } from "./agent-call-outcome.ts";
-import type { Step } from "../../drains/step/step.ts";
-import { stepName } from "../../drains/step/step-name.ts";
+import type { Step } from "../agent-step/agent-step.ts";
+import { stepName } from "../agent-step/step-name.ts";
 
 /**
  * Why a step's agent call stops its story run or the feature review, if it

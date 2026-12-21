@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import type { Finding } from "../finding/finding.ts";
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
-import type { EarlierFinding } from "./types/earlier-finding.ts";
-import { previousProblems } from "./previous-problems.ts";
+import type { EarlierFinding } from "./earlier-finding.ts";
+import { previousProblems } from "./earlier-answer-problems.ts";
 
 /** A convention the conventions lens found, which the polisher declined. */
 const CONVENTION: EarlierFinding = {

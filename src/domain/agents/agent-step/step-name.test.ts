@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { stepName } from "./step-name.ts";
-import type { Step } from "./step.ts";
+import type { Step } from "./agent-step.ts";
 
 test.each<[Step, string]>([
   ["implementer", "implementer"],

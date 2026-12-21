@@ -1,5 +1,5 @@
 import type { Finding } from "../finding/finding.ts";
-import type { Triage } from "./types/triage.ts";
+import type { Triage } from "./types/triaged-findings.ts";
 
 /**
  * Triage (GLOSSARY.md, ADR 0005): routes each finding by its category, in

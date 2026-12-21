@@ -13,7 +13,7 @@ import type { LensResult } from "../../../src/domain/agents/lens-result/lens-res
 import type { StoryRun } from "../../../src/domain/drains/story-run/story-run.ts";
 import type { CompletedStep } from "../../../src/domain/drains/story-run/types/completed-step.ts";
 import type { StoryRunOutcome } from "../../../src/domain/drains/story-run-outcome/story-run-outcome.ts";
-import type { Triage } from "../../../src/domain/review/triage/types/triage.ts";
+import type { Triage } from "../../../src/domain/review/triage/types/triaged-findings.ts";
 import { JsonStoryRunRepository } from "../../../src/infrastructure/json-story-run-repository/json-story-run-repository.ts";
 import { createScratchRepo } from "../../utils/scratch-repo.ts";
 

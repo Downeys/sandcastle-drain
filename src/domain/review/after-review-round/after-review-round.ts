@@ -3,7 +3,7 @@ import type { AgentCallOutcome } from "../../agents/agent-call-outcome/agent-cal
 import type { Finding } from "../finding/finding.ts";
 import type { Lens } from "../../agents/lens/lens.ts";
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
-import type { Triage } from "../triage/types/triage.ts";
+import type { Triage } from "../triage/types/triaged-findings.ts";
 import { resultProblemText } from "../../agents/agent-call-outcome/result-problem-text.ts";
 
 /**

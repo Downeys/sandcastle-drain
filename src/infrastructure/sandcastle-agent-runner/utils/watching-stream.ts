@@ -1,6 +1,6 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import * as z from "zod";
-import type { ModelUsage } from "../types/model-usage.ts";
+import type { ModelUsage } from "../types/usage-by-model.ts";
 import type { ResultEvent } from "../types/result-event.ts";
 
 /** One model's entry in a `result` event's usage maps, in Claude Code's names. */

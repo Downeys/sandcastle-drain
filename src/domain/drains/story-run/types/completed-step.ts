@@ -6,7 +6,7 @@ import type { ImplementerResult } from "../../../agents/implementer-result/imple
 import type { Lens } from "../../../agents/lens/lens.ts";
 import type { LensResult } from "../../../agents/lens-result/lens-result.ts";
 import type { PolisherResult } from "../../../agents/polisher-result/polisher-result.ts";
-import type { Triage } from "../../../review/triage/types/triage.ts";
+import type { Triage } from "../../../review/triage/types/triaged-findings.ts";
 import type { DeclinedFinding } from "../../../review/declined-finding/declined-finding.ts";
 
 /**

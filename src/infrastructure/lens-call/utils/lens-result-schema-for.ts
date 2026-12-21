@@ -1,6 +1,6 @@
 import type * as z from "zod";
-import { previousProblems } from "../../../domain/review/re-review/previous-problems.ts";
-import type { EarlierFinding } from "../../../domain/review/re-review/types/earlier-finding.ts";
+import { previousProblems } from "../../../domain/review/earlier-finding/earlier-answer-problems.ts";
+import type { EarlierFinding } from "../../../domain/review/earlier-finding/earlier-finding.ts";
 import { LENS_RESULT_SCHEMA } from "../constants/lens-result-schema.ts";
 
 /**

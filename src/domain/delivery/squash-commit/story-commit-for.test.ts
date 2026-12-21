@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Story } from "../../work/story/story.ts";
-import { squashCommitFor } from "./squash-commit-for.ts";
+import { squashCommitFor } from "./story-commit-for.ts";
 
 test("takes the subject that the implementer proposes, and its summary", () => {
   const commit = squashCommitFor(story("Record every agent call"), {

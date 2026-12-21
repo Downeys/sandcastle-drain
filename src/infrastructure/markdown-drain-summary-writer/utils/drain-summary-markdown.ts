@@ -7,7 +7,7 @@ import type { SummarizedStory } from "../../../domain/accounting/drain-summary/t
 import type { Totals } from "../../../domain/accounting/drain-summary/types/totals.ts";
 import type { Finding } from "../../../domain/review/finding/finding.ts";
 import type { StoryStatus } from "../../../domain/work/story/types/story-status.ts";
-import { stepName } from "../../../domain/drains/step/step-name.ts";
+import { stepName } from "../../../domain/agents/agent-step/step-name.ts";
 import { evidenceSourceText } from "../../utils/evidence-source-text.ts";
 
 /**

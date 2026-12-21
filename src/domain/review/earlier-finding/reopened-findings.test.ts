@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Disposition } from "../disposition/disposition.ts";
 import type { Finding } from "../finding/finding.ts";
-import type { EarlierFinding } from "./types/earlier-finding.ts";
+import type { EarlierFinding } from "./earlier-finding.ts";
 import { reopenedFindings } from "./reopened-findings.ts";
 
 test("a finding the polisher fixed that the lens reports unresolved is reopened", () => {

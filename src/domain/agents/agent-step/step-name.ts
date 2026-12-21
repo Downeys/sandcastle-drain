@@ -1,4 +1,4 @@
-import type { Step } from "./step.ts";
+import type { Step } from "./agent-step.ts";
 
 /**
  * A step as a sentence names it: `implementer`, `fixer`, `polisher`, or a

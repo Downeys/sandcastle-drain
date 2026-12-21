@@ -8,7 +8,7 @@ import type { PolisherResult } from "../../../../domain/agents/polisher-result/p
 import type { StepSettings } from "../../../../domain/agents/step-settings/step-settings.ts";
 import type { Check } from "../../../../domain/checks/check/check.ts";
 import type { CheckTier } from "../../../../domain/checks/check-tier/check-tier.ts";
-import type { Step } from "../../../../domain/drains/step/step.ts";
+import type { Step } from "../../../../domain/agents/agent-step/agent-step.ts";
 import { FakeCheckRunner } from "../../check-runner/fakes/fake-check-runner.ts";
 import type { AgentRunner } from "../agent-runner.ts";
 import type { FixerInput } from "../types/fixer-input.ts";

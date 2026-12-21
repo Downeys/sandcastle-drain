@@ -1,7 +1,7 @@
 import type { AgentCall } from "../../domain/agents/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
 import type { ImplementerResult } from "../../domain/agents/implementer-result/implementer-result.ts";
-import type { Step } from "../../domain/drains/step/step.ts";
+import type { Step } from "../../domain/agents/agent-step/agent-step.ts";
 
 /**
  * A story's sandbox, as the fake agent runner takes it, that opens, and whose

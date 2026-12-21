@@ -16,8 +16,8 @@ import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts
 import { addLensCopies } from "./utils/add-lens-copies.ts";
 import { headOf } from "./utils/head-of.ts";
 import { isTagged } from "./utils/is-tagged.ts";
-import { plainCall } from "./utils/plain-call.ts";
-import { structuredCall } from "./utils/structured-call.ts";
+import { plainCall } from "./utils/run-plain-call.ts";
+import { structuredCall } from "./utils/run-structured-call.ts";
 
 /**
  * The folders in the target repo that drain's sandboxes write to, as

@@ -7,7 +7,7 @@ import type { SummarizedFeatureReview } from "../../../domain/accounting/drain-s
 import type { SummarizedStory } from "../../../domain/accounting/drain-summary/types/summarized-story.ts";
 import type { Totals } from "../../../domain/accounting/drain-summary/types/totals.ts";
 import type { FeatureReviewOutcome } from "../../../domain/review/feature-review-outcome/feature-review-outcome.ts";
-import type { Step } from "../../../domain/drains/step/step.ts";
+import type { Step } from "../../../domain/agents/agent-step/agent-step.ts";
 import { drainSummaryMarkdown } from "./drain-summary-markdown.ts";
 
 test("writes a drain whose one story drained with no agent call: its story, that nothing is left for a person, and its time and tokens, each line ending in LF", () => {

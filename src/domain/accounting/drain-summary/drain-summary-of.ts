@@ -11,7 +11,7 @@ import { LENSES } from "../../agents/lens/constants/lenses.ts";
 import type { CompletedStep } from "../../drains/story-run/types/completed-step.ts";
 import type { CheckTier } from "../../checks/check-tier/check-tier.ts";
 import type { DeclinedFinding } from "../../review/declined-finding/declined-finding.ts";
-import type { Step } from "../../drains/step/step.ts";
+import type { Step } from "../../agents/agent-step/agent-step.ts";
 import type { ConsideredStory } from "./types/considered-story.ts";
 
 /**

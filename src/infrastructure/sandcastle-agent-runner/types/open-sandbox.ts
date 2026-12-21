@@ -1,5 +1,5 @@
 import type { Sandbox } from "@ai-hero/sandcastle";
-import type { ModelUsage } from "./model-usage.ts";
+import type { ModelUsage } from "./usage-by-model.ts";
 
 /**
  * A story's open sandbox, or the feature review's, and what the runner keeps

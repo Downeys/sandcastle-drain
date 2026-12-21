@@ -12,7 +12,7 @@ import type { AgentCall } from "../../../src/domain/agents/agent-call/agent-call
 import type { LensResult } from "../../../src/domain/agents/lens-result/lens-result.ts";
 import { LENSES } from "../../../src/domain/agents/lens/constants/lenses.ts";
 import type { Lens } from "../../../src/domain/agents/lens/lens.ts";
-import type { EarlierFinding } from "../../../src/domain/review/re-review/types/earlier-finding.ts";
+import type { EarlierFinding } from "../../../src/domain/review/earlier-finding/earlier-finding.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";

@@ -1,7 +1,7 @@
 import { afterImplementer } from "../../domain/agents/implementer-result/after-implementer.ts";
 import type { CheckRun } from "../../domain/checks/check-run/check-run.ts";
 import { setupFailure } from "../../domain/checks/setup-run/setup-failure.ts";
-import { squashCommitFor } from "../../domain/delivery/squash-commit/squash-commit-for.ts";
+import { squashCommitFor } from "../../domain/delivery/squash-commit/story-commit-for.ts";
 import type { StoryRunOutcome } from "../../domain/drains/story-run-outcome/story-run-outcome.ts";
 import type { Config } from "../../domain/work/config/config.ts";
 import type { Feature } from "../../domain/work/feature/feature.ts";
@@ -14,7 +14,7 @@ import { keepEarlierAttempt } from "../keep-earlier-attempt/keep-earlier-attempt
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
-import { fixReviewAndPolish } from "./utils/fix-review-and-polish.ts";
+import { fixReviewAndPolish } from "../review-loop/review-loop.ts";
 
 /**
  * One story run (GLOSSARY.md), on its own story branch and sandbox. Gives
