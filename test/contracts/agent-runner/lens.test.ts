@@ -672,7 +672,7 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
   );
 
   test(
-    "a result retry of a lens's resumes its session, and says which earlier finding its answers miss",
+    "a result retry of a lens's resumes its session, still with Edit, Write and NotebookEdit disallowed, and says which earlier finding its answers miss",
     async () => {
       const { runner, stub } = await sandcastleRunner([
         {
@@ -711,6 +711,9 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
       const [, invocation] = await stub.invocations();
       expect(retry?.outcome.kind).toBe("returned");
       expect(flagValue(invocation?.args ?? [], "--resume")).toBe(LENS_SESSION);
+      expect(flagValue(invocation?.args ?? [], "--disallowedTools")).toBe(
+        "Edit,Write,NotebookEdit",
+      );
       for (const text of [
         "Structured output tag <lens-result> failed schema validation",
         "✖ no answer for security-2\n  → at earlier",
