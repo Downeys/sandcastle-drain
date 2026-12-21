@@ -1,5 +1,5 @@
-import type { CompletedStep } from "../../../domain/drains/story-run/types/completed-step.ts";
-import type { StoryRunOutcome } from "../../../domain/drains/story-run-outcome/story-run-outcome.ts";
+import type { CompletedStep } from "../../domain/drains/story-run/types/completed-step.ts";
+import type { StoryRunOutcome } from "../../domain/drains/story-run-outcome/story-run-outcome.ts";
 
 /** A story run's state as it goes, which saves itself whole at each change. */
 export type StoryRunState = {

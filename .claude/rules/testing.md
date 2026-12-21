@@ -9,8 +9,10 @@ paths:
 Tests prove behaviour through each layer's public interface.
 
 - **Domain**: plain unit tests of the entities and policies.
-- **Application**: use-case tests that substitute a fake for every contract.
+- **Application**: each use case, and each step it is built from, has its own test, with a fake for every contract.
   - A fake is a small in-memory implementation in its contract's `fakes/` folder, such as `src/application/contracts/tracker/fakes/`.
+  - A step's test gets its sandbox from `fakeStorySandbox`, in `src/application/contracts/agent-runner/fakes/`.
+  - Test data that two or more test files use goes in `src/application/fixtures/`, one builder per file. A helper that calls `expect` stays in its test file.
   - Hand in fakes for our own code; mock libraries only at the edge.
 - **Contract tests**: each contract has one shared suite in `test/contracts/<contract>/`. The suite runs there against the contract's fake and against every real adapter, so the fakes stay true to the adapters. The suites live outside `src/` because they import vitest.
 - **End-to-end**: one test drains a small feature in a scratch repo through real sandcastle.

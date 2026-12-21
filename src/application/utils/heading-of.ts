@@ -1,5 +1,5 @@
-import type { StoryHeading } from "../../../domain/work/story/types/story-heading.ts";
-import type { StoryOrFeature } from "../../contracts/agent-runner/types/story-or-feature.ts";
+import type { StoryHeading } from "../../domain/work/story/types/story-heading.ts";
+import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 
 /**
  * Whose a step's events are: the heading of the story the agents work on,

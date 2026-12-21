@@ -1,4 +1,4 @@
-import type { Git } from "../../contracts/git/git.ts";
+import type { Git } from "../contracts/git/git.ts";
 
 /**
  * Renames a branch left by an earlier drain to its first free attempt name,
