@@ -184,10 +184,7 @@ test("says when a step's agent call ended early, and why", async () => {
 /** An implementer's agent call that took 4.25 s, as its event gives it. */
 function agentCallEnded(
   call: Partial<
-    Extract<
-      DrainFeatureEvent,
-      { kind: "agent-call-ended"; step: "implementer" }
-    >["call"]
+    Extract<DrainFeatureEvent, { kind: "agent-call-ended" }>["call"]
   > = {},
 ): DrainFeatureEvent {
   return {

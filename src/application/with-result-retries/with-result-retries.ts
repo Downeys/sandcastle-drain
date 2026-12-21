@@ -1,33 +1,45 @@
 import type { AgentCall } from "../../domain/agents/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
-import type { ResultProblem } from "../../domain/agents/agent-call-outcome/types/result-problem.ts";
+import type { AgentStep } from "../../domain/agents/agent-step/agent-step.ts";
+import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
+import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
+import type { StoryHeading } from "../../domain/work/story/types/story-heading.ts";
 import type { ResultRetry } from "../contracts/agent-runner/types/result-retry.ts";
 import { RESULT_RETRIES } from "./constants/result-retries.ts";
 
 /**
  * Runs an agent call that ends with a structured result, then a result retry
  * (GLOSSARY.md) for each result that's missing or invalid, up to
- * `RESULT_RETRIES` of them (ADR 0004). `onCall` hears of each call as it
- * ends. Each retry resumes the session of the call before it, and `onRetry`
- * hears of it first. Returns the last call's outcome, with the commits of
- * all the calls, and the last call's session.
+ * `RESULT_RETRIES` of them (ADR 0004). Each retry resumes the session of
+ * the call before it. Each call is reported as it ends, and each retry
+ * before it starts, as events of the story's step, or the feature review's.
+ * Returns the last call's outcome, with the commits of all the calls, and
+ * the last call's session.
  */
 export async function withResultRetries<R>(
   first: () => Promise<AgentCall<R>>,
   retry: (retry: ResultRetry) => Promise<AgentCall<R>>,
   {
-    onCall,
-    onRetry,
+    story,
+    step,
+    settings,
+    onEvent,
   }: {
-    readonly onCall: (call: AgentCall<R>) => void;
-    readonly onRetry: (retry: number, problem: ResultProblem) => void;
+    readonly story: StoryHeading | null;
+    readonly step: AgentStep;
+    /** What every call of the step runs with. */
+    readonly settings: StepSettings;
+    readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<{
   readonly outcome: AgentCallOutcome<R>;
   readonly session?: string;
 }> {
+  const ended = (call: AgentCall<R>): void => {
+    onEvent({ kind: "agent-call-ended", story, step, settings, call });
+  };
   let last = await first();
-  onCall(last);
+  ended(last);
   let call = last.outcome;
   let commits = commitsOf(call);
   for (
@@ -35,13 +47,20 @@ export async function withResultRetries<R>(
     call.kind === "no-result" && number <= RESULT_RETRIES;
     number += 1
   ) {
-    onRetry(number, call.problem);
+    onEvent({
+      kind: "result-retry-started",
+      story,
+      step,
+      retry: number,
+      retries: RESULT_RETRIES,
+      problem: call.problem,
+    });
     last = await retry({
       session: call.session,
       problem: call.problem,
       retriesLeft: RESULT_RETRIES - number,
     });
-    onCall(last);
+    ended(last);
     call = last.outcome;
     commits += commitsOf(call);
   }

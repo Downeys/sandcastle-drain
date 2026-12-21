@@ -14,7 +14,6 @@ import type { EarlierFinding } from "../../domain/review/earlier-finding/earlier
 import type { LensInput } from "../contracts/agent-runner/types/lens-input.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
-import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
@@ -153,27 +152,7 @@ export async function reviewRound(
       const { outcome, session } = await withResultRetries(
         () => copies.runLens(lens, input, settings),
         (retry) => copies.retryLens(lens, input, retry, settings),
-        {
-          onCall: (call) => {
-            onEvent({
-              kind: "agent-call-ended",
-              story: heading,
-              step: lens,
-              settings,
-              call,
-            });
-          },
-          onRetry: (retry, problem) => {
-            onEvent({
-              kind: "result-retry-started",
-              story: heading,
-              step: lens,
-              retry,
-              retries: RESULT_RETRIES,
-              problem,
-            });
-          },
-        },
+        { story: heading, step: lens, settings, onEvent },
       );
       return { lens, outcome, ...(session === undefined ? {} : { session }) };
     }),

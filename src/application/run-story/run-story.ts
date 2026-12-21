@@ -15,7 +15,6 @@ import type { Git } from "../contracts/git/git.ts";
 import { fixLoop } from "../fix-loop/fix-loop.ts";
 import { reviewLoop } from "../review-loop/review-loop.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
-import { RESULT_RETRIES } from "../with-result-retries/constants/result-retries.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
 import { cutBranch } from "../utils/cut-branch.ts";
 import { landSquashCommit } from "../utils/land-squash-commit.ts";
@@ -138,27 +137,7 @@ async function implementAndReview(
         settings,
       ),
     (retry) => sandbox.retryImplementer(retry, settings),
-    {
-      onCall: (agentCall) => {
-        onEvent({
-          kind: "agent-call-ended",
-          story: heading,
-          step: "implementer",
-          settings,
-          call: agentCall,
-        });
-      },
-      onRetry: (retry, problem) => {
-        onEvent({
-          kind: "result-retry-started",
-          story: heading,
-          step: "implementer",
-          retry,
-          retries: RESULT_RETRIES,
-          problem,
-        });
-      },
-    },
+    { story: heading, step: "implementer", settings, onEvent },
   );
   onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
   await state.completed({
