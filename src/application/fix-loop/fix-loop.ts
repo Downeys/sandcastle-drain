@@ -11,6 +11,7 @@ import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox
 import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-event.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
+import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts";
 
 /**
  * The fix loop (GLOSSARY.md, ADR 0004): runs every full check, in order, in
@@ -46,8 +47,7 @@ export async function fixLoop(
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<
-  | { readonly kind: "green"; readonly latest: readonly CheckRun[] }
-  | { readonly kind: "needs-human"; readonly reason: string }
+  { readonly kind: "green"; readonly latest: readonly CheckRun[] } | NeedsHuman
 > {
   const heading = headingOf(work);
   let previous: FailureFingerprint | undefined;

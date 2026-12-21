@@ -1,5 +1,6 @@
 import type { FailureFingerprint } from "../failure-fingerprint/failure-fingerprint.ts";
 import { FIXER_RUNS } from "./constants/fixer-runs.ts";
+import type { NeedsHuman } from "../../drains/needs-human/needs-human.ts";
 
 /**
  * What the fix loop (GLOSSARY.md) does once the full checks have run
@@ -18,10 +19,7 @@ export function afterFullChecks({
   readonly previous?: FailureFingerprint;
   /** The full checks' failure fingerprint now, if they failed. */
   readonly latest?: FailureFingerprint;
-}):
-  | { readonly kind: "green" }
-  | { readonly kind: "fix" }
-  | { readonly kind: "needs-human"; readonly reason: string } {
+}): { readonly kind: "green" } | { readonly kind: "fix" } | NeedsHuman {
   if (latest === undefined) return { kind: "green" };
   const failing = listed(latest.map(({ check }) => check));
   if (previous !== undefined && sameFingerprint(previous, latest)) {

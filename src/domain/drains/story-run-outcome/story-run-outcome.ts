@@ -1,3 +1,5 @@
+import type { NeedsHuman } from "../needs-human/needs-human.ts";
+
 /** How a story run ended (GLOSSARY.md). */
 export type StoryRunOutcome =
   | {
@@ -7,4 +9,4 @@ export type StoryRunOutcome =
       /** The subject the implementer proposes for the story's squash commit. */
       readonly subject?: string;
     }
-  | { readonly kind: "needs-human"; readonly reason: string };
+  | NeedsHuman;

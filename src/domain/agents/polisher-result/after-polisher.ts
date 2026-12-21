@@ -2,6 +2,7 @@ import { agentCallProblem } from "../agent-call-outcome/agent-call-problem.ts";
 import type { AgentCallOutcome } from "../agent-call-outcome/agent-call-outcome.ts";
 import type { PolisherResult } from "./polisher-result.ts";
 import { resultProblemText } from "../agent-call-outcome/result-problem-text.ts";
+import type { NeedsHuman } from "../../drains/needs-human/needs-human.ts";
 
 /**
  * What a story run or the feature review does once its polisher has returned
@@ -15,9 +16,7 @@ import { resultProblemText } from "../agent-call-outcome/result-problem-text.ts"
  */
 export function afterPolisher(
   call: AgentCallOutcome<PolisherResult>,
-):
-  | { readonly kind: "polished" }
-  | { readonly kind: "needs-human"; readonly reason: string } {
+): { readonly kind: "polished" } | NeedsHuman {
   const problem =
     agentCallProblem("polisher", call) ??
     (call.kind === "no-result"

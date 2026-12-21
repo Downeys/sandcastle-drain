@@ -5,6 +5,7 @@ import type { Lens } from "../../agents/lens/lens.ts";
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
 import type { TriagedFindings } from "../triage/types/triaged-findings.ts";
 import { resultProblemText } from "../../agents/agent-call-outcome/result-problem-text.ts";
+import type { NeedsHuman } from "../../drains/needs-human/needs-human.ts";
 
 /**
  * What a story run does once every lens of a review round has settled
@@ -40,7 +41,7 @@ export function afterReviewRound({
 }):
   | { readonly kind: "reviewed" }
   | { readonly kind: "polish"; readonly findings: readonly Finding[] }
-  | { readonly kind: "needs-human"; readonly reason: string } {
+  | NeedsHuman {
   const problems = lenses.flatMap(({ lens, call }) => {
     const problem =
       agentCallProblem(lens, call) ??

@@ -18,6 +18,7 @@ import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-eve
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
+import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts";
 
 /** A lens's step, once its last agent call has settled. */
 type LensStep = {
@@ -112,7 +113,7 @@ export async function reviewRound(
        */
       readonly reported: readonly Finding[];
     }
-  | { readonly kind: "needs-human"; readonly reason: string }
+  | NeedsHuman
 > {
   const heading = headingOf(work);
   if (applying.length === 0) return { kind: "reviewed" };

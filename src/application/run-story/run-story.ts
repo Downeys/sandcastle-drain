@@ -59,9 +59,10 @@ export async function runStory(
       const kept = await keepEarlierAttempt(storyBranch, git);
       if (kept.kind === "checked-out") {
         return {
-          outcome: needsHuman(
-            `its earlier story branch, ${storyBranch}, is checked out in ${kept.worktree}`,
-          ),
+          outcome: {
+            kind: "needs-human",
+            reason: `its earlier story branch, ${storyBranch}, is checked out in ${kept.worktree}`,
+          },
         };
       }
       onEvent({
@@ -95,7 +96,10 @@ export async function runStory(
   });
   if (opening.kind === "unavailable") {
     return {
-      outcome: needsHuman(`its sandbox didn't open: ${opening.reason}`),
+      outcome: {
+        kind: "needs-human",
+        reason: `its sandbox didn't open: ${opening.reason}`,
+      },
     };
   }
   const { sandbox } = opening;
@@ -108,7 +112,10 @@ export async function runStory(
       onEvent({ kind: "setup-ended", story: heading, run });
       if (run.outcome.kind === "failed") {
         return {
-          outcome: needsHuman(setupFailure(run.outcome.exitCode, run.output)),
+          outcome: {
+            kind: "needs-human",
+            reason: setupFailure(run.outcome.exitCode, run.output),
+          },
         };
       }
     }
@@ -181,7 +188,7 @@ export async function runStory(
               onEvent,
             });
       if (after.kind === "needs-human") {
-        outcome = needsHuman(after.reason);
+        outcome = { kind: "needs-human", reason: after.reason };
       } else {
         latest = after.latest;
       }
@@ -203,23 +210,21 @@ export async function runStory(
       return { outcome, ...(latest === undefined ? {} : { latest }) };
     case "diverged":
       return {
-        outcome: needsHuman(
-          `its work didn't land: ${featureBranch} moved while it ran`,
-        ),
+        outcome: {
+          kind: "needs-human",
+          reason: `its work didn't land: ${featureBranch} moved while it ran`,
+        },
       };
     case "checked-out":
       return {
-        outcome: needsHuman(
-          `its work didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
-        ),
+        outcome: {
+          kind: "needs-human",
+          reason: `its work didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
+        },
       };
     default:
       throw new Error(
         `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
       );
   }
-}
-
-function needsHuman(reason: string): StoryRunOutcome {
-  return { kind: "needs-human", reason };
 }

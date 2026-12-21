@@ -15,11 +15,16 @@ export function afterImplementer(
   call: AgentCallOutcome<ImplementerResult>,
 ): StoryRunOutcome {
   const problem = agentCallProblem("implementer", call);
-  if (problem !== undefined) return needsHuman(problem);
+  if (problem !== undefined) return { kind: "needs-human", reason: problem };
   if (call.kind === "no-result") {
-    return needsHuman(
-      resultProblemText("implementer", "implementer-result", call.problem),
-    );
+    return {
+      kind: "needs-human",
+      reason: resultProblemText(
+        "implementer",
+        "implementer-result",
+        call.problem,
+      ),
+    };
   }
   if (call.kind !== "returned") {
     throw new Error(`agentCallProblem passed over a call that ${call.kind}.`);
@@ -28,9 +33,11 @@ export function afterImplementer(
   switch (result.outcome.kind) {
     case "done":
       if (commits === 0) {
-        return needsHuman(
-          "the implementer said it was done, but no commit reached its story branch",
-        );
+        return {
+          kind: "needs-human",
+          reason:
+            "the implementer said it was done, but no commit reached its story branch",
+        };
       }
       return {
         kind: "drained",
@@ -38,21 +45,21 @@ export function afterImplementer(
         ...(result.subject === undefined ? {} : { subject: result.subject }),
       };
     case "needs-human":
-      return needsHuman(`the implementer asks: ${result.outcome.question}`);
+      return {
+        kind: "needs-human",
+        reason: `the implementer asks: ${result.outcome.question}`,
+      };
     case "split-proposed": {
       const { stories } = result.outcome;
       const titles = stories.map((story) => story.title).join("; ");
-      return needsHuman(
-        `the implementer proposes splitting it into ${stories.length} stories (${titles}), which drain doesn't create`,
-      );
+      return {
+        kind: "needs-human",
+        reason: `the implementer proposes splitting it into ${stories.length} stories (${titles}), which drain doesn't create`,
+      };
     }
     default:
       throw new Error(
         `An implementer's outcome of an unknown kind: ${JSON.stringify(result.outcome satisfies never)}`,
       );
   }
-}
-
-function needsHuman(reason: string): StoryRunOutcome {
-  return { kind: "needs-human", reason };
 }

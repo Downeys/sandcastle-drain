@@ -11,6 +11,7 @@ import type { DrainFeatureEvent } from "../drain-feature/types/drain-feature-eve
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
+import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts";
 
 /**
  * The polisher's step (GLOSSARY.md, ADR 0004, ADR 0005): a fresh session
@@ -61,7 +62,7 @@ export async function polish(
       /** The subject the polisher proposes for the commit of its fixes. */
       readonly subject?: string;
     }
-  | { readonly kind: "needs-human"; readonly reason: string }
+  | NeedsHuman
 > {
   const heading = headingOf(work);
   const settings = config.steps.polisher;

@@ -79,9 +79,10 @@ export async function featureReview(
   });
   const outcome: FeatureReviewOutcome =
     cut.kind === "checked-out"
-      ? needsHuman(
-          `its earlier branch, ${featureReviewBranch}, is checked out in ${cut.worktree}`,
-        )
+      ? {
+          kind: "needs-human",
+          reason: `its earlier branch, ${featureReviewBranch}, is checked out in ${cut.worktree}`,
+        }
       : await reviewAndLand(feature, featureReviewBranch, state, context);
   onEvent({
     kind: "feature-review-ended",
@@ -128,7 +129,10 @@ async function reviewAndLand(
     branch: featureReviewBranch,
   });
   if (opening.kind === "unavailable") {
-    return needsHuman(`its sandbox didn't open: ${opening.reason}`);
+    return {
+      kind: "needs-human",
+      reason: `its sandbox didn't open: ${opening.reason}`,
+    };
   }
   const { sandbox } = opening;
   let polished: Polished | FeatureReviewOutcome;
@@ -157,13 +161,15 @@ async function reviewAndLand(
     case "squashed":
       return { kind: "landed" };
     case "diverged":
-      return needsHuman(
-        `its polish didn't land: ${featureBranch} moved while it ran`,
-      );
+      return {
+        kind: "needs-human",
+        reason: `its polish didn't land: ${featureBranch} moved while it ran`,
+      };
     case "checked-out":
-      return needsHuman(
-        `its polish didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
-      );
+      return {
+        kind: "needs-human",
+        reason: `its polish didn't land: ${featureBranch} is checked out in ${squash.worktree}`,
+      };
     default:
       throw new Error(
         `A branch squash of an unknown kind: ${JSON.stringify(squash satisfies never)}`,
@@ -219,7 +225,10 @@ async function reviewAndPolish(
     const run = await sandbox.checks.runSetup(config.setup);
     onEvent({ kind: "setup-ended", story: null, run });
     if (run.outcome.kind === "failed") {
-      return needsHuman(setupFailure(run.outcome.exitCode, run.output));
+      return {
+        kind: "needs-human",
+        reason: setupFailure(run.outcome.exitCode, run.output),
+      };
     }
   }
   const polished = await polish(sandbox, {
@@ -286,8 +295,4 @@ async function cutBranch(
         `A branch creation of an unknown kind: ${JSON.stringify(cut satisfies never)}`,
       );
   }
-}
-
-function needsHuman(reason: string): FeatureReviewOutcome {
-  return { kind: "needs-human", reason };
 }
