@@ -3,7 +3,7 @@ import type { AgentCallOutcome } from "../../agents/agent-call-outcome/agent-cal
 import type { Finding } from "../finding/finding.ts";
 import type { Lens } from "../../agents/lens/lens.ts";
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
-import type { Triage } from "../triage/types/triaged-findings.ts";
+import type { TriagedFindings } from "../triage/types/triaged-findings.ts";
 import { resultProblemText } from "../../agents/agent-call-outcome/result-problem-text.ts";
 
 /**
@@ -31,7 +31,7 @@ export function afterReviewRound({
     readonly call: AgentCallOutcome<LensResult>;
   }[];
   /** Where triage routed the new findings of the lenses that returned. */
-  readonly triage: Triage;
+  readonly triage: TriagedFindings;
   /**
    * The reopened findings (GLOSSARY.md) of the lenses that returned, in the
    * config's order of lenses.

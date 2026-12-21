@@ -3,7 +3,7 @@ import type { AgentCallOutcome } from "../../agents/agent-call-outcome/agent-cal
 import type { Finding } from "../finding/finding.ts";
 import type { Lens } from "../../agents/lens/lens.ts";
 import type { LensResult } from "../../agents/lens-result/lens-result.ts";
-import type { Triage } from "../triage/types/triaged-findings.ts";
+import type { TriagedFindings } from "../triage/types/triaged-findings.ts";
 import { afterReviewRound } from "./after-review-round.ts";
 
 /** A defect the security lens found, which triage routes to the polisher. */
@@ -26,7 +26,11 @@ const SLOW: Finding = {
   category: "performance",
 };
 
-const NOTHING_ROUTED: Triage = { polisher: [], deferred: [], dropped: [] };
+const NOTHING_ROUTED: TriagedFindings = {
+  polisher: [],
+  deferred: [],
+  dropped: [],
+};
 
 test("a round whose lenses all returned, and that routes nothing to the polisher, ends the review", () => {
   expect(

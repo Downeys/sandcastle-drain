@@ -6,7 +6,7 @@ import type { ImplementerResult } from "../../../agents/implementer-result/imple
 import type { Lens } from "../../../agents/lens/lens.ts";
 import type { LensResult } from "../../../agents/lens-result/lens-result.ts";
 import type { PolisherResult } from "../../../agents/polisher-result/polisher-result.ts";
-import type { Triage } from "../../../review/triage/types/triaged-findings.ts";
+import type { TriagedFindings } from "../../../review/triage/types/triaged-findings.ts";
 import type { DeclinedFinding } from "../../../review/declined-finding/declined-finding.ts";
 
 /**
@@ -75,9 +75,9 @@ export type CompletedStep =
         readonly session?: string;
       }[];
       /** Where triage routed the round's new findings. */
-      readonly polisher: Triage["polisher"];
-      readonly deferred: Triage["deferred"];
-      readonly dropped: Triage["dropped"];
+      readonly polisher: TriagedFindings["polisher"];
+      readonly deferred: TriagedFindings["deferred"];
+      readonly dropped: TriagedFindings["dropped"];
       /**
        * The reopened findings (GLOSSARY.md), in the config's order of lenses,
        * which went to the polisher after `polisher`'s. Empty in a story's

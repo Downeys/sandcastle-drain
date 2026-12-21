@@ -1,5 +1,5 @@
 import type { Finding } from "../finding/finding.ts";
-import type { Triage } from "./types/triaged-findings.ts";
+import type { TriagedFindings } from "./types/triaged-findings.ts";
 
 /**
  * Triage (GLOSSARY.md, ADR 0005): routes each finding by its category, in
@@ -16,11 +16,11 @@ export function triage(
   findings: readonly Finding[],
   /** The story's changed files, as POSIX paths from the repo's root. */
   changedFiles: readonly string[],
-): Triage {
+): TriagedFindings {
   const changed = new Set(changedFiles);
   const polisher: Finding[] = [];
   const deferred: Finding[] = [];
-  const dropped: Triage["dropped"][number][] = [];
+  const dropped: TriagedFindings["dropped"][number][] = [];
   for (const finding of findings) {
     if ((finding.evidence?.quote.trim() ?? "") === "") {
       dropped.push({ finding, because: "no-evidence" });
