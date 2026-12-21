@@ -9,61 +9,45 @@ import {
   type Sandbox,
   type SandboxRunResult,
 } from "@ai-hero/sandcastle";
-import type { ZodType } from "zod";
+import type * as z from "zod";
 import type { AgentRunner } from "../../application/contracts/agent-runner/agent-runner.ts";
-import type { FixerInput } from "../../application/contracts/agent-runner/types/fixer-input.ts";
-import type { FixerResume } from "../../application/contracts/agent-runner/types/fixer-resume.ts";
-import type { ImplementerInput } from "../../application/contracts/agent-runner/types/implementer-input.ts";
 import type { LensCopiesAddition } from "../../application/contracts/agent-runner/types/lens-copies-addition.ts";
 import type { LensInput } from "../../application/contracts/agent-runner/types/lens-input.ts";
-import type { PolisherInput } from "../../application/contracts/agent-runner/types/polisher-input.ts";
-import type { ResultRetry } from "../../application/contracts/agent-runner/types/result-retry.ts";
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
 import type { AgentCall } from "../../domain/agents/agent-call/agent-call.ts";
 import type { AgentCallOutcome } from "../../domain/agents/agent-call-outcome/agent-call-outcome.ts";
-import type { Finding } from "../../domain/review/finding/finding.ts";
-import type { ImplementerResult } from "../../domain/agents/implementer-result/implementer-result.ts";
 import type { Lens } from "../../domain/agents/lens/lens.ts";
 import type { LensResult } from "../../domain/agents/lens-result/lens-result.ts";
-import type { PolisherResult } from "../../domain/agents/polisher-result/polisher-result.ts";
 import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
 import type { Step } from "../../domain/drains/step/step.ts";
 import { RUNS_FOLDER } from "../constants/runs-folder.ts";
+import { fixerCall } from "../fixer-call/fixer-call.ts";
+import { resumedFixerCall } from "../fixer-call/resumed-fixer-call.ts";
+import { implementerCall } from "../implementer-call/implementer-call.ts";
+import { implementerRetry } from "../implementer-call/implementer-retry.ts";
+import type { LENS_RESULT_SCHEMA } from "../lens-call/constants/lens-result-schema.ts";
+import { lensCall } from "../lens-call/lens-call.ts";
+import { lensResultFrom } from "../lens-call/lens-result-from.ts";
+import { lensRetry } from "../lens-call/lens-retry.ts";
+import { polisherCall } from "../polisher-call/polisher-call.ts";
+import { polisherRetry } from "../polisher-call/polisher-retry.ts";
 import { SandcastleCheckRunner } from "../sandcastle-check-runner/sandcastle-check-runner.ts";
+import { parseTagged } from "../tagged-result/parse-tagged.ts";
+import type { PlainPrompt } from "../types/plain-prompt.ts";
+import type { StructuredPrompt } from "../types/structured-prompt.ts";
 import { excludeFolders } from "../utils/exclude-folders.ts";
+import { singleQuoted } from "../utils/single-quoted.ts";
 import { BRING_BACK_AGENT } from "./constants/bring-back-agent.ts";
-import { IMPLEMENTER_RESULT_SCHEMA } from "./constants/implementer-result-schema.ts";
 import { LEFTOVERS_FILE } from "./constants/leftovers-file.ts";
-import { LENS_DISALLOWED_TOOLS } from "./constants/lens-disallowed-tools.ts";
 import { PRE_COMPACT_HOOK } from "./constants/pre-compact-hook.ts";
 import type { ModelUsage } from "./types/model-usage.ts";
 import type { ResultEvent } from "./types/result-event.ts";
 import type { SandboxProviderFactory } from "./types/sandbox-provider-factory.ts";
 import { asAgentCall } from "./utils/as-agent-call.ts";
-import { fixerPrompt } from "./utils/fixer-prompt.ts";
-import { fixerResumedPrompt } from "./utils/fixer-resumed-prompt.ts";
-import { implementerPrompt } from "./utils/implementer-prompt.ts";
 import { inLensCopy } from "./utils/in-lens-copy.ts";
-import { lensPrompt } from "./utils/lens-prompt.ts";
-import { lensResultFrom } from "./utils/lens-result-from.ts";
-import { lensResultSchemaFor } from "./utils/lens-result-schema-for.ts";
-import { parseTagged } from "../tagged-result/parse-tagged.ts";
-import { polisherPrompt } from "./utils/polisher-prompt.ts";
-import { polisherResultSchemaFor } from "./utils/polisher-result-schema-for.ts";
-import { resultRetryPrompt } from "../filled-template/result-retry-prompt.ts";
-import { singleQuoted } from "../utils/single-quoted.ts";
 import { thisCallSpend } from "./utils/this-call-spend.ts";
 import { watchingStream } from "./utils/watching-stream.ts";
 import { withCleanTree } from "./utils/with-clean-tree.ts";
-
-/** The tag of the block that holds the implementer's structured result. */
-const IMPLEMENTER_TAG = "implementer-result";
-
-/** The tag of the block that holds the polisher's structured result. */
-const POLISHER_TAG = "polisher-result";
-
-/** The tag of the block that holds a lens's structured result. */
-const LENS_TAG = "lens-result";
 
 /** How many of the paths that a lens left in the sandbox's clone a reason names. */
 const PATHS_NAMED = 3;
@@ -241,16 +225,19 @@ export class SandcastleAgentRunner implements AgentRunner {
     return {
       kind: "opened",
       sandbox: {
-        runImplementer: (input, settings) =>
-          runImplementer(open, input, settings),
-        retryImplementer: (retry, settings) =>
-          retryImplementer(open, retry, settings),
+        runImplementer: async (input, settings) =>
+          structuredCall(open, settings, await implementerCall(input)),
+        retryImplementer: async (retry, settings) =>
+          structuredCall(open, settings, implementerRetry(retry)),
         addLensCopies: (lenses) => addLensCopies(open, lenses),
-        runFixer: (input, settings) => runFixer(open, input, settings),
-        resumeFixer: (resume, settings) => resumeFixer(open, resume, settings),
-        runPolisher: (input, settings) => runPolisher(open, input, settings),
-        retryPolisher: (findings, retry, settings) =>
-          retryPolisher(open, findings, retry, settings),
+        runFixer: async (input, settings) =>
+          plainCall(open, settings, await fixerCall(input)),
+        resumeFixer: async (resume, settings) =>
+          plainCall(open, settings, await resumedFixerCall(resume)),
+        runPolisher: async (input, settings) =>
+          structuredCall(open, settings, await polisherCall(input)),
+        retryPolisher: async (findings, retry, settings) =>
+          structuredCall(open, settings, polisherRetry(findings, retry)),
         checks: new SandcastleCheckRunner({
           sandbox,
           story: story.id,
@@ -264,106 +251,6 @@ export class SandcastleAgentRunner implements AgentRunner {
       },
     };
   };
-}
-
-async function runImplementer(
-  open: OpenSandbox,
-  input: ImplementerInput,
-  settings: StepSettings,
-): Promise<AgentCall<ImplementerResult>> {
-  return structuredCall(open, {
-    step: "implementer",
-    tag: IMPLEMENTER_TAG,
-    schema: IMPLEMENTER_RESULT_SCHEMA,
-    agent: agentFor(settings),
-    // An inline prompt reaches the agent as it is. A prompt file would have
-    // sandcastle fill {{KEY}}s and run !`commands` in the story's text.
-    prompt: await implementerPrompt(input),
-  });
-}
-
-/**
- * A result retry of the implementer's (ADR 0004). drain passes `--resume`
- * itself, and Claude finds the session in the story's Claude folder.
- * sandcastle's own `resumeSession` would first look for the session's file
- * on the host, where an isolated provider never puts it.
- */
-async function retryImplementer(
-  open: OpenSandbox,
-  retry: ResultRetry,
-  settings: StepSettings,
-): Promise<AgentCall<ImplementerResult>> {
-  return structuredCall(open, {
-    step: "implementer",
-    tag: IMPLEMENTER_TAG,
-    schema: IMPLEMENTER_RESULT_SCHEMA,
-    agent: agentFor(settings, ["--resume", retry.session]),
-    prompt: resultRetryPrompt(IMPLEMENTER_TAG, retry),
-  });
-}
-
-/** The fix loop's first fixer call (ADR 0004). */
-async function runFixer(
-  open: OpenSandbox,
-  input: FixerInput,
-  settings: StepSettings,
-): Promise<AgentCall<null>> {
-  return plainCall(open, {
-    step: "fixer",
-    agent: agentFor(settings),
-    prompt: await fixerPrompt(input),
-  });
-}
-
-/**
- * A fixer's call that resumes the session of the fix loop's previous fixer
- * call, as a result retry resumes the implementer's.
- */
-async function resumeFixer(
-  open: OpenSandbox,
-  resume: FixerResume,
-  settings: StepSettings,
-): Promise<AgentCall<null>> {
-  return plainCall(open, {
-    step: "fixer",
-    agent: agentFor(settings, ["--resume", resume.session]),
-    prompt: await fixerResumedPrompt(resume),
-  });
-}
-
-/**
- * The polisher's agent call (ADR 0005), in a fresh session in the story's
- * clone, as the implementer's and the fixer's are. Its result's schema is
- * built for the findings, so a result that misses one fails it.
- */
-async function runPolisher(
-  open: OpenSandbox,
-  input: PolisherInput,
-  settings: StepSettings,
-): Promise<AgentCall<PolisherResult>> {
-  return structuredCall(open, {
-    step: "polisher",
-    tag: POLISHER_TAG,
-    schema: polisherResultSchemaFor(input.findings),
-    agent: agentFor(settings),
-    prompt: await polisherPrompt(input),
-  });
-}
-
-/** A result retry of the polisher's, as the implementer's is. */
-async function retryPolisher(
-  open: OpenSandbox,
-  findings: readonly Finding[],
-  retry: ResultRetry,
-  settings: StepSettings,
-): Promise<AgentCall<PolisherResult>> {
-  return structuredCall(open, {
-    step: "polisher",
-    tag: POLISHER_TAG,
-    schema: polisherResultSchemaFor(findings),
-    agent: agentFor(settings, ["--resume", retry.session]),
-    prompt: resultRetryPrompt(POLISHER_TAG, retry),
-  });
 }
 
 /**
@@ -394,44 +281,34 @@ function agentFor(
 }
 
 /**
- * Runs an agent call that ends with a structured result, and reads the
- * result as every step's is read (ADR 0004): the last block tagged for the
- * step, checked against the step's schema. It gives back the call with what
- * it took (ADR 0008).
+ * Runs an agent call that ends with a structured result, with its step's
+ * settings, and reads the result as every step's is read (ADR 0004): the
+ * last block tagged for the step, checked against the step's schema. It
+ * gives back the call with what it took (ADR 0008).
  */
 async function structuredCall<R>(
   open: OpenSandbox,
-  {
-    tag,
-    schema,
-    ...call
-  }: {
-    readonly step: Step;
-    readonly tag: string;
-    readonly schema: ZodType<R>;
-    readonly agent: AgentProvider;
-    readonly prompt: string;
-  },
+  settings: StepSettings,
+  { tag, schema, extraArgs, ...call }: StructuredPrompt<R>,
 ): Promise<AgentCall<R>> {
-  return withFigures(open, await runCall(open, call), (end) =>
+  const agent = agentFor(settings, extraArgs);
+  return withFigures(open, await runCall(open, { ...call, agent }), (end) =>
     outcomeOf(end, tag, schema),
   );
 }
 
 /**
- * Runs an agent call that gives no structured result, such as the fixer's.
- * What it comes to is its commits. It gives back the call with what it took
- * (ADR 0008).
+ * Runs an agent call that gives no structured result, such as the fixer's,
+ * with its step's settings. What it comes to is its commits. It gives back
+ * the call with what it took (ADR 0008).
  */
 async function plainCall(
   open: OpenSandbox,
-  call: {
-    readonly step: Step;
-    readonly agent: AgentProvider;
-    readonly prompt: string;
-  },
+  settings: StepSettings,
+  { extraArgs, ...call }: PlainPrompt,
 ): Promise<AgentCall<null>> {
-  return withFigures(open, await runCall(open, call), (end) =>
+  const agent = agentFor(settings, extraArgs);
+  return withFigures(open, await runCall(open, { ...call, agent }), (end) =>
     end.kind === "ran"
       ? { kind: "returned", result: null, commits: end.run.commits.length }
       : end,
@@ -479,7 +356,7 @@ function withFigures<R>(
 function outcomeOf<R>(
   end: CallEnd,
   tag: string,
-  schema: ZodType<R>,
+  schema: z.ZodType<R>,
 ): AgentCallOutcome<R> {
   if (end.kind !== "ran") return end;
   const { run } = end;
@@ -732,19 +609,13 @@ async function addLensCopies(
     copies: {
       sandboxHead: base,
       runLens: async (lens, input, settings) =>
-        lensCall(open, added, lens, input, {
-          agent: agentFor(settings, LENS_DISALLOWED_TOOLS),
-          prompt: async () => lensPrompt(lens, input),
-        }),
+        runLensCall(open, added, lens, input, settings, async () =>
+          lensCall(lens, input),
+        ),
       retryLens: async (lens, input, retry, settings) =>
-        lensCall(open, added, lens, input, {
-          agent: agentFor(settings, [
-            "--resume",
-            retry.session,
-            ...LENS_DISALLOWED_TOOLS,
-          ]),
-          prompt: async () => resultRetryPrompt(LENS_TAG, retry),
-        }),
+        runLensCall(open, added, lens, input, settings, async () =>
+          lensRetry(lens, input, retry),
+        ),
       remove: () => removeLensCopies(open, copies),
     },
   };
@@ -769,29 +640,26 @@ async function removeLensCopies(
 }
 
 /**
- * Runs a lens's agent call in its copy, and reads its structured result
- * (ADR 0005) against what the lens was told: its `previous` must answer each
- * of its earlier findings once, and its findings are numbered on from its
- * first number in the round. It claims its number in the sandbox's sequence
- * before anything else, so lenses started together are numbered in the
- * order they started.
+ * Runs a lens's agent call in its copy, with its step's settings, and reads
+ * its structured result (ADR 0005) against what the lens was told: its
+ * `previous` must answer each of its earlier findings once, and its findings
+ * are numbered on from its first number in the round. It claims its number
+ * in the sandbox's sequence before anything else, even its prompt, so lenses
+ * started together are numbered in the order they started.
  *
  * Lenses get no bring-back run, since none of their commits may reach the
  * story. Instead, after each call, `afterLensCall` saves what the lens left
  * in its copy and checks the story.
  */
-async function lensCall(
+async function runLensCall(
   open: OpenSandbox,
   { base, copies }: OpenCopies,
   lens: Lens,
   input: LensInput,
-  {
-    agent,
-    prompt,
-  }: {
-    readonly agent: AgentProvider;
-    readonly prompt: () => Promise<string>;
-  },
+  settings: StepSettings,
+  prompted: () => Promise<
+    StructuredPrompt<z.output<typeof LENS_RESULT_SCHEMA>>
+  >,
 ): Promise<AgentCall<LensResult>> {
   const copy = copies.get(lens);
   if (copy === undefined) {
@@ -799,20 +667,17 @@ async function lensCall(
   }
   open.runs += 1;
   const call = `${open.runs}-${lens}`;
+  const { prompt, tag, schema, extraArgs } = await prompted();
   const ran = await runAgent(open, {
     call,
-    agent,
+    agent: agentFor(settings, extraArgs),
     wrap: (watched) => asAgentCall(inLensCopy(copy, watched)),
-    prompt: await prompt(),
+    prompt,
     name: lens,
     after: (end) => afterLensCall(open, { call, copy, base }, end),
   });
   return withFigures(open, ran, (end) => {
-    const outcome = outcomeOf(
-      end,
-      LENS_TAG,
-      lensResultSchemaFor(input.earlier),
-    );
+    const outcome = outcomeOf(end, tag, schema);
     return outcome.kind === "returned"
       ? {
           ...outcome,
