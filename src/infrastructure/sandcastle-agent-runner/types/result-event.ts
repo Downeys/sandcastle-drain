@@ -1,4 +1,4 @@
-import type { ModelUsage } from "./usage-by-model.ts";
+import type { UsageByModel } from "./usage-by-model.ts";
 
 /** What drain reads from an agent call's `result` event (ADR 0004, ADR 0008). */
 export type ResultEvent = {
@@ -12,7 +12,7 @@ export type ResultEvent = {
   /** The event's `num_turns`. */
   readonly turns?: number;
   /** The event's `modelUsage`: what the whole session took so far. */
-  readonly modelUsage?: ModelUsage;
+  readonly modelUsage?: UsageByModel;
   /** The event's `model_usage_since_last_result`: what this call took. */
-  readonly sinceLastResult?: ModelUsage;
+  readonly sinceLastResult?: UsageByModel;
 };

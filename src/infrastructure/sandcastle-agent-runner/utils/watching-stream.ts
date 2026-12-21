@@ -1,6 +1,6 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import * as z from "zod";
-import type { ModelUsage } from "../types/usage-by-model.ts";
+import type { UsageByModel } from "../types/usage-by-model.ts";
 import type { ResultEvent } from "../types/result-event.ts";
 
 /** One model's entry in a `result` event's usage maps, in Claude Code's names. */
@@ -15,7 +15,7 @@ const MODEL_USAGE_ENTRY = z.looseObject({
 /** A usage map, by model's name, normalized to drain's names. */
 const USAGE_MAP = z
   .record(z.string(), MODEL_USAGE_ENTRY)
-  .transform((map): ModelUsage =>
+  .transform((map): UsageByModel =>
     Object.fromEntries(
       Object.entries(map).map(([model, usage]) => [
         model,

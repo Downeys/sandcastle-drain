@@ -1,5 +1,5 @@
 import type { Sandbox } from "@ai-hero/sandcastle";
-import type { ModelUsage } from "./usage-by-model.ts";
+import type { UsageByModel } from "./usage-by-model.ts";
 
 /**
  * A story's open sandbox, or the feature review's, and what the runner keeps
@@ -28,5 +28,5 @@ export type OpenSandbox = {
    * The latest `modelUsage` of each session in the sandbox, by session id,
    * for a call whose `result` event lacks its own usage (ADR 0008).
    */
-  readonly sessionUsage: Map<string, ModelUsage>;
+  readonly sessionUsage: Map<string, UsageByModel>;
 };
