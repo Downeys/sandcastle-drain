@@ -1,6 +1,6 @@
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { AGENT_CALL_MARKER } from "../constants/agent-call-marker.ts";
-import { singleQuoted } from "./single-quoted.ts";
+import { singleQuoted } from "../../utils/single-quoted.ts";
 
 /** A name the shell can export, as sandcastle's own check for `env` has it. */
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
