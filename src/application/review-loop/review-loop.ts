@@ -14,7 +14,7 @@ import { fixLoop } from "../fix-loop/fix-loop.ts";
 import { polish } from "../polish/polish.ts";
 import { reviewRound } from "../review-round/review-round.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
-import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts";
+import type { FixLoopOutcome } from "../fix-loop/types/fix-loop-outcome.ts";
 
 /**
  * The review loop (GLOSSARY.md, ADR 0004) of a story whose full checks pass
@@ -50,9 +50,7 @@ export async function reviewLoop(
     readonly state: StoryRunState;
     readonly onEvent: (event: DrainEvent) => void;
   },
-): Promise<
-  { readonly kind: "green"; readonly latest: readonly CheckRun[] } | NeedsHuman
-> {
+): Promise<FixLoopOutcome> {
   const loop = {
     work: { story },
     fullChecks: config.checks.full,
