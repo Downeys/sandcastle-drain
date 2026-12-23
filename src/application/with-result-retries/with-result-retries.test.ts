@@ -28,8 +28,18 @@ test("runs a result retry for each missing or invalid result, resuming the sessi
   ]);
 
   expect(asked).toEqual([
-    { session: "session-1", problem: MISSING, retriesLeft: 1 },
-    { session: "session-2", problem: NOT_JSON, retriesLeft: 0 },
+    {
+      kind: "result-retry",
+      session: "session-1",
+      problem: MISSING,
+      retriesLeft: 1,
+    },
+    {
+      kind: "result-retry",
+      session: "session-2",
+      problem: NOT_JSON,
+      retriesLeft: 0,
+    },
   ]);
   expect(result).toEqual({
     outcome: { kind: "returned", result: "done", commits: 2 },

@@ -26,6 +26,7 @@ import { injection } from "./constants/injection.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
 import { lensInput } from "./constants/lens-input.ts";
 import { LIMIT_HIT } from "./constants/limit-hit.ts";
+import { LIMIT_RETRY_TEXT } from "./constants/limit-retry-text.ts";
 import { NOTHING_FOUND } from "./constants/nothing-found.ts";
 import { polisherInput } from "./constants/polisher-input.ts";
 import { POLISHER_TEXT } from "./constants/polisher-text.ts";
@@ -561,6 +562,53 @@ describe.each(implementations)("$name", ({ arrangeLens }) => {
   );
 });
 
+describe("SandcastleAgentRunner, on a lens's limit retry", () => {
+  test(
+    "resumes the session the limit stopped in the lens's copy, with the editing tools still disallowed, says the limit has reset, and says nothing of commits",
+    async () => {
+      const { runner, stub, sandboxProvider } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          sessionId: LENS_SESSION,
+          ...LIMIT_HIT,
+        },
+        {
+          promptContains: LIMIT_RETRY_TEXT,
+          stream: [{ text: taggedLens(NOTHING_FOUND) }],
+        },
+      ]);
+
+      const [, retry] = await review(runner, 2);
+
+      const [, invocation] = await stub.invocations();
+      expect({
+        retry: retry?.outcome.kind,
+        cwd: invocation?.cwd,
+        resume: flagValue(invocation?.args ?? [], "--resume"),
+        disallowed: flagValue(invocation?.args ?? [], "--disallowedTools"),
+        prompt: invocation?.prompt,
+      }).toEqual({
+        retry: "returned",
+        cwd: path.join(
+          sandboxProvider.root,
+          "s",
+          "ledger",
+          "lenses",
+          "security",
+        ),
+        resume: LENS_SESSION,
+        disallowed: "Edit,Write,NotebookEdit",
+        prompt: [
+          "The subscription limit has reset, so you can go on.",
+          "",
+          "Carry on where you stopped. When you're done, end your reply with your <lens-result> block, as you were asked.",
+        ].join("\n"),
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
 describe("SandcastleAgentRunner, in a lens copy", () => {
   test(
     "runs a lens in a copy of its own beside the story's clone, with Edit, Write and NotebookEdit disallowed, and its command enters the copy right after drain's marker",
@@ -1059,9 +1107,10 @@ async function worktreeNames(
 
 /**
  * Opens the ledger story's sandbox, adds a copy for its security lens, runs
- * the lens and each of its result retries, up to `calls` agent calls in all,
- * for as long as each gives no result, each told `told`, then removes the
- * copy and closes the sandbox.
+ * the lens and each of its retries, up to `calls` agent calls in all, each
+ * told `told`, then removes the copy and closes the sandbox. A call that
+ * gives no result gets a result retry, and one that hits the subscription
+ * limit with a session a limit retry.
  */
 async function review(
   runner: AgentRunner,
@@ -1072,19 +1121,19 @@ async function review(
     const made = [await copies.runLens("security", told, SETTINGS)];
     for (let left = calls - 1; left > 0; left -= 1) {
       const last = made.at(-1)?.outcome;
-      if (last?.kind !== "no-result") break;
-      made.push(
-        await copies.retryLens(
-          "security",
-          told,
-          {
-            session: last.session,
-            problem: last.problem,
-            retriesLeft: left - 1,
-          },
-          SETTINGS,
-        ),
-      );
+      const retry =
+        last?.kind === "no-result"
+          ? ({
+              kind: "result-retry",
+              session: last.session,
+              problem: last.problem,
+              retriesLeft: left - 1,
+            } as const)
+          : last?.kind === "rate-limited" && last.session !== undefined
+            ? ({ kind: "limit-retry", session: last.session } as const)
+            : undefined;
+      if (retry === undefined) break;
+      made.push(await copies.retryLens("security", told, retry, SETTINGS));
     }
     return made;
   });

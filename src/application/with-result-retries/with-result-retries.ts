@@ -56,6 +56,7 @@ export async function withResultRetries<R>(
       problem: call.problem,
     });
     last = await retry({
+      kind: "result-retry",
       session: call.session,
       problem: call.problem,
       retriesLeft: RESULT_RETRIES - number,

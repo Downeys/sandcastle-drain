@@ -506,7 +506,12 @@ test("retries an implementer's missing result in its session, and drains the sto
   expect(agentRunner.calls[2]).toEqual({
     kind: "retried",
     story: "ledger",
-    retry: { session: SESSION, problem: { kind: "missing" }, retriesLeft: 1 },
+    retry: {
+      kind: "result-retry",
+      session: SESSION,
+      problem: { kind: "missing" },
+      retriesLeft: 1,
+    },
     settings: DEFAULT_STEPS.implementer,
   });
   expect(outcome).toEqual({
@@ -542,8 +547,18 @@ test("a result still invalid after its second retry makes the story need a human
       call.kind === "retried" ? [call.retry] : [],
     ),
   ).toEqual([
-    { session: SESSION, problem: missing.problem, retriesLeft: 1 },
-    { session: SESSION, problem: notJson.problem, retriesLeft: 0 },
+    {
+      kind: "result-retry",
+      session: SESSION,
+      problem: missing.problem,
+      retriesLeft: 1,
+    },
+    {
+      kind: "result-retry",
+      session: SESSION,
+      problem: notJson.problem,
+      retriesLeft: 0,
+    },
   ]);
   expect(outcome).toEqual({
     kind: "needs-human",

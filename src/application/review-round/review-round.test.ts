@@ -246,6 +246,7 @@ test("retries a lens's missing result in its session, in its lens copy, with the
         // What its first call was told, against which its result is read.
         input: told[0],
         retry: {
+          kind: "result-retry",
           session: "lens-session-ledger-security",
           problem: { kind: "missing" },
           retriesLeft: 1,

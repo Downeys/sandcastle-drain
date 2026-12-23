@@ -138,6 +138,10 @@ _Avoid_: conversation, thread, chat
 An agent call that resumes the session of an agent call whose structured result was missing or invalid, to ask for the result again.
 _Avoid_: re-run, repair
 
+**Limit retry**:
+An agent call that resumes the session of an agent call the subscription limit stopped, once the limit has reset.
+_Avoid_: resume, rate-limit retry
+
 **Structured result**:
 The JSON an agent ends its agent call with, in a block tagged for its step, such as `<implementer-result>`. drain checks it against the step's schema before it trusts it.
 _Avoid_: output, response, report

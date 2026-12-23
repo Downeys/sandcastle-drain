@@ -20,6 +20,7 @@ import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { FIXED_INJECTION } from "./constants/fixed-injection.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
 import { LIMIT_HIT } from "./constants/limit-hit.ts";
+import { LIMIT_RETRY_TEXT } from "./constants/limit-retry-text.ts";
 import { lensInput } from "./constants/lens-input.ts";
 import { polisherInput } from "./constants/polisher-input.ts";
 import { POLISHER_TEXT } from "./constants/polisher-text.ts";
@@ -404,6 +405,50 @@ describe("SandcastleAgentRunner, the polisher", () => {
   );
 
   test(
+    "a limit retry of the polisher's resumes its session, says what it left uncommitted was discarded, and reads a result that must still answer each routed finding",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: POLISHER_TEXT,
+          sessionId: POLISHER_SESSION,
+          ...LIMIT_HIT,
+        },
+        {
+          promptContains: LIMIT_RETRY_TEXT,
+          stream: [
+            { text: taggedPolisher({ dispositions: [FIXED_INJECTION] }) },
+          ],
+        },
+      ]);
+
+      const [, retry] = await polish(runner, 2);
+
+      const [, invocation] = await stub.invocations();
+      expect(retry?.outcome).toEqual({
+        kind: "no-result",
+        problem: {
+          kind: "fails-schema",
+          detail: textContaining("✖ no disposition for conventions-1"),
+          block: anyText,
+        },
+        commits: 0,
+        session: POLISHER_SESSION,
+      });
+      expect(flagValue(invocation?.args ?? [], "--resume")).toBe(
+        POLISHER_SESSION,
+      );
+      for (const text of [
+        "The subscription limit has reset, so you can go on.",
+        "anything you left uncommitted was discarded",
+        "end your reply with your <polisher-result> block",
+      ]) {
+        expect(invocation?.prompt).toContain(text);
+      }
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
     "a result retry of the polisher's resumes its session, and says which finding its dispositions miss",
     async () => {
       const { runner, stub } = await sandcastleRunner([
@@ -440,9 +485,10 @@ describe("SandcastleAgentRunner, the polisher", () => {
 });
 
 /**
- * Opens the ledger story's sandbox, runs its polisher and each of its result
- * retries, up to `calls` agent calls in all, for as long as each gives no
- * result, and closes the sandbox.
+ * Opens the ledger story's sandbox, runs its polisher and each of its
+ * retries, up to `calls` agent calls in all, and closes the sandbox. A call
+ * that gives no result gets a result retry, and one that hits the
+ * subscription limit with a session a limit retry.
  */
 async function polish(
   runner: AgentRunner,
@@ -459,17 +505,20 @@ async function polish(
     const made = [await sandbox.runPolisher(polisherInput, settings)];
     for (let left = calls - 1; left > 0; left -= 1) {
       const last = made.at(-1)?.outcome;
-      if (last?.kind !== "no-result") break;
+      const retry =
+        last?.kind === "no-result"
+          ? ({
+              kind: "result-retry",
+              session: last.session,
+              problem: last.problem,
+              retriesLeft: left - 1,
+            } as const)
+          : last?.kind === "rate-limited" && last.session !== undefined
+            ? ({ kind: "limit-retry", session: last.session } as const)
+            : undefined;
+      if (retry === undefined) break;
       made.push(
-        await sandbox.retryPolisher(
-          polisherInput.findings,
-          {
-            session: last.session,
-            problem: last.problem,
-            retriesLeft: left - 1,
-          },
-          settings,
-        ),
+        await sandbox.retryPolisher(polisherInput.findings, retry, settings),
       );
     }
     return made;

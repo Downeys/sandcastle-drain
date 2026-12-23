@@ -17,6 +17,7 @@ import type { ImplementerInput } from "../types/implementer-input.ts";
 import type { LensCopies } from "../types/lens-copies.ts";
 import type { LensCopiesAddition } from "../types/lens-copies-addition.ts";
 import type { LensInput } from "../types/lens-input.ts";
+import type { LimitRetry } from "../types/limit-retry.ts";
 import type { PolisherInput } from "../types/polisher-input.ts";
 import type { ResultRetry } from "../types/result-retry.ts";
 import type { SandboxOpening } from "../types/sandbox-opening.ts";
@@ -62,23 +63,26 @@ type ScriptedStory =
   | {
       readonly kind: "opens";
       readonly implementer?: ScriptedCall<ImplementerResult>;
-      /** The implementer's result retries, in order. Defaults to none. */
+      /**
+       * The implementer's result retries and limit retries, in order.
+       * Defaults to none.
+       */
       readonly retries?: readonly ScriptedCall<ImplementerResult>[];
       /**
        * The fixer's agent calls, in order: the fix loop's first, then each
-       * that resumes it. Defaults to none.
+       * that resumes it or is its limit retry. Defaults to none.
        */
       readonly fixer?: readonly ScriptedCall<null>[];
       /**
        * The polisher's agent calls, in order: its first, then each result
-       * retry. Defaults to none. The fake replays them as they are, and
+       * retry or limit retry. Defaults to none. The fake replays them as they are, and
        * checks no dispositions against the findings.
        */
       readonly polisher?: readonly ScriptedCall<PolisherResult>[];
       /**
        * Each lens's agent calls, in order, across the story's review rounds:
-       * each round's first, then each result retry. A lens with none left
-       * finds nothing.
+       * each round's first, then each result retry or limit retry. A lens
+       * with none left finds nothing.
        */
       readonly lenses?: Partial<Record<Lens, readonly ScriptedLensCall[]>>;
       /** Adding the lens copies fails, for this reason. */
@@ -107,7 +111,7 @@ type FakeAgentRunnerCall =
   | {
       readonly kind: "retried";
       readonly story: string;
-      readonly retry: ResultRetry;
+      readonly retry: ResultRetry | LimitRetry;
       readonly settings: StepSettings;
     }
   | {
@@ -123,6 +127,12 @@ type FakeAgentRunnerCall =
       readonly settings: StepSettings;
     }
   | {
+      readonly kind: "fixer-retried";
+      readonly story: string;
+      readonly retry: LimitRetry;
+      readonly settings: StepSettings;
+    }
+  | {
       readonly kind: "polished";
       readonly story: string;
       readonly input: PolisherInput;
@@ -132,7 +142,7 @@ type FakeAgentRunnerCall =
       readonly kind: "polisher-retried";
       readonly story: string;
       readonly findings: readonly Finding[];
-      readonly retry: ResultRetry;
+      readonly retry: ResultRetry | LimitRetry;
       readonly settings: StepSettings;
     }
   | {
@@ -152,7 +162,7 @@ type FakeAgentRunnerCall =
       readonly story: string;
       readonly lens: Lens;
       readonly input: LensInput;
-      readonly retry: ResultRetry;
+      readonly retry: ResultRetry | LimitRetry;
       readonly settings: StepSettings;
     }
   | { readonly kind: "lens-copies-removed"; readonly story: string }
@@ -302,6 +312,15 @@ export class FakeAgentRunner implements AgentRunner {
             settings,
           });
           return replay(nextFix(), "fixer", resume.session);
+        },
+        retryFixer: async (retry, settings) => {
+          this.#calls.push({
+            kind: "fixer-retried",
+            story: story.id,
+            retry,
+            settings,
+          });
+          return replay(nextFix(), "fixer", retry.session);
         },
         runPolisher: async (input, settings) => {
           this.#calls.push({

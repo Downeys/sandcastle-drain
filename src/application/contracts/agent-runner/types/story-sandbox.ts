@@ -9,6 +9,7 @@ import type { FixerInput } from "./fixer-input.ts";
 import type { FixerResume } from "./fixer-resume.ts";
 import type { ImplementerInput } from "./implementer-input.ts";
 import type { LensCopiesAddition } from "./lens-copies-addition.ts";
+import type { LimitRetry } from "./limit-retry.ts";
 import type { PolisherInput } from "./polisher-input.ts";
 import type { ResultRetry } from "./result-retry.ts";
 
@@ -31,13 +32,18 @@ export type StorySandbox = {
     settings: StepSettings,
   ) => Promise<AgentCall<ImplementerResult>>;
   /**
-   * A result retry (GLOSSARY.md): resumes the session of an implementer's
-   * agent call whose result was missing or invalid, tells it what was wrong,
-   * and reads its structured result again. It runs with the implementer's
-   * step settings, whose limits apply to it afresh.
+   * Resumes the session of an implementer's agent call, and reads its
+   * structured result again. It runs with the implementer's step settings,
+   * whose limits apply to it afresh.
+   *
+   * - A result retry (GLOSSARY.md) follows a call whose result was missing
+   *   or invalid, and tells it what was wrong.
+   * - A limit retry (GLOSSARY.md) follows a call that the subscription limit
+   *   stopped, once the limit has reset. It tells the implementer that its
+   *   commits are kept, and that what it left uncommitted was discarded.
    */
   readonly retryImplementer: (
-    retry: ResultRetry,
+    retry: ResultRetry | LimitRetry,
     settings: StepSettings,
   ) => Promise<AgentCall<ImplementerResult>>;
   /**
@@ -59,6 +65,14 @@ export type StorySandbox = {
     settings: StepSettings,
   ) => Promise<AgentCall<null>>;
   /**
+   * A limit retry of a fixer's agent call, as the implementer's is, with the
+   * fixer's step settings.
+   */
+  readonly retryFixer: (
+    retry: LimitRetry,
+    settings: StepSettings,
+  ) => Promise<AgentCall<null>>;
+  /**
    * Runs the polisher on the story branch in a fresh session, with the
    * polisher's step settings, to resolve the findings routed to it, and
    * reads its structured result. A result whose dispositions don't answer
@@ -69,13 +83,13 @@ export type StorySandbox = {
     settings: StepSettings,
   ) => Promise<AgentCall<PolisherResult>>;
   /**
-   * A result retry of the polisher's agent call, as the implementer's is.
-   * The findings are those of its first call, which the result must still
-   * cover.
+   * A result retry or a limit retry of the polisher's agent call, as the
+   * implementer's are. The findings are those of its first call, which the
+   * result must still cover.
    */
   readonly retryPolisher: (
     findings: readonly Finding[],
-    retry: ResultRetry,
+    retry: ResultRetry | LimitRetry,
     settings: StepSettings,
   ) => Promise<AgentCall<PolisherResult>>;
   /**

@@ -35,7 +35,12 @@ export async function implementAndRetry(
     const first = call.outcome;
     if (first.kind !== "no-result") throw new Error(JSON.stringify(first));
     const retry = await opening.sandbox.retryImplementer(
-      { session: first.session, problem: first.problem, retriesLeft },
+      {
+        kind: "result-retry",
+        session: first.session,
+        problem: first.problem,
+        retriesLeft,
+      },
       settings,
     );
     return {

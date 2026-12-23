@@ -1228,6 +1228,7 @@ async function runCalls(
       calls.push(
         await opening.sandbox.retryImplementer(
           {
+            kind: "result-retry",
             session: outcome.session,
             problem: outcome.problem,
             retriesLeft: count - 1 - retry,

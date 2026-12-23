@@ -130,6 +130,7 @@ test("retries the polisher's missing result in its session, with the findings an
     story: "ledger",
     findings: [DEFECT],
     retry: {
+      kind: "result-retry",
       session: "polisher-session-ledger",
       problem: { kind: "missing" },
       retriesLeft: 1,
