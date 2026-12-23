@@ -123,8 +123,12 @@ The model, effort, turn limit, budget and compaction window that every agent cal
 _Avoid_: agent options, step config
 
 **Early end**:
-An agent call that Claude Code stopped before its agent finished, such as at its step's turn limit or budget. Its story needs a human.
+An agent call that Claude Code stopped before its agent finished, such as at its step's turn limit or budget, but not at the subscription limit. Its story needs a human.
 _Avoid_: timeout, abort
+
+**Subscription limit**:
+How much of a Claude subscription its five-hour and seven-day windows allow. When an agent call reaches it, drain waits for the window to reset, then resumes the call.
+_Avoid_: quota, usage limit, session limit (the agent call outcome's name, `rate-limited`, follows Claude Code's `rate_limit`)
 
 **Session**:
 An agent's conversation with its model, kept in its story's Claude folder, which a later agent call can resume.
