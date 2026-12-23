@@ -458,6 +458,8 @@ function endText(call: Exclude<StepCall, { kind: "returned" }>): string {
       return `ended early (${call.terminalReason})`;
     case "no-result":
       return "returned no valid result";
+    case "rate-limited":
+      return "hit the subscription limit";
     case "out-of-step":
       return "ended out of step with the host";
     default:

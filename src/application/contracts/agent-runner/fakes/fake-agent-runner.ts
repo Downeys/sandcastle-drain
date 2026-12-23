@@ -24,10 +24,12 @@ import type { SandboxOpening } from "../types/sandbox-opening.ts";
 /**
  * What one agent call comes to, with its structured result `R` and what it
  * took, or the error it throws. A call given as an outcome alone takes the
- * default figures. Its session is then a `no-result` outcome's own, or else
- * the one the call resumes, or else `session-<story id>` for the
- * implementer, `fixer-session-<story id>` for the fixer and
- * `polisher-session-<story id>` for the polisher.
+ * default figures. Its session is then a `no-result` or `rate-limited`
+ * outcome's own, or else the one the call resumes, or else
+ * `session-<story id>` for the implementer, `fixer-session-<story id>` for
+ * the fixer and `polisher-session-<story id>` for the polisher. A
+ * `rate-limited` call has no `terminalReason`, as a real limit hit's `result`
+ * event has none.
  */
 type ScriptedCall<R> = AgentCall<R> | AgentCallOutcome<R> | Error;
 
@@ -431,7 +433,7 @@ function withDefaultFigures<R>(
   const terminalReason =
     outcome.kind === "ended-early"
       ? outcome.terminalReason
-      : outcome.kind === "failed"
+      : outcome.kind === "failed" || outcome.kind === "rate-limited"
         ? undefined
         : "completed";
   return {
@@ -444,6 +446,9 @@ function withDefaultFigures<R>(
     ...(terminalReason === undefined ? {} : { terminalReason }),
     compactions: 0,
     transcript: `${name}.transcript.jsonl`,
-    session: outcome.kind === "no-result" ? outcome.session : session,
+    session:
+      outcome.kind === "no-result" || outcome.kind === "rate-limited"
+        ? (outcome.session ?? session)
+        : session,
   };
 }

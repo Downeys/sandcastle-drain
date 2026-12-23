@@ -112,6 +112,18 @@ const OTHER_OUTCOMES = [
     commits,
     session: z.string(),
   }),
+  z
+    .object({
+      kind: z.literal("rate-limited"),
+      limit: z.object({ window: z.string(), resetsAt: z.string() }).nullable(),
+      commits,
+      session: z.string().nullable(),
+    })
+    .transform(({ limit, session, ...outcome }) => ({
+      ...outcome,
+      ...(limit === null ? {} : { limit }),
+      ...(session === null ? {} : { session }),
+    })),
   z.object({ kind: z.literal("out-of-step"), reason: z.string() }),
 ] as const;
 

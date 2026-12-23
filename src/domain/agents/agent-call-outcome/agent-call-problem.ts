@@ -4,9 +4,9 @@ import { stepName } from "../agent-step/step-name.ts";
 
 /**
  * Why a step's agent call stops its story run or the feature review, if it
- * failed, ended early or left the host out of step (ADR 0004), in words for
- * a person. A call that returned, or gave no result, is no problem of this
- * kind.
+ * failed, ended early, hit the subscription limit or left the host out of
+ * step (ADR 0004), in words for a person. A call that returned, or gave no
+ * result, is no problem of this kind.
  *
  * A lens's work must never reach the branch it reviews, so a lens out of
  * step is told apart from an implementer, a fixer or a polisher whose work
@@ -22,6 +22,8 @@ export function agentCallProblem(
       return `the ${name}'s agent call failed: ${outcome.reason}`;
     case "ended-early":
       return `the ${name}'s agent call ended early (${outcome.terminalReason})${whyEndedEarly(outcome)}`;
+    case "rate-limited":
+      return `the ${name}'s agent call hit the subscription limit`;
     case "out-of-step":
       return step === "implementer" || step === "fixer" || step === "polisher"
         ? `the ${name}'s work isn't all on the host: ${outcome.reason}`

@@ -181,6 +181,19 @@ test("says when a step's agent call ended early, and why", async () => {
   expect(stdout[0]).toBe("ledger: implementer ended early (max_turns)");
 });
 
+test("says when a step's agent call hit the subscription limit", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "implementer",
+      call: { kind: "rate-limited", commits: 1, session: "session-ledger" },
+    },
+  ]);
+
+  expect(stdout[0]).toBe("ledger: implementer hit the subscription limit");
+});
+
 /** An implementer's agent call that took 4.25 s, as its event gives it. */
 function agentCallEnded(
   call: Partial<
