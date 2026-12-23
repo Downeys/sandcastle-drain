@@ -5,7 +5,9 @@ import type { ResultProblem } from "../../domain/agents/agent-call-outcome/types
 import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
 import type { DrainEvent } from "../../domain/drains/drain-event/drain-event.ts";
 import type { StoryHeading } from "../../domain/work/story/types/story-heading.ts";
+import type { LimitRetry } from "../contracts/agent-runner/types/limit-retry.ts";
 import type { ResultRetry } from "../contracts/agent-runner/types/result-retry.ts";
+import { FakeClock } from "../contracts/clock/fakes/fake-clock.ts";
 import { withResultRetries } from "./with-result-retries.ts";
 
 test("gives back the first agent call's outcome and session when it returns a result, and runs no result retry", async () => {
@@ -133,6 +135,54 @@ test("reports each agent call as it ends, and each result retry before it starts
   ]);
 });
 
+test("gives a result retry that the limit stops a limit retry, then runs the result retries that are left", async () => {
+  const { result, asked } = await retrying([
+    call(1, noResult("session-1", MISSING, 1), "session-1"),
+    call(2, rateLimited("session-2", 1), "session-2"),
+    call(3, noResult("session-3", NOT_JSON), "session-3"),
+    call(4, { kind: "returned", result: "done", commits: 1 }, "session-4"),
+  ]);
+
+  expect(asked).toEqual([
+    {
+      kind: "result-retry",
+      session: "session-1",
+      problem: MISSING,
+      retriesLeft: 1,
+    },
+    { kind: "limit-retry", session: "session-2" },
+    {
+      kind: "result-retry",
+      session: "session-3",
+      problem: NOT_JSON,
+      retriesLeft: 0,
+    },
+  ]);
+  expect(result).toEqual({
+    outcome: { kind: "returned", result: "done", commits: 3 },
+    session: "session-4",
+  });
+});
+
+test("uses up no result retry on a first call that hits the limit", async () => {
+  const { result, asked } = await retrying([
+    call(1, rateLimited("session-1"), "session-1"),
+    call(2, noResult("session-2", MISSING), "session-2"),
+    call(3, noResult("session-3", MISSING), "session-3"),
+    call(4, { kind: "returned", result: "done", commits: 0 }, "session-4"),
+  ]);
+
+  expect(asked.map(({ kind }) => kind)).toEqual([
+    "limit-retry",
+    "result-retry",
+    "result-retry",
+  ]);
+  expect(result).toEqual({
+    outcome: { kind: "returned", result: "done", commits: 0 },
+    session: "session-4",
+  });
+});
+
 /** The story whose implementer's calls these are. */
 const LEDGER: StoryHeading = { id: "ledger", title: "Record each agent call" };
 
@@ -178,16 +228,26 @@ function noResult(
   return { kind: "no-result", problem, commits, session };
 }
 
+/** An agent call's outcome at the subscription limit, which has a reset. */
+function rateLimited(session: string, commits = 0): AgentCallOutcome<string> {
+  return {
+    kind: "rate-limited",
+    limit: { window: "five-hour", resetsAt: "2026-12-14T15:00:00.000Z" },
+    commits,
+    session,
+  };
+}
+
 /**
  * Runs the first of these agent calls, as the ledger story's implementer's,
- * then each next one as a result retry, while it asks for one. Gives back
- * what it came to, each retry it asked for, and the events it reported, in
- * order.
+ * on a fake clock, then each next one as a retry, while it asks for one.
+ * Gives back what it came to, each retry it asked for, and the events it
+ * reported, in order.
  */
 async function retrying(calls: readonly AgentCall<string>[]) {
   const [first, ...retries] = calls;
   if (first === undefined) throw new Error("The test scripts no call.");
-  const asked: ResultRetry[] = [];
+  const asked: (ResultRetry | LimitRetry)[] = [];
   const events: DrainEvent[] = [];
   const result = await withResultRetries(
     () => Promise.resolve(first),
@@ -201,6 +261,7 @@ async function retrying(calls: readonly AgentCall<string>[]) {
       story: LEDGER,
       step: "implementer",
       settings: SETTINGS,
+      clock: new FakeClock({ start: "2026-12-14T10:40:00.000Z" }),
       onEvent: (event) => events.push(event),
     },
   );

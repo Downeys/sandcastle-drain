@@ -10,6 +10,7 @@ import type { Finding } from "../../domain/review/finding/finding.ts";
 import type { CompletedStep } from "../../domain/drains/story-run/types/completed-step.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
+import type { Clock } from "../contracts/clock/clock.ts";
 import type { Git } from "../contracts/git/git.ts";
 import { FEATURE_REVIEW_SANDBOX } from "./constants/feature-review-sandbox.ts";
 import type { FeatureReviewResult } from "./types/feature-review-result.ts";
@@ -34,6 +35,8 @@ type Context = {
   readonly config: Config;
   readonly git: Git;
   readonly agentRunner: AgentRunner;
+  /** What its agent calls wait on, when they reach the subscription limit. */
+  readonly clock: Clock;
   readonly onEvent: (event: DrainEvent) => void;
 };
 
@@ -153,7 +156,7 @@ async function reviewAndPolish(
   feature: Feature,
   featureReviewBranch: string,
   state: Pick<StoryRunState, "completed">,
-  { latest, config, git, onEvent }: Context,
+  { latest, config, git, clock, onEvent }: Context,
 ): Promise<Polished | FeatureReviewOutcome> {
   const work = {
     feature: { title: feature.title, description: feature.description },
@@ -172,6 +175,7 @@ async function reviewAndPolish(
     latest,
     config,
     state,
+    clock,
     onEvent,
   });
   switch (review.kind) {
@@ -201,6 +205,7 @@ async function reviewAndPolish(
     changes,
     config,
     state,
+    clock,
     onEvent,
   });
   if (polished.kind === "needs-human") return polished;
@@ -209,6 +214,7 @@ async function reviewAndPolish(
     fullChecks: config.checks.full,
     settings: config.steps.fixer,
     state,
+    clock,
     onEvent,
   });
   if (fixed.kind === "needs-human") return fixed;

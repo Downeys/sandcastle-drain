@@ -14,6 +14,7 @@ import type { EarlierFinding } from "../../domain/review/earlier-finding/earlier
 import type { LensInput } from "../contracts/agent-runner/types/lens-input.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
+import type { Clock } from "../contracts/clock/clock.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
@@ -30,10 +31,11 @@ type LensStep = {
  * A story's review round (GLOSSARY.md, ADR 0004, ADR 0005): its first, or a
  * re-review, or the feature review's one round. The lenses that apply review
  * the changes together, each in a lens copy of its own and with its own step
- * settings, and each with its result retries. drain waits for every lens to settle, then removes the
- * copies, reopens each earlier finding the polisher said it fixed that its
- * lens reports unresolved, triages the new findings, and saves the round as
- * one step.
+ * settings, and each with its result retries and limit retries: a lens that
+ * reaches the subscription limit waits on its own, and the others go on.
+ * drain waits for every lens to settle, then removes the copies, reopens
+ * each earlier finding the polisher said it fixed that its lens reports
+ * unresolved, triages the new findings, and saves the round as one step.
  *
  * The story needs a human when no lens copies can be added, or when any lens
  * has a problem. A round that sends findings to the polisher gives them
@@ -56,6 +58,7 @@ export async function reviewRound(
     latest,
     config,
     state,
+    clock,
     onEvent,
   }: {
     /** The story the lenses review, or the feature in the feature review. */
@@ -88,6 +91,7 @@ export async function reviewRound(
     readonly config: Config;
     /** Where each step it completes is saved. */
     readonly state: Pick<StoryRunState, "completed">;
+    readonly clock: Clock;
     readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<
@@ -152,7 +156,7 @@ export async function reviewRound(
       const { outcome, session } = await withResultRetries(
         () => copies.runLens(lens, input, settings),
         (retry) => copies.retryLens(lens, input, retry, settings),
-        { story: heading, step: lens, settings, onEvent },
+        { story: heading, step: lens, settings, clock, onEvent },
       );
       return { lens, outcome, ...(session === undefined ? {} : { session }) };
     }),

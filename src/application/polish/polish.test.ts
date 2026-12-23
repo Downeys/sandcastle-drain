@@ -17,8 +17,10 @@ import { fixedIt } from "../fixtures/fixed-it.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
 import { LEDGER_CHANGES } from "../fixtures/ledger-changes.ts";
 import { LEDGER_SANDBOX } from "../fixtures/ledger-sandbox.ts";
+import { morningClock } from "../fixtures/morning-clock.ts";
 import { polished } from "../fixtures/polished.ts";
 import { polisherNoResult } from "../fixtures/polisher-no-result.ts";
+import { rateLimited } from "../fixtures/rate-limited.ts";
 import { storyRunStateInMemory } from "../fixtures/story-run-state-in-memory.ts";
 import { TESTS } from "../fixtures/tests.ts";
 import { TYPES } from "../fixtures/types.ts";
@@ -146,6 +148,35 @@ test("retries the polisher's missing result in its session, with the findings an
   });
 });
 
+test("waits out the subscription limit when the polisher commits its fix, then hits it, and passes the finding it fixed once its limit retry answers it, with no commit of its own", async () => {
+  const { result, calls, steps } = await polishing({
+    polisher: [
+      rateLimited(1, "polisher-session-ledger"),
+      polished([fixedIt(DEFECT)], 0),
+    ],
+  });
+
+  expect(calls.map(callName)).toEqual([
+    "opened",
+    "polished",
+    "polisher-retried",
+  ]);
+  expect(calls.find(({ kind }) => kind === "polisher-retried")).toEqual({
+    kind: "polisher-retried",
+    story: "ledger",
+    findings: [DEFECT],
+    retry: { kind: "limit-retry", session: "polisher-session-ledger" },
+    settings: DEFAULT_STEPS.polisher,
+  });
+  expect(steps.find((step) => step.step === "polisher")?.outcome).toEqual(
+    polished([fixedIt(DEFECT)], 1),
+  );
+  expect(result).toEqual({
+    kind: "polished",
+    dispositions: [fixedIt(DEFECT)],
+  });
+});
+
 test("saves the polisher's step with its round, its declined findings and the session of its last call", async () => {
   const declined = finding("conventions", 1, "convention");
   const call = polished([declinedIt(declined), fixedIt(DEFECT)]);
@@ -242,6 +273,7 @@ async function polishing(
     changes: LEDGER_CHANGES,
     config,
     state,
+    clock: morningClock(),
     onEvent: (event) => events.push(event),
   });
   return { result, calls: runner.calls, events, steps: state.steps() };

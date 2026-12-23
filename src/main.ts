@@ -73,6 +73,7 @@ export async function main(
           ledger,
           storyRuns,
           summaries,
+          clock,
         },
         onEvent,
       ),

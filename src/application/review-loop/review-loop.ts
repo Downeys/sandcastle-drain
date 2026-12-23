@@ -9,6 +9,7 @@ import { reReview } from "../../domain/review/re-review/re-review.ts";
 import type { Config } from "../../domain/work/config/config.ts";
 import type { Story } from "../../domain/work/story/story.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
+import type { Clock } from "../contracts/clock/clock.ts";
 import type { Git } from "../contracts/git/git.ts";
 import { fixLoop } from "../fix-loop/fix-loop.ts";
 import { polish } from "../polish/polish.ts";
@@ -38,6 +39,7 @@ export async function reviewLoop(
     config,
     git,
     state,
+    clock,
     onEvent,
   }: {
     readonly story: Story;
@@ -48,6 +50,7 @@ export async function reviewLoop(
     readonly config: Config;
     readonly git: Git;
     readonly state: StoryRunState;
+    readonly clock: Clock;
     readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<FixLoopOutcome> {
@@ -56,6 +59,7 @@ export async function reviewLoop(
     fullChecks: config.checks.full,
     settings: config.steps.fixer,
     state,
+    clock,
     onEvent,
   };
   // The story's whole changes bound the polisher's work, and triage's design
@@ -90,6 +94,7 @@ export async function reviewLoop(
       latest,
       config,
       state,
+      clock,
       onEvent,
     });
     switch (review.kind) {
@@ -112,6 +117,7 @@ export async function reviewLoop(
       changes: storyChanges,
       config,
       state,
+      clock,
       onEvent,
     });
     if (polished.kind === "needs-human") return polished;

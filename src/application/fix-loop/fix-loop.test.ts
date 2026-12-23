@@ -9,10 +9,13 @@ import { fakeStorySandbox } from "../contracts/agent-runner/fakes/fake-story-san
 import { callName } from "../fixtures/call-name.ts";
 import { failing } from "../fixtures/failing.ts";
 import { FIXED } from "../fixtures/fixed.ts";
+import { FIVE_HOUR_LIMIT } from "../fixtures/five-hour-limit.ts";
 import { fixerCall } from "../fixtures/fixer-call.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
 import { LEDGER_SANDBOX } from "../fixtures/ledger-sandbox.ts";
+import { morningClock } from "../fixtures/morning-clock.ts";
 import { PASSING } from "../fixtures/passing.ts";
+import { rateLimited } from "../fixtures/rate-limited.ts";
 import { storyRunStateInMemory } from "../fixtures/story-run-state-in-memory.ts";
 import { TESTS } from "../fixtures/tests.ts";
 import { TESTS_PASS } from "../fixtures/tests-pass.ts";
@@ -116,6 +119,69 @@ test("resumes the previous fixer call's session in each later round, telling it 
       ],
     },
   ]);
+});
+
+test("waits out the subscription limit when a fixer call hits it, then resumes its session with a limit retry, runs the checks again, and resumes the limit retry's session in the next round", async () => {
+  const { calls, waits, events, steps } = await loop({
+    checks: {
+      checks: {
+        tests: [failing(1, "FAIL one\n"), failing(1, "FAIL two\n"), PASSING],
+      },
+    },
+    fixer: [
+      fixerCall(2, rateLimited(1, "fixer-session-1"), "fixer-session-1"),
+      fixerCall(3, FIXED, "fixer-session-2"),
+      fixerCall(5, FIXED, "fixer-session-3"),
+    ],
+  });
+
+  expect(calls.map(callName)).toEqual([
+    "opened",
+    "full tests",
+    "fixed",
+    "fixer-retried",
+    "full tests",
+    "fixer-resumed",
+    "full tests",
+  ]);
+  expect(
+    calls.flatMap((call) =>
+      call.kind === "fixer-retried" ? [call.retry] : [],
+    ),
+  ).toEqual([{ kind: "limit-retry", session: "fixer-session-1" }]);
+  expect(
+    calls.flatMap((call) =>
+      call.kind === "fixer-resumed" ? [call.resume.session] : [],
+    ),
+  ).toEqual(["fixer-session-2"]);
+  expect(waits).toEqual([new Date("2026-12-14T15:00:10.000Z")]);
+  expect(
+    events
+      .filter(({ kind }) => kind !== "check-run-ended")
+      .slice(0, 6)
+      .map(({ kind }) => kind),
+  ).toEqual([
+    "step-started",
+    "agent-call-ended",
+    "limit-wait-started",
+    "limit-retry-started",
+    "agent-call-ended",
+    "step-ended",
+  ]);
+  expect(events).toContainEqual({
+    kind: "limit-wait-started",
+    story: HEADING,
+    step: "fixer",
+    limit: FIVE_HOUR_LIMIT,
+    until: "2026-12-14T15:00:10.000Z",
+    waitMs: 16_210_000,
+  });
+  expect(steps[1]).toEqual({
+    step: "fixer",
+    round: 1,
+    outcome: { ...FIXED, commits: 2 },
+    session: "fixer-session-2",
+  });
 });
 
 test("runs a fresh fixer call after one that reported no session", async () => {
@@ -301,9 +367,10 @@ const FIXED_IN_ONE_ROUND: Parameters<typeof fakeStorySandbox>[0] = {
 
 /**
  * Runs the fix loop on the ledger story in its sandbox, which replays this
- * script, with the fixer's default step settings and the full check `tests`,
- * unless the test gives its own. Gives back what it came to, the sandbox's
- * calls, its events, and the steps it saved.
+ * script, on a fake clock, with the fixer's default step settings and the
+ * full check `tests`, unless the test gives its own. Gives back what it
+ * came to, the sandbox's calls, its events, the steps it saved, and the
+ * times it waited until.
  */
 async function loop(
   script: Parameters<typeof fakeStorySandbox>[0],
@@ -317,13 +384,21 @@ async function loop(
 ) {
   const { sandbox, runner } = await fakeStorySandbox(script, LEDGER_SANDBOX);
   const state = storyRunStateInMemory();
+  const clock = morningClock();
   const events: DrainEvent[] = [];
   const result = await fixLoop(sandbox, {
     work: { story: LEDGER },
     fullChecks,
     settings,
     state,
+    clock,
     onEvent: (event) => events.push(event),
   });
-  return { result, calls: runner.calls, events, steps: state.steps() };
+  return {
+    result,
+    calls: runner.calls,
+    events,
+    steps: state.steps(),
+    waits: clock.waits,
+  };
 }

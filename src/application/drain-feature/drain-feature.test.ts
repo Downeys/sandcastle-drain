@@ -26,11 +26,13 @@ import { finding } from "../fixtures/finding.ts";
 import { fixedIt } from "../fixtures/fixed-it.ts";
 import { found } from "../fixtures/found.ts";
 import { landEarlier } from "../fixtures/land-earlier.ts";
+import { morningClock } from "../fixtures/morning-clock.ts";
 import { noResult } from "../fixtures/no-result.ts";
 import { opens } from "../fixtures/opens.ts";
 import { polished } from "../fixtures/polished.ts";
 import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
 import { quietRound } from "../fixtures/quiet-round.ts";
+import { rateLimited } from "../fixtures/rate-limited.ts";
 import { story } from "../fixtures/story.ts";
 import { TESTS_PASS } from "../fixtures/tests-pass.ts";
 import { drainFeature } from "./drain-feature.ts";
@@ -982,6 +984,49 @@ test("never waits on the ledger while it runs, and waits for its writes before i
     ...QUIET_LENSES.map(() => "returned"),
     // The feature review's lenses.
     ...QUIET_LENSES.map(() => "returned"),
+  ]);
+});
+
+test("waits on its clock until 10 s after the subscription limit resets when an implementer hits it, then resumes its session, drains the story, and writes a ledger line for each call", async () => {
+  const clock = morningClock();
+  // When each of the implementer's calls ran, by the drain's clock.
+  const ranAt: string[] = [];
+  const ledger = new FakeLedger();
+
+  const result = await drain({
+    agentRunner: runnerFor({
+      ledger: {
+        kind: "opens",
+        implementer: rateLimited(1),
+        retries: [{ ...done("Recorded every agent call."), commits: 0 }],
+        whileRunning: (step) => {
+          if (step === "implementer") ranAt.push(clock.now().toISOString());
+        },
+      },
+    }),
+    ledger,
+    clock,
+  });
+
+  expect(ranAt).toEqual([
+    "2026-12-14T10:30:00.000Z",
+    "2026-12-14T15:00:10.000Z",
+  ]);
+  expect(result).toMatchObject({
+    kind: "finished",
+    storyRuns: [{ outcome: { kind: "drained" } }],
+  });
+  expect(
+    ledger.lines
+      .flatMap((line) =>
+        line.kind === "agent-call"
+          ? [{ outcome: line.outcome, terminalReason: line.terminalReason }]
+          : [],
+      )
+      .slice(0, 2),
+  ).toEqual([
+    { outcome: "rate-limited", terminalReason: null },
+    { outcome: "returned", terminalReason: "completed" },
   ]);
 });
 
@@ -1939,8 +1984,8 @@ function costNear(usd: number): unknown {
 
 /**
  * Drains the accounting feature. Unless the test gives its own, the config
- * sets nothing, the tracker holds one ready story, git holds main, and drain
- * has no sandbox.
+ * sets nothing, the tracker holds one ready story, git holds main, drain
+ * has no sandbox, and its clock is a fake one.
  */
 function drain(
   deps: Partial<Parameters<typeof drainFeature>[1]>,
@@ -1957,6 +2002,7 @@ function drain(
       ledger: new FakeLedger(),
       storyRuns: new FakeStoryRunRepository(),
       summaries: new FakeDrainSummaryWriter(),
+      clock: morningClock(),
       ...deps,
     },
     onEvent,

@@ -21,12 +21,14 @@ import { fixerCall } from "../fixtures/fixer-call.ts";
 import { found } from "../fixtures/found.ts";
 import { feature } from "../fixtures/feature.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
+import { morningClock } from "../fixtures/morning-clock.ts";
 import { noResult } from "../fixtures/no-result.ts";
 import { opens } from "../fixtures/opens.ts";
 import { PASSING } from "../fixtures/passing.ts";
 import { polished } from "../fixtures/polished.ts";
 import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
 import { quietRound } from "../fixtures/quiet-round.ts";
+import { rateLimited } from "../fixtures/rate-limited.ts";
 import { SESSION } from "../fixtures/session.ts";
 import { story } from "../fixtures/story.ts";
 import { storyRunStateInMemory } from "../fixtures/story-run-state-in-memory.ts";
@@ -760,6 +762,44 @@ test("saves the implementer's step once, after its result retries, with the comm
   ]);
 });
 
+test("waits out the subscription limit when the implementer commits, then hits it, and drains the story once its limit retry is done, with the commit of the call the limit stopped", async () => {
+  const retried = { ...done("Recorded every agent call."), commits: 0 };
+  const later = "5e55a0b1-1ed9-4c4e-8f00-000000000002";
+
+  const { running, agentRunner, state } = storyRun({
+    script: {
+      kind: "opens",
+      implementer: rateLimited(1),
+      retries: [{ ...agentCall("ledger", 2, retried), session: later }],
+    },
+  });
+  const { outcome } = await running;
+
+  expect(agentRunner.calls.map(({ kind }) => kind)).toEqual([
+    "opened",
+    "implemented",
+    "retried",
+    "check-ran",
+    ...quietReview(4).calls,
+    "closed",
+  ]);
+  expect(agentRunner.calls[2]).toEqual({
+    kind: "retried",
+    story: "ledger",
+    retry: { kind: "limit-retry", session: SESSION },
+    settings: DEFAULT_STEPS.implementer,
+  });
+  expect(outcome).toEqual({
+    kind: "drained",
+    summary: "Recorded every agent call.",
+  });
+  expect(state.steps()[0]).toStrictEqual({
+    step: "implementer",
+    outcome: { ...retried, commits: 1 },
+    session: later,
+  });
+});
+
 /** The ledger story's heading, which its events carry. */
 const HEADING = { id: "ledger", title: "Story ledger" };
 
@@ -817,6 +857,7 @@ function storyRun({
       git,
       agentRunner,
       state,
+      clock: morningClock(),
       onEvent: (event) => events.push(event),
     }),
   );

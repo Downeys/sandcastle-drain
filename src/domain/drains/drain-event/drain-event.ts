@@ -126,9 +126,9 @@ export type DrainEvent =
     }
   | {
       /**
-       * One of the step's agent calls ended, a result retry included, with
-       * what it took (ADR 0008). Its result, if any, comes with the step's
-       * end.
+       * One of the step's agent calls ended, a result retry or a limit retry
+       * included, with what it took (ADR 0008). Its result, if any, comes
+       * with the step's end.
        */
       readonly kind: "agent-call-ended";
       readonly story: StoryHeading | null;
@@ -155,7 +155,10 @@ export type DrainEvent =
       readonly call: AgentCallOutcome<ImplementerResult>;
     }
   | {
-      /** As the implementer's, for one of the fixer's agent calls. */
+      /**
+       * As the implementer's, for one of the fix loop's fixer runs: its
+       * fixer call, after any limit retries.
+       */
       readonly kind: "step-ended";
       readonly story: StoryHeading | null;
       readonly step: "fixer";

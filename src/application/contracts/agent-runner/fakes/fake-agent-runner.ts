@@ -75,8 +75,8 @@ type ScriptedStory =
       readonly fixer?: readonly ScriptedCall<null>[];
       /**
        * The polisher's agent calls, in order: its first, then each result
-       * retry or limit retry. Defaults to none. The fake replays them as they are, and
-       * checks no dispositions against the findings.
+       * retry or limit retry. Defaults to none. The fake replays them as
+       * they are, and checks no dispositions against the findings.
        */
       readonly polisher?: readonly ScriptedCall<PolisherResult>[];
       /**
