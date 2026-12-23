@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { CallContext } from "../types/call-context.ts";
 import type { CompactMetadata } from "../types/compact-metadata.ts";
 import type { RateLimitInfo } from "../types/rate-limit-info.ts";
+import type { ScriptedReset } from "../types/scripted-reset.ts";
 import type { ScriptedCall } from "../types/scripted-call.ts";
 import type { StreamEvent } from "../types/stream-event.ts";
 import type { StreamStep } from "../types/stream-step.ts";
@@ -105,6 +106,9 @@ function rateLimitEvent(
   const now = Math.floor(Date.now() / 1000);
   const fiveHours = now + 5 * 60 * 60;
   const sevenDays = now + 7 * 24 * 60 * 60;
+  const at = (reset: ScriptedReset): number =>
+    typeof reset === "number" ? reset : now + reset.secondsFromNow;
+  const { resetsAt, unifiedWindows, ...rest } = info;
   return {
     type: "rate_limit_event",
     rate_limit_info: {
@@ -115,7 +119,18 @@ function rateLimitEvent(
         five_hour: { utilization: 0.5, resetsAt: fiveHours, status: "allowed" },
         seven_day: { utilization: 0.2, resetsAt: sevenDays, status: "allowed" },
       },
-      ...info,
+      ...rest,
+      ...(resetsAt === undefined ? {} : { resetsAt: at(resetsAt) }),
+      ...(unifiedWindows === undefined
+        ? {}
+        : {
+            unifiedWindows: Object.fromEntries(
+              Object.entries(unifiedWindows).map(([name, window]) => [
+                name,
+                { ...window, resetsAt: at(window.resetsAt) },
+              ]),
+            ),
+          }),
     },
     uuid: randomUUID(),
     session_id: context.sessionId,

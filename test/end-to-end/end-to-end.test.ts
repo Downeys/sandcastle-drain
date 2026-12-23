@@ -87,6 +87,12 @@ const CHECKS = [
 const RETRY_TEXT =
   "Your previous response did not produce valid structured output.";
 
+/** Text that every limit retry's prompt holds. */
+const LIMIT_RETRY_TEXT = "The subscription limit has reset";
+
+/** What Claude Code prints in place of a reply at the subscription limit. */
+const SESSION_LIMIT = "You've hit your session limit · resets 4:30am (UTC)";
+
 /** Text that every implementer's prompt holds. */
 const IMPLEMENTER_TEXT = "You are the implementer";
 
@@ -1653,6 +1659,184 @@ test(
 );
 
 test(
+  "waits out the subscription limit when the implementer hits it, then resumes its session and drains the story",
+  async () => {
+    const repo = await repoWithFeature({
+      "feature.md": "---\ntitle: Accounting\n---\n\nKeep count of tokens.\n",
+      "01-ledger.md": story("Record every agent call", LEDGER_TEXT),
+    });
+    // UI/UX alone, with no UI globs, applies to no story and isn't part of
+    // the feature review, so the drain runs no lens.
+    await commitOn(repo, "main", {
+      ".sandcastle-drain/config.yaml": `${FULL_CHECK}\nlenses: [ui-ux]\n`,
+    });
+    // The five-hour window resets a second after the stub reports it.
+    const resetSoon = { secondsFromNow: 1 };
+    const stub = await installStubClaude({
+      calls: [
+        {
+          promptContains: [IMPLEMENTER_TEXT, LEDGER_TEXT],
+          commits: [
+            {
+              message: "feat(ledger): record every agent call",
+              files: { "ledger.txt": "one line per agent call\n" },
+            },
+          ],
+          sessionId: LEDGER_SESSION,
+          // A limit hit as spike 4's replay of a real one showed it (ADR
+          // 0004), after a rate_limit_event that names the window.
+          stream: [
+            {
+              rateLimit: {
+                status: "rejected",
+                resetsAt: resetSoon,
+                rateLimitType: "five_hour",
+                unifiedWindows: {
+                  five_hour: {
+                    utilization: 1,
+                    resetsAt: resetSoon,
+                    status: "rejected",
+                  },
+                  seven_day: {
+                    utilization: 0.49,
+                    resetsAt: { secondsFromNow: 3 * 24 * 60 * 60 },
+                    status: "allowed",
+                  },
+                },
+              },
+            },
+            { rateLimitError: SESSION_LIMIT },
+          ],
+          result: {
+            is_error: true,
+            api_error_status: 429,
+            result: SESSION_LIMIT,
+            modelUsage: {},
+          },
+          resultWithout: ["terminal_reason", "model_usage_since_last_result"],
+        },
+        {
+          promptContains: LIMIT_RETRY_TEXT,
+          stream: [
+            {
+              text: result({
+                outcome: "done",
+                criteria: [
+                  {
+                    criterion: "It works.",
+                    met: true,
+                    evidence: "ledger.txt has a line.",
+                  },
+                ],
+                summary: LEDGER_SUMMARY,
+              }),
+            },
+          ],
+        },
+      ],
+    });
+
+    const run = await runNode(repo.path, DRAIN_CLI, [
+      await tempFolder("drain-root-"),
+      stub.binDir,
+      "run",
+      "accounting",
+    ]);
+
+    expect({ exitCode: run.exitCode, stderr: run.stderr }).toEqual({
+      exitCode: 0,
+      stderr: "",
+    });
+    const runs = path.join(repo.path, ".sandcastle-drain", "runs");
+    const [drain] = (await readdir(runs)).filter(
+      (name) => name !== "story-runs",
+    );
+    expect(
+      drainLines(run.stdout).map((line) =>
+        line.replace(
+          /(waiting until )\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(.+\)$/u,
+          "$1<time> UTC (<wait>)",
+        ),
+      ),
+    ).toEqual([
+      "Accounting: 1 ready story, in drain order, on feature/accounting, cut from main",
+      "  ledger  Record every agent call",
+      "ledger: started on story/accounting/ledger",
+      "ledger: implementer started (claude-opus-5-5, effort xhigh)",
+      "ledger: implementer's agent call: <time>, 0 tokens, ~$0.00",
+      "ledger: implementer hit the subscription limit (five-hour window), waiting until <time> UTC (<wait>)",
+      "ledger: the subscription limit has reset, so the implementer resumes its session",
+      "ledger: implementer's agent call: <time>, 0 tokens, ~$0.00",
+      "ledger: implementer returned done, with 1 commit",
+      "ledger: full check tests passed, <time>",
+      "ledger: drained",
+      "Accounting: 1 drained, on feature/accounting",
+      `Drain summary: ${summaryPath(drain)}`,
+    ]);
+    // The call that hit the limit has its ledger line, with no terminal
+    // reason, as the real hit's result has none, and so has its limit retry.
+    const lines = await ledgerLines(runs);
+    expect(lines).toMatchObject([
+      {
+        kind: "agent-call",
+        step: "implementer",
+        outcome: "rate-limited",
+        terminalReason: null,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+      },
+      {
+        kind: "agent-call",
+        step: "implementer",
+        outcome: "returned",
+        terminalReason: "completed",
+      },
+      { kind: "check-run", check: "tests", outcome: "passed" },
+    ]);
+    // The limit retry resumed the session of the call the limit stopped.
+    const invocations = await stub.invocations();
+    expect(invocations).toHaveLength(2);
+    const retry = invocations.find(({ prompt }) =>
+      prompt.includes(LIMIT_RETRY_TEXT),
+    );
+    expect(flagValue(retry?.args ?? [], "--resume")).toBe(LEDGER_SESSION);
+    // It started no sooner than 10 s after the reset that the stopped call's
+    // transcript holds.
+    const drainFile = (file: string) =>
+      readFile(path.join(runs, drain ?? "", ...file.split("/")), "utf8");
+    const reset = resetIn(await drainFile(pathOf(lines[0], "transcript")));
+    expect(Date.parse(startedAtOf(lines[1]))).toBeGreaterThanOrEqual(
+      (reset + 10) * 1000,
+    );
+    // The story drained with the stopped call's commit, which landed on the
+    // feature branch, and its saved implementer step counts that commit.
+    expect(
+      (await repo.git("rev-list", "main..feature/accounting")).split("\n"),
+    ).toHaveLength(1);
+    expect(await repo.git("show", "feature/accounting:ledger.txt")).toBe(
+      "one line per agent call",
+    );
+    const state: unknown = JSON.parse(
+      (await storyRunFiles(runs))["accounting/ledger/1.json"] ?? "",
+    );
+    expect(state).toMatchObject({
+      steps: [
+        {
+          step: "implementer",
+          outcome: { kind: "returned", commits: 1 },
+          session: LEDGER_SESSION,
+        },
+        { step: "full-checks", round: 0 },
+      ],
+    });
+    // The drain summary says which call hit the limit.
+    expect(await drainFile("summary.md")).toContain(
+      "[1-implementer (hit the subscription limit)](<ledger/1-implementer.transcript.jsonl>)",
+    );
+  },
+  DRAIN_TIMEOUT,
+);
+
+test(
   "stops before any story, naming each key and its problem, when config.yaml is invalid",
   async () => {
     const stories = {
@@ -1980,6 +2164,39 @@ function sectionOf(markdown: string, heading: string): string[] {
     (line, index) => index > start && line.startsWith("## "),
   );
   return all.slice(start + 2, next === -1 ? -1 : next - 1);
+}
+
+/**
+ * When the subscription limit resets, in Unix seconds, as the
+ * `rate_limit_event` in an agent call's transcript says.
+ */
+function resetIn(transcript: string): number {
+  for (const line of transcript.split("\n").filter((each) => each !== "")) {
+    const event: unknown = JSON.parse(line);
+    if (
+      typeof event === "object" &&
+      event !== null &&
+      Reflect.get(event, "type") === "rate_limit_event"
+    ) {
+      const info: unknown = Reflect.get(event, "rate_limit_info");
+      const resetsAt: unknown =
+        typeof info === "object" && info !== null
+          ? Reflect.get(info, "resetsAt")
+          : undefined;
+      if (typeof resetsAt === "number") return resetsAt;
+    }
+  }
+  throw new Error("The transcript has no rate_limit_event with a reset.");
+}
+
+/** When an agent call's ledger line says it started, in ISO 8601 UTC. */
+function startedAtOf(line: unknown): string {
+  const startedAt: unknown =
+    typeof line === "object" && line !== null
+      ? Reflect.get(line, "startedAt")
+      : undefined;
+  if (typeof startedAt === "string") return startedAt;
+  throw new Error(`A ledger line with no startedAt: ${JSON.stringify(line)}`);
 }
 
 /** A ledger line's kind: `agent-call` or `check-run`. */
