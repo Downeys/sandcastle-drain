@@ -10,6 +10,7 @@ import { LocalTracker } from "./infrastructure/local-tracker/local-tracker.ts";
 import { MarkdownDrainSummaryWriter } from "./infrastructure/markdown-drain-summary-writer/markdown-drain-summary-writer.ts";
 import { RUNS_FOLDER } from "./infrastructure/constants/runs-folder.ts";
 import { SandcastleAgentRunner } from "./infrastructure/sandcastle-agent-runner/sandcastle-agent-runner.ts";
+import { SystemClock } from "./infrastructure/system-clock/system-clock.ts";
 import type { SandboxProviderFactory } from "./infrastructure/sandcastle-agent-runner/types/sandbox-provider-factory.ts";
 import { gitConfigEntries } from "./infrastructure/sandcastle-agent-runner/utils/git-config-entries.ts";
 import { YamlConfigSource } from "./infrastructure/yaml-config-source/yaml-config-source.ts";
@@ -33,12 +34,13 @@ export async function main(
   );
 
   const root = process.cwd();
-  const drain = drainId(new Date());
+  const clock = new SystemClock();
+  const drain = drainId(clock.now());
   // The drain's folder: its ledger, its drain summary, and its story runs'
   // transcripts and patches.
   const drainFolder = path.join(root, RUNS_FOLDER, drain);
   const config = new YamlConfigSource({ root });
-  const tracker = new LocalTracker({ root, now: () => new Date() });
+  const tracker = new LocalTracker({ root, now: () => clock.now() });
   const git = new HostGit({ root });
   const agentRunner =
     sandboxProvider === undefined
@@ -47,7 +49,7 @@ export async function main(
           root,
           sandboxProvider,
           logs: drainFolder,
-          now: () => new Date(),
+          now: () => clock.now(),
         });
   const ledger = new JsonLinesLedger({
     file: path.join(drainFolder, "ledger.jsonl"),
