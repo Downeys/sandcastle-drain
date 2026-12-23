@@ -15,19 +15,23 @@ import type { Lens } from "../../../src/domain/agents/lens/lens.ts";
 import type { EarlierFinding } from "../../../src/domain/review/earlier-finding/earlier-finding.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
+import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
 import { flagValue } from "../../utils/flag-value.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
 import { anyText } from "./constants/any-text.ts";
 import { COVERING } from "./constants/covering.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { injection } from "./constants/injection.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
 import { lensInput } from "./constants/lens-input.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
 import { NOTHING_FOUND } from "./constants/nothing-found.ts";
 import { polisherInput } from "./constants/polisher-input.ts";
 import { POLISHER_TEXT } from "./constants/polisher-text.ts";
 import { RETRY_TEXT } from "./constants/retry-text.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
+import { SESSION_LIMIT } from "./constants/session-limit.ts";
 import { SETTINGS } from "./constants/settings.ts";
 import { STORY_BRANCH } from "./constants/story-branch.ts";
 import { TURN_LIMIT } from "./constants/turn-limit.ts";
@@ -49,9 +53,13 @@ type LensScenario = {
   readonly replies: readonly {
     /** The text its reply ends with. */
     readonly reply: string;
+    /** Its stream's events, in place of the reply alone. */
+    readonly stream?: readonly StreamStep[];
     readonly exitCode?: number;
     /** Its `result` event's fields, over the stub's defaults. */
     readonly result?: ResultFields;
+    /** The fields its `result` event leaves out. */
+    readonly resultWithout?: readonly (keyof ResultFields)[];
   }[];
   /** What a runner that runs no lens gives for each call. */
   readonly outcomes: readonly AgentCallOutcome<LensResult>[];
@@ -87,14 +95,17 @@ const implementations: readonly Implementation[] = [
     arrangeLens: async ({ replies }) =>
       (
         await sandcastleRunner(
-          replies.map(({ reply, exitCode, result }, index) => ({
-            ...(index === 0
-              ? { promptContains: SECURITY_TEXT, sessionId: LENS_SESSION }
-              : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
-            stream: [{ text: reply }],
-            ...(exitCode === undefined ? {} : { exitCode }),
-            ...(result === undefined ? {} : { result }),
-          })),
+          replies.map(
+            ({ reply, stream, exitCode, result, resultWithout }, index) => ({
+              ...(index === 0
+                ? { promptContains: SECURITY_TEXT, sessionId: LENS_SESSION }
+                : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
+              stream: stream ?? [{ text: reply }],
+              ...(exitCode === undefined ? {} : { exitCode }),
+              ...(result === undefined ? {} : { result }),
+              ...(resultWithout === undefined ? {} : { resultWithout }),
+            }),
+          ),
         )
       ).runner,
   },
@@ -297,6 +308,18 @@ const lensScenarios: readonly LensScenario[] = [
     name: "reaches its turn limit",
     replies: [{ reply: "Still reviewing.", result: TURN_LIMIT }],
     outcomes: [{ kind: "ended-early", terminalReason: "max_turns" }],
+  },
+  {
+    name: "hits the subscription limit",
+    replies: [{ reply: SESSION_LIMIT, ...LIMIT_HIT }],
+    outcomes: [
+      {
+        kind: "rate-limited",
+        limit: FIVE_HOUR_LIMIT,
+        commits: 0,
+        session: LENS_SESSION,
+      },
+    ],
   },
   {
     name: "numbers its findings on from those it returned in earlier rounds",
@@ -829,6 +852,15 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
       saved: "The sandbox made no commits since it opened",
     },
     {
+      name: "writes into the story's clone, then hits the subscription limit",
+      call: {
+        uncommitted: { "../../repo/sneaky.txt": "sneaky\n" },
+        ...LIMIT_HIT,
+      },
+      reason: textContaining("it changed the sandbox's clone: sneaky.txt"),
+      saved: "The sandbox made no commits since it opened",
+    },
+    {
       name: "moves the story branch",
       call: {
         commits: [PROBE_COMMIT],
@@ -846,8 +878,8 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
       const { runner } = await sandcastleRunner([
         {
           promptContains: SECURITY_TEXT,
-          ...call,
           stream: [{ text: taggedLens(NOTHING_FOUND) }],
+          ...call,
         },
       ]);
 

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
+import { subscriptionLimitOf } from "../../../domain/agents/subscription-limit/subscription-limit-of.ts";
 import { SYNC_ERRORS } from "../constants/sync-errors.ts";
 import type { CallEnd } from "../types/call-end.ts";
 import type { OpenSandbox } from "../types/open-sandbox.ts";
@@ -17,6 +18,11 @@ import { watchingStream } from "./watching-stream.ts";
  * call. It maps sandcastle's errors to what the call came to, saves the
  * call's stream as its transcript, `<call>.transcript.jsonl`, and then lets
  * `after` check what the call left.
+ *
+ * A call that sandcastle says failed hit the subscription limit when its
+ * agent's own turn ended with Claude Code's `rate_limit` error (ADR 0004).
+ * That comes first, since a real limit hit's `result` event has no
+ * `terminal_reason`. A call that sandcastle says succeeded is trusted.
  */
 export async function runAgent(
   open: OpenSandbox,
@@ -51,10 +57,12 @@ export async function runAgent(
     };
   } catch (error) {
     if (isTagged(error, ["AgentError"])) {
-      end = earlyEnd(stream.watched().result) ?? {
-        kind: "failed",
-        reason: oneLine(error.message),
-      };
+      const watched = stream.watched();
+      end = limitHit(watched) ??
+        earlyEnd(watched.result) ?? {
+          kind: "failed",
+          reason: oneLine(error.message),
+        };
     } else if (isTagged(error, ["AgentIdleTimeoutError"])) {
       end = { kind: "failed", reason: oneLine(error.message) };
     } else if (isTagged(error, SYNC_ERRORS)) {
@@ -83,6 +91,27 @@ export async function runAgent(
     ...(checked.leftovers === undefined
       ? {}
       : { leftovers: `${open.story}/${checked.leftovers}` }),
+  };
+}
+
+/**
+ * A limit hit, if a failed call's stream showed one, with the limit its
+ * latest `rate_limit_event` says ran out, and the call's session. Its
+ * commits are counted once they're brought back.
+ */
+function limitHit({
+  limitHit: hit,
+  limitReport,
+  session,
+}: ReturnType<ReturnType<typeof watchingStream>["watched"]>):
+  CallEnd | undefined {
+  if (!hit) return undefined;
+  const limit = subscriptionLimitOf(limitReport);
+  return {
+    kind: "rate-limited",
+    ...(limit === undefined ? {} : { limit }),
+    commits: 0,
+    ...(session === undefined ? {} : { session }),
   };
 }
 

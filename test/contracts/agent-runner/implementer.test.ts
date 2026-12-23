@@ -15,12 +15,15 @@ import { flagValue } from "../../utils/flag-value.ts";
 import { anyText } from "./constants/any-text.ts";
 import { criterion } from "./constants/criterion.ts";
 import { done } from "./constants/done.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { implementerInput } from "./constants/implementer-input.ts";
 import { LEDGER_COMMIT } from "./constants/ledger-commit.ts";
 import { LEDGER_SESSION } from "./constants/ledger-session.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
 import { RETRY_TEXT } from "./constants/retry-text.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
+import { SESSION_LIMIT } from "./constants/session-limit.ts";
 import { SETTINGS } from "./constants/settings.ts";
 import { STEP_1 } from "./constants/step-1.ts";
 import { STORY_BRANCH } from "./constants/story-branch.ts";
@@ -50,6 +53,8 @@ type Scenario = {
     readonly isError?: boolean;
     /** Its `result` event's fields, over the stub's defaults. */
     readonly result?: ResultFields;
+    /** The fields its `result` event leaves out. */
+    readonly resultWithout?: readonly (keyof ResultFields)[];
   };
   /**
    * Whether the story branch on the host has a change, once the sandbox
@@ -135,6 +140,9 @@ const implementations: readonly Implementation[] = [
                 },
               }
             : {}),
+          ...(implementer.resultWithout === undefined
+            ? {}
+            : { resultWithout: implementer.resultWithout }),
           ...(implementer.exitCode === undefined
             ? {}
             : { exitCode: implementer.exitCode }),
@@ -170,9 +178,6 @@ const implementations: readonly Implementation[] = [
 /** Claude Code's text when compaction keeps refilling the context. */
 const THRASHING =
   "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.";
-
-/** Claude Code's text in place of a reply, once the subscription limit is reached. */
-const SESSION_LIMIT = "You've hit your session limit · resets 4:30am (UTC)";
 
 const scenarios: readonly Scenario[] = [
   {
@@ -394,20 +399,35 @@ const scenarios: readonly Scenario[] = [
     },
   },
   {
-    // Story 17 waits for the reset. Until then it fails, as the stub's
-    // `terminal_reason` stays `completed`.
+    // The reset comes from the rate_limit_event, not the error's text.
     name: "hits the subscription limit",
+    implementer: { reply: SESSION_LIMIT, ...LIMIT_HIT, commits: 0 },
+    outcome: {
+      kind: "rate-limited",
+      limit: FIVE_HOUR_LIMIT,
+      commits: 0,
+      session: LEDGER_SESSION,
+    },
+  },
+  {
+    name: "commits, then hits the subscription limit",
+    implementer: { reply: SESSION_LIMIT, ...LIMIT_HIT, commits: 1 },
+    outcome: {
+      kind: "rate-limited",
+      limit: FIVE_HOUR_LIMIT,
+      commits: 1,
+      session: LEDGER_SESSION,
+    },
+  },
+  {
+    name: "hits the subscription limit, its stream with no rate_limit_event",
     implementer: {
       reply: SESSION_LIMIT,
+      ...LIMIT_HIT,
       stream: [{ rateLimitError: SESSION_LIMIT }],
       commits: 0,
-      result: { is_error: true, result: SESSION_LIMIT },
     },
-    outcome: {
-      kind: "failed",
-      reason: `claude-code exited with code 1: ${SESSION_LIMIT}`,
-    },
-    expected: { kind: "failed", reason: textContaining(SESSION_LIMIT) },
+    outcome: { kind: "rate-limited", commits: 0, session: LEDGER_SESSION },
   },
   {
     name: "leaves the host out of step",

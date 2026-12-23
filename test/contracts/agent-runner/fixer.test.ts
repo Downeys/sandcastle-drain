@@ -9,11 +9,15 @@ import type { AgentCall } from "../../../src/domain/agents/agent-call/agent-call
 import type { StepSettings } from "../../../src/domain/agents/step-settings/step-settings.ts";
 import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
 import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
+import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
 import { flagValue } from "../../utils/flag-value.ts";
 import { anyText } from "./constants/any-text.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { fixerInput } from "./constants/fixer-input.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
+import { SESSION_LIMIT } from "./constants/session-limit.ts";
 import { SETTINGS } from "./constants/settings.ts";
 import { STORY_BRANCH } from "./constants/story-branch.ts";
 import { TURN_LIMIT } from "./constants/turn-limit.ts";
@@ -31,11 +35,15 @@ type FixerScenario = {
   readonly fixer: {
     /** The text its reply ends with. */
     readonly reply: string;
+    /** Its stream's events, in place of the reply alone. */
+    readonly stream?: readonly StreamStep[];
     /** How many commits it makes. */
     readonly commits: number;
     readonly exitCode?: number;
     /** Its `result` event's fields, over the stub's defaults. */
     readonly result?: ResultFields;
+    /** The fields its `result` event leaves out. */
+    readonly resultWithout?: readonly (keyof ResultFields)[];
   };
   /** As for an implementer's scenario. */
   readonly hostConflicts?: boolean;
@@ -85,8 +93,11 @@ const implementations: readonly Implementation[] = [
             message: `fix(ledger): fix ${index + 1}`,
             files: { [`ledger-${index + 1}.txt`]: `fix ${index + 1}\n` },
           })),
-          stream: [{ text: fixer.reply }],
+          stream: fixer.stream ?? [{ text: fixer.reply }],
           ...(fixer.result === undefined ? {} : { result: fixer.result }),
+          ...(fixer.resultWithout === undefined
+            ? {}
+            : { resultWithout: fixer.resultWithout }),
           ...(fixer.exitCode === undefined ? {} : { exitCode: fixer.exitCode }),
         },
         ...Array.from({ length: resumes }, (_, index) => ({
@@ -142,6 +153,16 @@ const fixerScenarios: readonly FixerScenario[] = [
     name: "reaches its turn limit",
     fixer: { reply: "Still fixing.", commits: 1, result: TURN_LIMIT },
     outcome: { kind: "ended-early", terminalReason: "max_turns" },
+  },
+  {
+    name: "commits, then hits the subscription limit",
+    fixer: { reply: SESSION_LIMIT, ...LIMIT_HIT, commits: 1 },
+    outcome: {
+      kind: "rate-limited",
+      limit: FIVE_HOUR_LIMIT,
+      commits: 1,
+      session: FIXER_SESSION,
+    },
   },
   {
     name: "ends out of step with the host",

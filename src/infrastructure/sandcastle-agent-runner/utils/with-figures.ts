@@ -23,7 +23,12 @@ export function withFigures<R>(
           result,
           session === undefined ? undefined : open.sessionUsage.get(session),
         );
-  if (session !== undefined && result?.modelUsage !== undefined) {
+  // A limit hit's event gives an empty map, which isn't the session's total.
+  if (
+    session !== undefined &&
+    result?.modelUsage !== undefined &&
+    Object.keys(result.modelUsage).length > 0
+  ) {
     open.sessionUsage.set(session, result.modelUsage);
   }
   return {

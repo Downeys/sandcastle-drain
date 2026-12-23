@@ -10,17 +10,22 @@ import type { AgentCall } from "../../../src/domain/agents/agent-call/agent-call
 import type { PolisherResult } from "../../../src/domain/agents/polisher-result/polisher-result.ts";
 import type { StepSettings } from "../../../src/domain/agents/step-settings/step-settings.ts";
 import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
+import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
+import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
 import { flagValue } from "../../utils/flag-value.ts";
 import { anyText } from "./constants/any-text.ts";
 import { COVERING } from "./constants/covering.ts";
 import { DECLINED_NAMING } from "./constants/declined-naming.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { FIXED_INJECTION } from "./constants/fixed-injection.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
 import { lensInput } from "./constants/lens-input.ts";
 import { polisherInput } from "./constants/polisher-input.ts";
 import { POLISHER_TEXT } from "./constants/polisher-text.ts";
 import { RETRY_TEXT } from "./constants/retry-text.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
+import { SESSION_LIMIT } from "./constants/session-limit.ts";
 import { SETTINGS } from "./constants/settings.ts";
 import { STORY_BRANCH } from "./constants/story-branch.ts";
 import { SUBJECT } from "./constants/subject.ts";
@@ -40,8 +45,14 @@ type PolisherScenario = {
   readonly replies: readonly {
     /** The text its reply ends with. */
     readonly reply: string;
+    /** Its stream's events, in place of the reply alone. */
+    readonly stream?: readonly StreamStep[];
     /** How many commits it makes. Defaults to none. */
     readonly commits?: number;
+    /** Its `result` event's fields, over the stub's defaults. */
+    readonly result?: ResultFields;
+    /** The fields its `result` event leaves out. */
+    readonly resultWithout?: readonly (keyof ResultFields)[];
   }[];
   /** What a runner that runs no polisher gives for each call. */
   readonly outcomes: readonly AgentCallOutcome<PolisherResult>[];
@@ -74,18 +85,25 @@ const implementations: readonly Implementation[] = [
     arrangePolisher: async ({ replies }) =>
       (
         await sandcastleRunner(
-          replies.map(({ reply, commits = 0 }, index) => ({
-            ...(index === 0
-              ? { promptContains: POLISHER_TEXT, sessionId: POLISHER_SESSION }
-              : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
-            commits: Array.from({ length: commits }, (_, commit) => ({
-              message: `fix(ledger): polish ${commit + 1}`,
-              files: {
-                [`polished-${commit + 1}.txt`]: `polish ${commit + 1}\n`,
-              },
-            })),
-            stream: [{ text: reply }],
-          })),
+          replies.map(
+            ({ reply, stream, commits = 0, result, resultWithout }, index) => ({
+              ...(index === 0
+                ? {
+                    promptContains: POLISHER_TEXT,
+                    sessionId: POLISHER_SESSION,
+                  }
+                : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
+              commits: Array.from({ length: commits }, (_, commit) => ({
+                message: `fix(ledger): polish ${commit + 1}`,
+                files: {
+                  [`polished-${commit + 1}.txt`]: `polish ${commit + 1}\n`,
+                },
+              })),
+              stream: stream ?? [{ text: reply }],
+              ...(result === undefined ? {} : { result }),
+              ...(resultWithout === undefined ? {} : { resultWithout }),
+            }),
+          ),
         )
       ).runner,
   },
@@ -179,6 +197,18 @@ const polisherScenarios: readonly PolisherScenario[] = [
       expected,
     };
   }),
+  {
+    name: "commits, then hits the subscription limit",
+    replies: [{ reply: SESSION_LIMIT, ...LIMIT_HIT, commits: 1 }],
+    outcomes: [
+      {
+        kind: "rate-limited",
+        limit: FIVE_HOUR_LIMIT,
+        commits: 1,
+        session: POLISHER_SESSION,
+      },
+    ],
+  },
   {
     name: "gives no result, then answers each routed finding on its result retry",
     replies: [{ reply: "Polished." }, { reply: taggedPolisher(COVERING) }],
