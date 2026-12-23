@@ -325,6 +325,16 @@ test("records no line of an event that ends no agent call or check run", async (
         log: "ledger/setup.log",
       },
     },
+    // A wait for the subscription limit is no agent call.
+    {
+      kind: "limit-wait-started",
+      story: HEADING,
+      step: "implementer",
+      limit: { window: "five-hour", resetsAt: "2026-12-21T14:30:00.000Z" },
+      until: "2026-12-21T14:30:10.000Z",
+      waitMs: 7_990_000,
+    },
+    { kind: "limit-retry-started", story: HEADING, step: "implementer" },
   ]);
 
   expect({ made, said }).toEqual({ made: [], said: [] });

@@ -158,6 +158,14 @@ function eventText(event: DrainFeatureEvent): string {
       return lines([
         `${whose(event.story)}: ${stepText(event.step)} returned no valid result, retry ${event.retry} of ${event.retries}`,
       ]);
+    case "limit-wait-started":
+      return lines([
+        `${whose(event.story)}: ${stepText(event.step)} hit the subscription limit (${event.limit.window} window), waiting until ${minuteText(event.until)} (${durationText(event.waitMs)})`,
+      ]);
+    case "limit-retry-started":
+      return lines([
+        `${whose(event.story)}: the subscription limit has reset, so the ${stepText(event.step)} resumes its session`,
+      ]);
     case "agent-call-ended":
       return lines([
         `${whose(event.story)}: ${stepText(event.step)}'s agent call: ${tookText(event.call)}`,
@@ -497,6 +505,12 @@ function tookText({
   return costUsd === undefined
     ? `${time}, ${total}`
     : `${time}, ${total}, ~$${costUsd.toFixed(2)}`;
+}
+
+/** A time to the minute, rounded down, in UTC, such as `2026-12-21 14:30 UTC`. */
+function minuteText(time: string): string {
+  const iso = new Date(time).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
 
 /**

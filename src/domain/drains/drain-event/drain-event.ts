@@ -17,6 +17,7 @@ import type { TriagedFindings } from "../../review/triage/types/triaged-findings
 import type { SkipReason } from "./types/skip-reason.ts";
 import type { AgentStep } from "../../agents/agent-step/agent-step.ts";
 import type { StoryHeading } from "../../work/story/types/story-heading.ts";
+import type { SubscriptionLimit } from "../../agents/subscription-limit/subscription-limit.ts";
 
 /**
  * What happened in a drain, as it happens (ADR 0002). Subscribers such as the
@@ -101,6 +102,27 @@ export type DrainEvent =
       readonly retries: number;
       /** What was wrong with the result before it. */
       readonly problem: ResultProblem;
+    }
+  | {
+      /**
+       * An agent call of the step hit the subscription limit (GLOSSARY.md),
+       * and the drain waits for it to reset before the call's limit retry.
+       */
+      readonly kind: "limit-wait-started";
+      readonly story: StoryHeading | null;
+      readonly step: AgentStep;
+      /** The limit that ran out. */
+      readonly limit: SubscriptionLimit;
+      /** When the wait ends, in ISO 8601 UTC: a margin after the reset. */
+      readonly until: string;
+      /** How long the wait lasts, from when it starts. */
+      readonly waitMs: number;
+    }
+  | {
+      /** The subscription limit has reset, and the step's limit retry starts. */
+      readonly kind: "limit-retry-started";
+      readonly story: StoryHeading | null;
+      readonly step: AgentStep;
     }
   | {
       /**
