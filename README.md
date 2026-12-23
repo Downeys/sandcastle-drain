@@ -3,7 +3,7 @@
 drain is a CLI that turns a feature's stories into reviewed, tested commits on a feature branch. Its Claude Code agents work in a Docker sandbox built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle).
 
 > [!IMPORTANT]
-> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run each ready story's setup and implementer with its step settings, through sandcastle with a stub `claude`, run the full checks and the fixer until they pass, review each green story with its lenses in parallel and triage their findings, have the polisher resolve the findings routed to it and run the full checks and the fixer again, re-review what the polish changed up to twice, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, record every agent call and check run in the drain's [ledger](#the-ledger), and write a [drain summary](#the-drain-summary) when the drain ends. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
+> **drain 0.6.0 is being rewritten from scratch.** So far, `drain run <feature>` checks your config and a feature's local stories, and then says that drain's sandbox arrives in stage 3. Until then, only drain's own tests run each ready story's setup and implementer with its step settings, through sandcastle with a stub `claude`, run the full checks and the fixer until they pass, review each green story with its lenses in parallel and triage their findings, have the polisher resolve the findings routed to it and run the full checks and the fixer again, re-review what the polish changed up to twice, wait out the subscription limit and resume each agent call it stops, land each drained story on the feature branch, keep each story's status in its file, save each story run's state after every step, record every agent call and check run in the drain's [ledger](#the-ledger), and write a [drain summary](#the-drain-summary) when the drain ends. This README describes the design that the rewrite is building. The version on npm is 0.5.0, which drains GitHub issues labelled `sandcastle` into one pull request each. Its code and README are at tag [`v0.5.0`](https://github.com/Downeys/sandcastle-drain/tree/v0.5.0).
 
 ## How it works
 
@@ -25,7 +25,7 @@ The delivery mode decides how the feature reaches people:
 - `pr`, the default, opens a draft pull request after the first drained story, and marks it ready after the feature review. drain never merges it.
 - `merge`, for personal repos, does the same and then merges the pull request.
 
-By default every step runs Claude Opus 5.5 at `high` effort or more, so a drain uses a lot of your subscription. You can change each step's model, effort and limits. When your subscription's limit is reached, drain waits for the reset. An interrupted drain resumes at the last step that finished.
+By default every step runs Claude Opus 5.5 at `high` effort or more, so a drain uses a lot of your subscription. You can change each step's model, effort and limits. When your subscription's limit is reached, drain waits for the reset, then resumes the agent call it stopped. An interrupted drain resumes at the last step that finished.
 
 ## The sandbox and your credentials
 
@@ -195,13 +195,13 @@ steps:
 | `maxBudgetUsd` | The most an agent call spends, in US dollars at list prices, even on a subscription.                    | No limit                                                       |
 | `compactAt`    | The context, in tokens, at which Claude Code compacts. At least 100000, since Claude Code ignores less. | `200000`                                                       |
 
-A setting you leave out keeps its default. The limits apply to each agent call, result retries included. An agent call that reaches one ends early, and its story needs a human. Before each compaction, drain asks Claude Code to keep the story's acceptance criteria, with the status of each, the slices still to do and the decisions made so far.
+A setting you leave out keeps its default. The limits apply to each agent call, result retries and limit retries included. An agent call that reaches one ends early, and its story needs a human. Before each compaction, drain asks Claude Code to keep the story's acceptance criteria, with the status of each, the slices still to do and the decisions made so far.
 
 Before a drain starts, drain checks the file. It stops on every problem at once, naming each key, such as `steps.implementer has an unknown key "efort"`. Without the file, drain refuses to start, since only your repo can name its full checks.
 
 ### The ledger
 
-Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and a folder in `.sandcastle-drain/runs/`. Its ledger, `ledger.jsonl`, gets one line for every agent call, result retries and failed calls included, and one for every check run. Here is an agent call's line, spread over several lines:
+Each drain has an id, the UTC time it started, such as `2026-12-14T103205Z`, and a folder in `.sandcastle-drain/runs/`. Its ledger, `ledger.jsonl`, gets one line for every agent call, result retries, limit retries and failed calls included, and one for every check run. Here is an agent call's line, spread over several lines:
 
 ```json
 {

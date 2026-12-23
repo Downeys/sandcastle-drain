@@ -1,6 +1,6 @@
 ---
 title: Wait out the subscription limit and retry
-status: ready
+status: drained
 dependencies: [result-retries, ledger]
 ---
 

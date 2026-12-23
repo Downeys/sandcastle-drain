@@ -61,6 +61,7 @@ A stub `claude` that replays a script stands in for the model, and a test sandbo
 The stage's stories are in [`docs/features/walking-skeleton/`](features/walking-skeleton/), built by hand one pull request per story, in number order.
 
 - [x] Lay out the code by glossary section, with steps and agents as concepts ([ADR 0010](adr/0010-concept-folders-grouped-by-glossary-section.md))
+- [x] The walking skeleton's stories, 01 to 17
 
 ## Stage 3: first real drain
 
@@ -72,6 +73,8 @@ Things the walking skeleton's stories leave to this stage:
 - Story 05: when its `git am` fails, sandcastle prints a recovery message to stderr with its own instructions, which don't fit drain. Decide what a real drain shows instead.
 - Story 12: the lens copies go in the folder that holds the story's clone, beside it. drain's Docker provider must keep that folder writable.
 - Story 15: the feature review's sandbox id is `_feature-review`. A Docker provider that builds a container or other name from it must accept a leading `_`.
+- Story 17: no recording shows a `rate_limit_event` at a real limit hit. Check that it says `rejected`, from the transcript of the first real hit.
+- Story 17: drain's Docker provider must keep the container up through a wait for the subscription limit, which can last days.
 
 Decide how signing works with sandcastle's sync. `git am` honours `commit.gpgSign`, so for a user who signs, every commit sandcastle brings back is signed on the host, and a key with a passphrase could ask for it in the middle of a drain.
 
@@ -94,6 +97,8 @@ At first, drain delivers in `branch` mode and the pull request is opened by hand
 - pruning old transcripts
 
 Story 16 leaves this to resume: a drain that stops before its end writes no drain summary, so resume decides how an interrupted drain hands over.
+
+Story 17 leaves this to resume: a drain stopped during a wait for the subscription limit. Its story stays in progress.
 
 ## 0.6.0
 
