@@ -34,17 +34,19 @@ if [ -f "$drain_patch" ]; then base64 < "$drain_patch" && rm -f "$drain_patch"; 
  * after the call, and gives back what the call's stream showed.
  *
  * A call that sandcastle says failed hit the subscription limit when its
- * agent's turn ended with Claude Code's `rate_limit` error, or else ended
- * early when its `result` event's `terminal_reason` says so (ADR 0004). An
- * exit 1 after `completed`, a call with no `result` event and a call that
- * went silent stay failed.
+ * agent's turn ended with Claude Code's `rate_limit` error. A call ended
+ * early when its `result` event's `terminal_reason` says so, whether
+ * sandcastle says it failed or not (ADR 0004). An exit 1 after `completed`,
+ * a call with no `result` event and a call that went silent stay failed.
  *
  * 1. The call's stream goes in the story run's logs as its transcript,
  *    `<n>-<step>.transcript.jsonl`, and what the agent left uncommitted as
  *    `<n>-<step>.uncommitted.patch`.
- * 2. sandcastle brings commits back only after a call succeeds, so after a
- *    call that fails, ends early or hits the limit, a run that does nothing
- *    brings them back. A limit hit's commits are those that run brought.
+ * 2. sandcastle also brings a failed call's commits back, but says nothing
+ *    when that fails, and brings nothing back after a call goes silent. So
+ *    after a call that fails, ends early or hits the limit, a run that does
+ *    nothing brings back the rest. A limit hit's commits are those sandcastle
+ *    brought back with its error, and those that run brought.
  * 3. The tree of the story branch on the host must match the tree at `HEAD`
  *    in the sandbox. sandcastle's sync can fail without an error.
  * 4. If the host is out of step, the sandbox's commits since it opened go in
@@ -103,7 +105,7 @@ async function afterCall(
     if (brought.kind === "failed") {
       outcome = { kind: "out-of-step", reason: brought.reason };
     } else if (outcome.kind === "rate-limited") {
-      outcome = { ...outcome, commits: brought.commits };
+      outcome = { ...outcome, commits: outcome.commits + brought.commits };
     }
   }
   if (outcome.kind !== "out-of-step") {
@@ -116,9 +118,9 @@ async function afterCall(
 }
 
 /**
- * Brings a failed call's commits back with a run that does nothing, and
- * returns how many it brought, or why the host is out of step if that run
- * fails.
+ * Brings back what's left of a failed call's commits with a run that does
+ * nothing, and returns how many it brought, or why the host is out of step
+ * if that run fails.
  */
 async function bringBack(
   open: OpenSandbox,
@@ -131,6 +133,7 @@ async function bringBack(
       agent: withCleanTree(BRING_BACK_AGENT),
       prompt: "",
       name: "bring-back",
+      maxIterations: 1,
     });
     return { kind: "brought", commits: run.commits.length };
   } catch (error) {
