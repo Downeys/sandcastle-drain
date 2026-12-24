@@ -19,7 +19,7 @@ Agents run arbitrary commands, so they must never hold the credentials that push
   - **A check after every agent call.** A failed sync doesn't throw.
     - `run()` resolves with fewer commits, and the patches stay in the host worktree. `git am` stops at the first patch that fails, and sandcastle's next sync retries the same patches.
     - So after each agent call, drain compares the tree of the story branch on the host with the tree at HEAD in the sandbox.
-    - sandcastle syncs only after an agent call succeeds. After a failed call, drain first brings its commits back with a run of a command that does nothing ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), then compares.
+    - sandcastle 0.20 also syncs after an agent call fails, but says nothing when that sync fails, and doesn't sync after a call goes silent. So after a failed call, drain first brings back the rest of its commits with a run of a command that does nothing ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), then compares.
     - If they differ, the story needs a human. drain saves the sandbox's commits since it opened as a `git format-patch` series in the story run's logs, and the reason names that file. sandcastle's host worktree is left as sandcastle leaves it.
     - A failed sync that sandcastle does report, with a `SyncError` or `SyncOutPathError`, counts as a difference too, rather than stopping the drain.
   - **A clean working tree after every agent call.** sandcastle also carries uncommitted and untracked files back, and applies them again after every later call, which breaks the story's next sync.
@@ -45,7 +45,7 @@ Agents run arbitrary commands, so they must never hold the credentials that push
   - Lenses run in parallel ([ADR 0004](0004-story-pipeline-and-loop-limits.md)), and runs that start together collide on `~/.gitconfig.lock`. In spike 5, 1 run in 80 failed this way, before its agent started.
   - drain's provider runs those commands under `flock` on a lock file in the container. Then none of 240 runs failed, and rounds took no longer.
   - Serializing the `docker exec`s on the host worked too, but added about 2 s to every round of four.
-  - The provider recognizes the commands by their `git config --global ` prefix. A sandcastle upgrade must be checked against that.
+  - The provider recognizes the commands by their `git config --global ` prefix. A sandcastle upgrade must be checked against that. sandcastle 0.20 words them as 0.19 did.
   - Each run adds a `safe.directory` entry, so `~/.gitconfig` grows by one line per run. The container lasts one drain, so that doesn't matter.
 - **Caches in Docker volumes, one set per repo.**
   - The volumes hold package caches (Gradle, Maven, npm, pnpm) and Gradle's build cache, which drain turns on inside the container.

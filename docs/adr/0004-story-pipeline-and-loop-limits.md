@@ -98,8 +98,9 @@ After the last story, when the drain drained at least one story, the **feature r
   - Resume must expect a state up to one step behind its story branch, since a drain can stop after a step's commits reach the story branch and before the step is saved.
 - A story that needs a human isn't resumed. Once a person sets it back to ready, it gets a new story run ([ADR 0006](0006-feature-branches-and-delivery-modes.md)).
 - `--restart <story>` discards a story's branch and state.
-- **A failed agent call's commits come back right away.** sandcastle brings commits back only after an agent call succeeds, and closing a sandbox brings nothing back.
-  - So right after a failed agent call, drain brings its commits back with one more run, of a command that does nothing.
+- **A failed agent call's commits come back right away.** Closing a sandbox brings nothing back.
+  - sandcastle 0.20 brings a failed call's commits back itself, and lists them on its error. But it says nothing when that sync fails, and brings nothing back after a call goes silent.
+  - So right after a failed agent call, drain brings back the rest with one more run, of a command that does nothing.
   - Then it runs the tree check, as after every agent call ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)). The check is never skipped.
 - **When the subscription limit is reached,** drain waits for the reset and retries the interrupted agent call.
   - In place of a reply, Claude Code writes an assistant message with `"error": "rate_limit"` and text such as "You've hit your session limit · resets 4:30am (UTC)". The agent call then exits 1. Its `result` event has `is_error`, `api_error_status` 429 and no `terminal_reason`.
@@ -110,15 +111,17 @@ After the last story, when the drain drained at least one story, the **feature r
   - That event's `status` turns from `allowed` to `allowed_warning` once a window passes 90%.
   - drain waits until 10 s after the reset, then runs a limit retry (GLOSSARY.md), which resumes the stopped call's session with `--resume`, as a result retry does.
     - Its prompt says the limit has reset, so the agent carries on where it stopped. The implementer, the fixer and the polisher are also told their commits are kept, and that anything they left uncommitted was discarded ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)), so they check `git status` and `git log` and redo what's missing. A step with a structured result is asked for its block again.
-    - The stopped call's commits come back with the bring-back run, as a failed call's do, and count toward its step's. So a limit retry that's done with no commit of its own still drains its story.
+    - The stopped call's commits, those sandcastle lists on its error and any the bring-back run brings, count toward its step's. So a limit retry that's done with no commit of its own still drains its story.
     - A limit retry uses up no result retry. In a review round, each lens waits on its own, while the others go on.
   - The story needs a human when the stopped call's stream gave no reset time or no session, or when the call hits the limit again after 5 limit retries in a row. The ledger still records each call that hit the limit, as `rate-limited`.
   - Spike 4 took this shape from the session files of a real limit hit in drain 0.5.0, and replayed it through sandcastle. It didn't see a live limit hit in print mode's stream, so no recording shows a `rejected` status yet.
 - **An agent call that ends early** exits 1. Only its `result` event says why, in `is_error` and `terminal_reason`:
   - `max_turns` or `budget_exhausted` when the step's limits stop it. The budget works on a subscription and is counted at list prices.
-  - `rapid_refill_breaker` when compaction keeps refilling the context ([ADR 0007](0007-compact-early-instead-of-splitting.md)). That call's `subtype` is `success`, so `subtype` alone isn't enough.
-  - sandcastle's error doesn't say why: when the `result` event has no text, the error holds raw stream lines.
-  - So drain reads the `result` event itself, through its wrapper of the agent's `parseStreamLine`, which sandcastle calls on every line of the stream. A call that sandcastle says failed, whose `terminal_reason` is anything but `completed`, has ended early. A failed call with `completed`, or with no `result` event, has failed, and drain trusts a call that sandcastle says succeeded.
+    - sandcastle 0.20 lets such a call succeed. It reads the limit from the event's `subtype`, `error_max_turns` or `error_max_budget_usd`.
+    - It would then start another iteration in a fresh context, so drain runs every call with `maxIterations: 1`.
+  - `rapid_refill_breaker` when compaction keeps refilling the context ([ADR 0007](0007-compact-early-instead-of-splitting.md)). That call's `subtype` is `success`, so `subtype` alone isn't enough. sandcastle says it failed.
+  - When sandcastle says a call failed, its error doesn't say why: when the `result` event has no text, the error holds raw stream lines.
+  - So drain reads the `result` event itself, through its wrapper of the agent's `parseStreamLine`, which sandcastle calls on every line of the stream. A call whose `terminal_reason` is anything but `completed` has ended early, whether sandcastle says it failed or not. A failed call with `completed`, or with no `result` event, has failed, and drain trusts any other call that sandcastle says succeeded.
   - A story whose agent call ended early needs a human. Its reason names the `terminal_reason` and what it means for the step's settings, such as "it reached its maxTurns limit".
 
 ## Lenses in parallel
