@@ -56,7 +56,7 @@ export async function createTestSandboxProvider(options: {
 }
 
 /**
- * How sandcastle 0.19 starts each command that sets the global git config,
+ * How sandcastle 0.20 starts each command that sets the global git config,
  * which it runs before every agent call. Git refuses to set it while another
  * command holds its lock, so agent calls that run in parallel collide.
  * Stage 3's provider runs these one at a time with `flock` (ADR 0003). Git
@@ -194,7 +194,7 @@ async function openStory(options: {
 }
 
 /**
- * How sandcastle 0.19 swaps the fresh clone it makes when it opens a sandbox
+ * How sandcastle 0.20 swaps the fresh clone it makes when it opens a sandbox
  * into place, given the sandbox's worktree. On Windows, a virus scan or the
  * indexer may hold that clone for a moment, and `mv` fails at once on a
  * folder that another process holds. So the provider does the swap itself,

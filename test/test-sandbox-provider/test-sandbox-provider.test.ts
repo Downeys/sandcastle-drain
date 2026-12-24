@@ -545,7 +545,7 @@ const logFile = (provider: TestSandboxProvider) =>
 const storyRepo = (provider: TestSandboxProvider): string =>
   path.join(provider.root, "s", "stub-claude", "repo");
 
-/** The command sandcastle 0.19 sends to swap a story's fresh clone into place. */
+/** The command sandcastle 0.20 sends to swap a story's fresh clone into place. */
 const cloneSwap = (provider: TestSandboxProvider): string => {
   const worktree = forwardSlashes(storyRepo(provider));
   return `rm -rf "${worktree}" && mv "${worktree}_clone" "${worktree}"`;

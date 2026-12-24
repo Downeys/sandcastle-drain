@@ -1,7 +1,7 @@
 import type { ResultRetry } from "../../../application/contracts/agent-runner/types/result-retry.ts";
 
 /**
- * What a result retry sends back (ADR 0004): sandcastle 0.19's text for an
+ * What a result retry sends back (ADR 0004): sandcastle 0.20's text for an
  * `Output.object` retry, word for word. Only its parser detail is drain's
  * own: the JSON parser's message or zod's prettified errors, where sandcastle
  * sends zod's issues as JSON, and `{}` for a JSON error.

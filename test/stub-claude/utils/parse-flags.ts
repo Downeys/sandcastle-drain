@@ -1,5 +1,5 @@
 // The flags the stub `claude` takes: the ones sandcastle's claudeCode() can
-// build (@ai-hero/sandcastle 0.19). Claude Code rejects a flag it doesn't know,
+// build (@ai-hero/sandcastle 0.20). Claude Code rejects a flag it doesn't know,
 // and so does the stub, so a test fails when drain passes one the stub doesn't
 // handle. A story that needs another flag adds it here.
 import type { ParsedFlags } from "../types/parsed-flags.ts";
