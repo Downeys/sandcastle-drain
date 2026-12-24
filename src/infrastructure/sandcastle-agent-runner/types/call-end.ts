@@ -6,5 +6,8 @@ export type CallEnd =
   | { readonly kind: "ran"; readonly run: SandboxRunResult }
   | Extract<
       AgentCallOutcome<never>,
-      { readonly kind: "failed" | "ended-early" | "out-of-step" }
+      {
+        readonly kind:
+          "failed" | "ended-early" | "rate-limited" | "out-of-step";
+      }
     >;

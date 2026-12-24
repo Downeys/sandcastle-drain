@@ -30,6 +30,16 @@ test.each<[string, AgentCallOutcome<null>, string]>([
     },
     "the fixer's work isn't all on the host: the sandbox's branch is gone from the host",
   ],
+  [
+    "hit the subscription limit",
+    {
+      kind: "rate-limited",
+      limit: { window: "five-hour", resetsAt: "2026-12-13T05:10:00.000Z" },
+      commits: 1,
+      session: "fixer-session-ledger",
+    },
+    "the fixer's agent call hit the subscription limit",
+  ],
 ])(
   "a fixer's agent call that %s is a problem, in the implementer's words for the fixer",
   (_, outcome, problem) => {
@@ -80,6 +90,11 @@ test.each<[string, AgentCallOutcome<null>, string]>([
     "left its branch out of step",
     { kind: "out-of-step", reason: "its run brought 1 commit to the story" },
     "the security lens left its branch out of step: its run brought 1 commit to the story",
+  ],
+  [
+    "hit the subscription limit, with no reset time",
+    { kind: "rate-limited", commits: 0 },
+    "the security lens's agent call hit the subscription limit",
   ],
 ])(
   "a lens's agent call that %s is a problem, named for the lens",

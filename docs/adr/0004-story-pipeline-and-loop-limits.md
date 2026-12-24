@@ -69,7 +69,7 @@ After the last story, when the drain drained at least one story, the **feature r
 - Every step has its own model, effort and limits (turns, budget, `compactAt`). The steps are the implementer, the fixer, each lens and the polisher.
 - These are set in `.sandcastle-drain/config.yaml` as `steps.<step>.<key>`, with each lens under its own name, such as `steps.security.effort`. They can be overridden for one drain with `--set <step>.<key>=<value>`.
   - drain checks the file with zod before a drain starts, and stops on every problem at once, naming each key. It refuses an unknown step or key, a key with no value, and a `compactAt` under 100,000 tokens, which Claude Code ignores ([ADR 0007](0007-compact-early-instead-of-splitting.md)).
-  - The turn limit and the budget apply to each agent call, result retries included, since Claude Code counts them per invocation.
+  - The turn limit and the budget apply to each agent call, result retries and limit retries included, since Claude Code counts them per invocation.
 - Every step defaults to Claude Opus 5.5. Effort defaults to `xhigh` for the implementer, `max` for the security lens and `high` for the rest. Expect several times the tokens of 0.5.0, which ran at `medium`.
   - drain passes the effort on every agent call. Without `--effort`, Claude Code runs at `medium`.
   - Spike 4 confirmed that `xhigh` and `max` take effect in print mode.
@@ -101,11 +101,19 @@ After the last story, when the drain drained at least one story, the **feature r
 - **A failed agent call's commits come back right away.** sandcastle brings commits back only after an agent call succeeds, and closing a sandbox brings nothing back.
   - So right after a failed agent call, drain brings its commits back with one more run, of a command that does nothing.
   - Then it runs the tree check, as after every agent call ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)). The check is never skipped.
-- **When the subscription limit is reached,** drain waits for the reset and retries the interrupted step.
-  - In place of a reply, Claude Code writes an assistant message with `"error": "rate_limit"` and text such as "You've hit your session limit · resets 4:30am (UTC)". The agent call then exits 1.
+- **When the subscription limit is reached,** drain waits for the reset and retries the interrupted agent call.
+  - In place of a reply, Claude Code writes an assistant message with `"error": "rate_limit"` and text such as "You've hit your session limit · resets 4:30am (UTC)". The agent call then exits 1. Its `result` event has `is_error`, `api_error_status` 429 and no `terminal_reason`.
+  - A call that sandcastle says failed hit the limit when its stream held that error in the agent's own assistant event, whose `parent_tool_use_id` is `null`. A subagent's error, or a reply that quotes one, isn't a limit hit. drain checks for a limit hit before an early end, since the hit has no `terminal_reason`.
   - The reset time comes from the `rate_limit_event` that every agent call emits: `resetsAt`, in Unix seconds, for the five-hour and the seven-day window. The text's time has no date.
+    - drain reads the call's latest event. The window that ran out is one whose `status` is `rejected`, the one that resets last if several are. Otherwise it's the window the event's `rateLimitType` names, with the event's `resetsAt`.
+    - A wrong guess corrects itself: the limit retry hits the limit again, and its own event names the window.
   - That event's `status` turns from `allowed` to `allowed_warning` once a window passes 90%.
-  - Spike 4 took this shape from the session files of a real limit hit in drain 0.5.0, and replayed it through sandcastle. It didn't see a live limit hit in print mode's stream.
+  - drain waits until 10 s after the reset, then runs a limit retry (GLOSSARY.md), which resumes the stopped call's session with `--resume`, as a result retry does.
+    - Its prompt says the limit has reset, so the agent carries on where it stopped. The implementer, the fixer and the polisher are also told their commits are kept, and that anything they left uncommitted was discarded ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)), so they check `git status` and `git log` and redo what's missing. A step with a structured result is asked for its block again.
+    - The stopped call's commits come back with the bring-back run, as a failed call's do, and count toward its step's. So a limit retry that's done with no commit of its own still drains its story.
+    - A limit retry uses up no result retry. In a review round, each lens waits on its own, while the others go on.
+  - The story needs a human when the stopped call's stream gave no reset time or no session, or when the call hits the limit again after 5 limit retries in a row. The ledger still records each call that hit the limit, as `rate-limited`.
+  - Spike 4 took this shape from the session files of a real limit hit in drain 0.5.0, and replayed it through sandcastle. It didn't see a live limit hit in print mode's stream, so no recording shows a `rejected` status yet.
 - **An agent call that ends early** exits 1. Only its `result` event says why, in `is_error` and `terminal_reason`:
   - `max_turns` or `budget_exhausted` when the step's limits stop it. The budget works on a subscription and is counted at list prices.
   - `rapid_refill_breaker` when compaction keeps refilling the context ([ADR 0007](0007-compact-early-instead-of-splitting.md)). That call's `subtype` is `success`, so `subtype` alone isn't enough.
@@ -120,7 +128,7 @@ Spike 5 ran a review round's four lenses at once on one story's sandbox.
 - **Each lens works in its own lens copy.**
   - Before a review round, drain adds a detached `git worktree` of the story's HEAD for each lens. The copies go in the story's folder, outside its clone, as `lenses/<lens>` beside it. drain adds them one at a time, because `git worktree add` writes into the clone's `.git`. If one can't be added, drain removes those it added.
   - A lens's agent call still goes through the story's `Sandbox.run()`. drain's wrapper changes into the lens copy, after the agent-call marker ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
-  - A lens's agent calls take their numbers in the sandbox's one sequence when they start, so lenses that start together are numbered in the order they started. A result retry starts when the call before it ends, so the retries' numbers follow the order the lenses finish in. Their logs are named for the lens, such as `6-security.transcript.jsonl`.
+  - A lens's agent calls take their numbers in the sandbox's one sequence when they start, so lenses that start together are numbered in the order they started. A result retry starts when the call before it ends, so the retries' numbers follow the order the lenses finish in. A limit retry takes its number when it starts, after the wait. Their logs are named for the lens, such as `6-security.transcript.jsonl`.
   - After the agent call, drain saves anything the lens left in its copy (a moved HEAD or changed files) as one patch from the copy's base, `<n>-<lens>.leftovers.patch` in the story run's logs, and records it in the ledger. Then it resets the copy to its base, so a result retry starts from the story's code. The lens's findings still count, because nothing it wrote can reach the story.
   - drain removes the copies after the round. Lenses get no clean-tree wrapper.
 - **The story checks.** Lenses get no bring-back run, since none of their commits may reach the story. Instead, after each lens's call, drain checks the story:

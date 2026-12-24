@@ -27,10 +27,12 @@ import { anyText } from "./constants/any-text.ts";
 import { CLOCK_START } from "./constants/clock-start.ts";
 import { criterion } from "./constants/criterion.ts";
 import { done } from "./constants/done.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { implementerInput } from "./constants/implementer-input.ts";
 import { LEDGER_COMMIT } from "./constants/ledger-commit.ts";
 import { LEDGER_SESSION } from "./constants/ledger-session.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
 import { RETRY_TEXT } from "./constants/retry-text.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
 import { SETTINGS } from "./constants/settings.ts";
@@ -305,6 +307,139 @@ const figuresScenarios: readonly FiguresScenario[] = [
         terminalReason: "completed",
         compactions: 0,
         transcript: "ledger/2-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
+      },
+    ],
+  },
+  {
+    name: "an implementer that hits the subscription limit, whose result event has no terminal reason",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        ...LIMIT_HIT,
+        result: {
+          ...LIMIT_HIT.result,
+          num_turns: 4,
+          model_usage_since_last_result: {
+            "claude-stub-5": usageOf(300, 40, 9_000, 1_000, 0.125),
+          },
+        },
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "rate-limited",
+          limit: FIVE_HOUR_LIMIT,
+          commits: 0,
+          session: LEDGER_SESSION,
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: { input: 300, output: 40, cacheRead: 9_000, cacheWrite: 1_000 },
+        costUsd: 0.125,
+        turns: 4,
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
+      },
+    ],
+  },
+  {
+    // A real limit hit's result event has an empty modelUsage, and the
+    // session goes on in its limit retry.
+    name: "a result retry after a call whose result event gave an empty running total for the session",
+    script: [
+      {
+        promptContains: LEDGER_STORY,
+        sessionId: LEDGER_SESSION,
+        stream: [{ text: "I'm done." }],
+        result: {
+          modelUsage: {
+            "claude-stub-5": usageOf(2_000, 6_000, 150_000, 20_000, 0.75),
+          },
+          model_usage_since_last_result: {
+            "claude-stub-5": usageOf(2_000, 6_000, 150_000, 20_000, 0.75),
+          },
+        },
+      },
+      {
+        promptContains: RETRY_TEXT,
+        stream: [{ text: "Still no block." }],
+        result: { modelUsage: {} },
+        resultWithout: ["model_usage_since_last_result"],
+      },
+      {
+        promptContains: RETRY_TEXT,
+        matchesBefore: 1,
+        stream: [{ text: tagged(done) }],
+        result: {
+          modelUsage: {
+            "claude-stub-5": usageOf(2_100, 6_400, 180_000, 20_500, 0.875),
+          },
+        },
+        resultWithout: ["model_usage_since_last_result"],
+      },
+    ],
+    calls: [
+      {
+        outcome: {
+          kind: "no-result",
+          problem: { kind: "missing" },
+          commits: 0,
+          session: LEDGER_SESSION,
+        },
+        startedAt: CLOCK_START,
+        durationMs: 250,
+        tokens: {
+          input: 2_000,
+          output: 6_000,
+          cacheRead: 150_000,
+          cacheWrite: 20_000,
+        },
+        costUsd: 0.75,
+        turns: 1,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/1-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
+      },
+      {
+        outcome: {
+          kind: "no-result",
+          problem: { kind: "missing" },
+          commits: 0,
+          session: LEDGER_SESSION,
+        },
+        startedAt: "2026-12-14T10:32:07.500Z",
+        durationMs: 250,
+        tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        costUsd: 0,
+        turns: 1,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/2-implementer.transcript.jsonl",
+        session: LEDGER_SESSION,
+      },
+      {
+        outcome: {
+          kind: "returned",
+          result: {
+            outcome: { kind: "done" },
+            criteria: [criterion],
+            summary: "Each agent call appends a line to ledger.txt.",
+          },
+          commits: 0,
+        },
+        startedAt: "2026-12-14T10:32:08.000Z",
+        durationMs: 250,
+        tokens: { input: 100, output: 400, cacheRead: 30_000, cacheWrite: 500 },
+        costUsd: 0.125,
+        turns: 1,
+        terminalReason: "completed",
+        compactions: 0,
+        transcript: "ledger/3-implementer.transcript.jsonl",
         session: LEDGER_SESSION,
       },
     ],
@@ -611,6 +746,54 @@ describe("SandcastleAgentRunner, after a failed agent call", () => {
         storyBranchChanges: "ledger.txt",
         claudeRuns: 1,
         agentCalls: 1,
+      });
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+describe("SandcastleAgentRunner, after a limit hit", () => {
+  test(
+    "the call's commits reach the story branch on the host before the sandbox closes, and count as its own",
+    async () => {
+      const { runner, repo } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
+          commits: [LEDGER_COMMIT],
+          ...LIMIT_HIT,
+        },
+      ]);
+      const opening = await runner.openSandbox({
+        id: "ledger",
+        branch: STORY_BRANCH,
+      });
+      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+      let call: AgentCallOutcome<ImplementerResult>;
+      let storyBranchChanges: string;
+      try {
+        ({ outcome: call } = await opening.sandbox.runImplementer(
+          implementerInput,
+          SETTINGS,
+        ));
+        storyBranchChanges = await repo.git(
+          "diff",
+          "--name-only",
+          "main",
+          STORY_BRANCH,
+        );
+      } finally {
+        await opening.sandbox.close();
+      }
+
+      expect({ call, storyBranchChanges }).toEqual({
+        call: {
+          kind: "rate-limited",
+          limit: FIVE_HOUR_LIMIT,
+          commits: 1,
+          session: LEDGER_SESSION,
+        },
+        storyBranchChanges: "ledger.txt",
       });
     },
     SANDBOX_TIMEOUT,
@@ -1045,6 +1228,7 @@ async function runCalls(
       calls.push(
         await opening.sandbox.retryImplementer(
           {
+            kind: "result-retry",
             session: outcome.session,
             problem: outcome.problem,
             retriesLeft: count - 1 - retry,

@@ -4,6 +4,7 @@ import type { OrderProblem } from "../../domain/drains/drain-order/types/order-p
 import { drainSummaryOf } from "../../domain/accounting/drain-summary/drain-summary-of.ts";
 import type { Story } from "../../domain/work/story/story.ts";
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
+import type { Clock } from "../contracts/clock/clock.ts";
 import type { ConfigSource } from "../contracts/config-source/config-source.ts";
 import type { DrainSummaryWriter } from "../contracts/drain-summary-writer/drain-summary-writer.ts";
 import type { Git } from "../contracts/git/git.ts";
@@ -20,11 +21,12 @@ import { ledgerSubscriber } from "../ledger-subscriber/ledger-subscriber.ts";
  * Drains a feature (GLOSSARY.md): checks the config and the feature, cuts the
  * feature branch from main or merges main into it, and gives each ready
  * story, in drain order, a story run that lands its work on the feature
- * branch. Each agent call runs with its step's settings from the config. The
- * tracker shows each story in progress, then how its run ended. A ready story
- * is skipped while a story it depends on isn't drained, or once its status
- * isn't ready. Without an agent runner it stops before git, since drain has
- * no sandbox.
+ * branch. Each agent call runs with its step's settings from the config, and
+ * one that reaches the subscription limit waits on the clock until the limit
+ * resets, then resumes its session (ADR 0004). The tracker shows each story
+ * in progress, then how its run ended. A ready story is skipped while a
+ * story it depends on isn't drained, or once its status isn't ready.
+ * Without an agent runner it stops before git, since drain has no sandbox.
  *
  * Once a story has drained in this drain, the feature review (ADR 0004)
  * reviews the whole feature after the last story, and the result keeps what
@@ -56,6 +58,7 @@ export async function drainFeature(
     ledger,
     storyRuns,
     summaries,
+    clock,
   }: {
     readonly config: ConfigSource;
     readonly tracker: Tracker;
@@ -66,6 +69,7 @@ export async function drainFeature(
     readonly ledger: Ledger;
     readonly storyRuns: StoryRunRepository;
     readonly summaries: DrainSummaryWriter;
+    readonly clock: Clock;
   },
   onEvent: (event: DrainFeatureEvent) => void,
 ): Promise<DrainFeatureResult> {
@@ -184,6 +188,7 @@ export async function drainFeature(
       git,
       agentRunner,
       storyRuns,
+      clock,
       onEvent: emit,
     });
   } finally {

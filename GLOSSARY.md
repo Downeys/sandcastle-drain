@@ -123,8 +123,12 @@ The model, effort, turn limit, budget and compaction window that every agent cal
 _Avoid_: agent options, step config
 
 **Early end**:
-An agent call that Claude Code stopped before its agent finished, such as at its step's turn limit or budget. Its story needs a human.
+An agent call that Claude Code stopped before its agent finished, such as at its step's turn limit or budget, but not at the subscription limit. Its story needs a human.
 _Avoid_: timeout, abort
+
+**Subscription limit**:
+How much of a Claude subscription its five-hour and seven-day windows allow. When an agent call reaches it, drain waits for the window to reset, then resumes the call.
+_Avoid_: quota, usage limit, session limit (the agent call outcome's name, `rate-limited`, follows Claude Code's `rate_limit`)
 
 **Session**:
 An agent's conversation with its model, kept in its story's Claude folder, which a later agent call can resume.
@@ -133,6 +137,10 @@ _Avoid_: conversation, thread, chat
 **Result retry**:
 An agent call that resumes the session of an agent call whose structured result was missing or invalid, to ask for the result again.
 _Avoid_: re-run, repair
+
+**Limit retry**:
+An agent call that resumes the session of an agent call the subscription limit stopped, once the limit has reset.
+_Avoid_: resume, rate-limit retry
 
 **Structured result**:
 The JSON an agent ends its agent call with, in a block tagged for its step, such as `<implementer-result>`. drain checks it against the step's schema before it trusts it.

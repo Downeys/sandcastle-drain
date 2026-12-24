@@ -318,6 +318,19 @@ function agentCallOutcomeFile<R, F>(
         session: outcome.session,
       };
     }
+    case "rate-limited":
+      return {
+        kind: outcome.kind,
+        limit:
+          outcome.limit === undefined
+            ? null
+            : {
+                window: outcome.limit.window,
+                resetsAt: outcome.limit.resetsAt,
+              },
+        commits: outcome.commits,
+        session: outcome.session ?? null,
+      };
     default:
       throw new Error(
         `An agent call's outcome of an unknown kind: ${JSON.stringify(outcome satisfies never)}`,

@@ -9,8 +9,10 @@ import { failureFingerprintOf } from "../../domain/checks/failure-fingerprint/fa
 import type { StepSettings } from "../../domain/agents/step-settings/step-settings.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
+import type { Clock } from "../contracts/clock/clock.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
+import { withLimitWaits } from "../with-limit-waits/with-limit-waits.ts";
 import type { FixLoopOutcome } from "./types/fix-loop-outcome.ts";
 
 /**
@@ -22,8 +24,10 @@ import type { FixLoopOutcome } from "./types/fix-loop-outcome.ts";
  *
  * The fixer's first call starts a session, and each later round's resumes
  * the call before it, or starts afresh if that call reported none. Each
- * check run and agent call is reported as it ends, and each round of checks
- * and each fixer call is saved as a step.
+ * fixer call runs through `withLimitWaits`, so a call the subscription limit
+ * stops gets its limit retries, and the next round resumes the last of them.
+ * Each check run and agent call is reported as it ends, and each round of
+ * checks and each fixer call is saved as a step.
  *
  * Gives back the last round's runs once every check passes, or why the
  * story needs a human.
@@ -35,6 +39,7 @@ export async function fixLoop(
     fullChecks,
     settings,
     state,
+    clock,
     onEvent,
   }: {
     /** The story the fixer works on, or the feature in the feature review. */
@@ -44,6 +49,7 @@ export async function fixLoop(
     readonly settings: StepSettings;
     /** Where each step it completes is saved. */
     readonly state: Pick<StoryRunState, "completed">;
+    readonly clock: Clock;
     readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<FixLoopOutcome> {
@@ -94,17 +100,15 @@ export async function fixLoop(
       settings,
       run: { number: fixerRound, of: FIXER_RUNS },
     });
-    const call =
-      session === undefined
-        ? await sandbox.runFixer({ ...work, fullChecks, failing }, settings)
-        : await sandbox.resumeFixer({ session, failing }, settings);
-    onEvent({
-      kind: "agent-call-ended",
-      story: heading,
-      step: "fixer",
-      settings,
-      call,
-    });
+    const resumed = session;
+    const call = await withLimitWaits(
+      async () =>
+        resumed === undefined
+          ? sandbox.runFixer({ ...work, fullChecks, failing }, settings)
+          : sandbox.resumeFixer({ session: resumed, failing }, settings),
+      async (retry) => sandbox.retryFixer(retry, settings),
+      { story: heading, step: "fixer", settings, clock, onEvent },
+    );
     onEvent({
       kind: "step-ended",
       story: heading,

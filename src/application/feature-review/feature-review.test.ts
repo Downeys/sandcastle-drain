@@ -13,15 +13,18 @@ import { DEFECT } from "../fixtures/defect.ts";
 import { failing } from "../fixtures/failing.ts";
 import { feature } from "../fixtures/feature.ts";
 import { finding } from "../fixtures/finding.ts";
+import { FIVE_HOUR_LIMIT } from "../fixtures/five-hour-limit.ts";
 import { fixedIt } from "../fixtures/fixed-it.ts";
 import { found } from "../fixtures/found.ts";
 import { landEarlier } from "../fixtures/land-earlier.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
+import { morningClock } from "../fixtures/morning-clock.ts";
 import { PASSED_RUN } from "../fixtures/passed-run.ts";
 import { polished } from "../fixtures/polished.ts";
 import { polisherNoResult } from "../fixtures/polisher-no-result.ts";
 import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
 import { quietRound } from "../fixtures/quiet-round.ts";
+import { rateLimited } from "../fixtures/rate-limited.ts";
 import { TESTS } from "../fixtures/tests.ts";
 import { FEATURE_REVIEW_SANDBOX } from "./constants/feature-review-sandbox.ts";
 import { featureReview } from "./feature-review.ts";
@@ -73,6 +76,38 @@ test("reviews the feature on feature-review/<slug>, cut from the feature branch,
     deferred: [],
     declined: [],
   });
+});
+
+test("waits out the subscription limit for a lens that hits it, as a step of no story, then resumes its session with a limit retry", async () => {
+  const session = "lens-session-feature-review-security";
+
+  const { result, runner, events } = await reviewingFeature({
+    kind: "opens",
+    lenses: { security: [rateLimited(0, session), found()] },
+  });
+
+  expect(
+    runner.calls.flatMap((call) =>
+      call.kind === "lens-retried" ? [[call.lens, call.retry]] : [],
+    ),
+  ).toEqual([["security", { kind: "limit-retry", session }]]);
+  expect(
+    events.filter(
+      ({ kind }) =>
+        kind === "limit-wait-started" || kind === "limit-retry-started",
+    ),
+  ).toEqual([
+    {
+      kind: "limit-wait-started",
+      story: null,
+      step: "security",
+      limit: FIVE_HOUR_LIMIT,
+      until: "2026-12-14T15:00:10.000Z",
+      waitMs: 16_210_000,
+    },
+    { kind: "limit-retry-started", story: null, step: "security" },
+  ]);
+  expect(result).toMatchObject({ outcome: { kind: "nothing-to-land" } });
 });
 
 test("tells its lenses the feature, its changes since main, and the full check runs it's given", async () => {
@@ -551,6 +586,7 @@ async function reviewingFeature(
     config,
     git,
     agentRunner: runner,
+    clock: morningClock(),
     onEvent: (event) => events.push(event),
   });
   return { result, runner, events, landed };

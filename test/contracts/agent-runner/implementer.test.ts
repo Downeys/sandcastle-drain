@@ -15,16 +15,21 @@ import { flagValue } from "../../utils/flag-value.ts";
 import { anyText } from "./constants/any-text.ts";
 import { criterion } from "./constants/criterion.ts";
 import { done } from "./constants/done.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { implementerInput } from "./constants/implementer-input.ts";
 import { LEDGER_COMMIT } from "./constants/ledger-commit.ts";
 import { LEDGER_SESSION } from "./constants/ledger-session.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
+import { LIMIT_RETRY_TEXT } from "./constants/limit-retry-text.ts";
 import { RETRY_TEXT } from "./constants/retry-text.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
+import { SESSION_LIMIT } from "./constants/session-limit.ts";
 import { SETTINGS } from "./constants/settings.ts";
 import { STEP_1 } from "./constants/step-1.ts";
 import { STORY_BRANCH } from "./constants/story-branch.ts";
 import { TURN_LIMIT } from "./constants/turn-limit.ts";
+import { implementAndLimitRetry } from "./utils/implement-and-limit-retry.ts";
 import { implementAndRetry } from "./utils/implement-and-retry.ts";
 import { implementOnce } from "./utils/implement-once.ts";
 import { isAgentCall } from "./utils/is-agent-call.ts";
@@ -50,6 +55,8 @@ type Scenario = {
     readonly isError?: boolean;
     /** Its `result` event's fields, over the stub's defaults. */
     readonly result?: ResultFields;
+    /** The fields its `result` event leaves out. */
+    readonly resultWithout?: readonly (keyof ResultFields)[];
   };
   /**
    * Whether the story branch on the host has a change, once the sandbox
@@ -94,6 +101,12 @@ type Implementation = {
    * result, and its result retry does what the scenario says.
    */
   readonly arrangeRetry: (scenario: RetryScenario) => Promise<AgentRunner>;
+  /**
+   * An agent runner on which the ledger story's implementer commits, then
+   * hits the subscription limit, and its limit retry does what the scenario
+   * says.
+   */
+  readonly arrangeLimitRetry: (scenario: RetryScenario) => Promise<AgentRunner>;
 };
 
 const implementations: readonly Implementation[] = [
@@ -108,6 +121,19 @@ const implementations: readonly Implementation[] = [
           implementer: {
             kind: "no-result",
             problem: { kind: "missing" },
+            commits: 1,
+            session: LEDGER_SESSION,
+          },
+          retries: [outcome],
+        },
+      }),
+    arrangeLimitRetry: async ({ outcome }) =>
+      new FakeAgentRunner({
+        ledger: {
+          kind: "opens",
+          implementer: {
+            kind: "rate-limited",
+            limit: FIVE_HOUR_LIMIT,
             commits: 1,
             session: LEDGER_SESSION,
           },
@@ -135,6 +161,9 @@ const implementations: readonly Implementation[] = [
                 },
               }
             : {}),
+          ...(implementer.resultWithout === undefined
+            ? {}
+            : { resultWithout: implementer.resultWithout }),
           ...(implementer.exitCode === undefined
             ? {}
             : { exitCode: implementer.exitCode }),
@@ -164,15 +193,32 @@ const implementations: readonly Implementation[] = [
       ]);
       return runner;
     },
+    arrangeLimitRetry: async ({ retry }) => {
+      const { runner } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
+          commits: [STEP_1],
+          ...LIMIT_HIT,
+        },
+        {
+          promptContains: LIMIT_RETRY_TEXT,
+          commits: Array.from({ length: retry.commits }, (_, index) => ({
+            message: `feat(ledger): after the limit ${index + 1}`,
+            files: { [`after-${index + 1}.txt`]: `after ${index + 1}\n` },
+          })),
+          stream: [{ text: retry.reply }],
+          ...(retry.exitCode === undefined ? {} : { exitCode: retry.exitCode }),
+        },
+      ]);
+      return runner;
+    },
   },
 ];
 
 /** Claude Code's text when compaction keeps refilling the context. */
 const THRASHING =
   "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.";
-
-/** Claude Code's text in place of a reply, once the subscription limit is reached. */
-const SESSION_LIMIT = "You've hit your session limit · resets 4:30am (UTC)";
 
 const scenarios: readonly Scenario[] = [
   {
@@ -394,20 +440,35 @@ const scenarios: readonly Scenario[] = [
     },
   },
   {
-    // Story 17 waits for the reset. Until then it fails, as the stub's
-    // `terminal_reason` stays `completed`.
+    // The reset comes from the rate_limit_event, not the error's text.
     name: "hits the subscription limit",
+    implementer: { reply: SESSION_LIMIT, ...LIMIT_HIT, commits: 0 },
+    outcome: {
+      kind: "rate-limited",
+      limit: FIVE_HOUR_LIMIT,
+      commits: 0,
+      session: LEDGER_SESSION,
+    },
+  },
+  {
+    name: "commits, then hits the subscription limit",
+    implementer: { reply: SESSION_LIMIT, ...LIMIT_HIT, commits: 1 },
+    outcome: {
+      kind: "rate-limited",
+      limit: FIVE_HOUR_LIMIT,
+      commits: 1,
+      session: LEDGER_SESSION,
+    },
+  },
+  {
+    name: "hits the subscription limit, its stream with no rate_limit_event",
     implementer: {
       reply: SESSION_LIMIT,
+      ...LIMIT_HIT,
       stream: [{ rateLimitError: SESSION_LIMIT }],
       commits: 0,
-      result: { is_error: true, result: SESSION_LIMIT },
     },
-    outcome: {
-      kind: "failed",
-      reason: `claude-code exited with code 1: ${SESSION_LIMIT}`,
-    },
-    expected: { kind: "failed", reason: textContaining(SESSION_LIMIT) },
+    outcome: { kind: "rate-limited", commits: 0, session: LEDGER_SESSION },
   },
   {
     name: "leaves the host out of step",
@@ -464,64 +525,118 @@ const retryScenarios: readonly RetryScenario[] = [
   },
 ];
 
-describe.each(implementations)("$name", ({ arrange, arrangeRetry }) => {
-  test.each(scenarios)(
-    "an implementer that $name",
-    async (scenario) => {
-      const runner = await arrange(scenario);
+describe.each(implementations)(
+  "$name",
+  ({ arrange, arrangeRetry, arrangeLimitRetry }) => {
+    test.each(scenarios)(
+      "an implementer that $name",
+      async (scenario) => {
+        const runner = await arrange(scenario);
 
-      const call = await implementOnce(runner, implementerInput);
+        const call = await implementOnce(runner, implementerInput);
 
-      expect(call).toEqual(scenario.expected ?? scenario.outcome);
-    },
-    SANDBOX_TIMEOUT,
-  );
+        expect(call).toEqual(scenario.expected ?? scenario.outcome);
+      },
+      SANDBOX_TIMEOUT,
+    );
 
-  test.each(retryScenarios)(
-    "a result retry that $name, in the session it resumes",
-    async (scenario) => {
-      const runner = await arrangeRetry(scenario);
+    test.each(retryScenarios)(
+      "a result retry that $name, in the session it resumes",
+      async (scenario) => {
+        const runner = await arrangeRetry(scenario);
 
-      const { retry, retrySession } = await implementAndRetry(runner, 1);
+        const { retry, retrySession } = await implementAndRetry(runner, 1);
 
-      expect({ retry, retrySession }).toEqual({
-        retry: scenario.expected ?? scenario.outcome,
-        retrySession: LEDGER_SESSION,
-      });
-    },
-    SANDBOX_TIMEOUT,
-  );
+        expect({ retry, retrySession }).toEqual({
+          retry: scenario.expected ?? scenario.outcome,
+          retrySession: LEDGER_SESSION,
+        });
+      },
+      SANDBOX_TIMEOUT,
+    );
 
+    // Its result is read as the implementer's, whatever it was told.
+    test.each(retryScenarios.slice(0, 2))(
+      "a limit retry that $name, in the session it resumes",
+      async (scenario) => {
+        const runner = await arrangeLimitRetry(scenario);
+
+        const { retry, retrySession } = await implementAndLimitRetry(runner);
+
+        expect({ retry, retrySession }).toEqual({
+          retry: scenario.expected ?? scenario.outcome,
+          retrySession: LEDGER_SESSION,
+        });
+      },
+      SANDBOX_TIMEOUT,
+    );
+
+    test(
+      "numbers the sandbox's check runs and agent calls in one sequence, for their logs and transcripts",
+      async () => {
+        const [isDone] = scenarios;
+        if (isDone === undefined) throw new Error("No scenario to arrange.");
+        const runner = await arrange(isDone);
+        const opening = await runner.openSandbox({
+          id: "ledger",
+          branch: STORY_BRANCH,
+        });
+        if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+        const tests = { name: "tests", command: "true" };
+        let named: readonly string[];
+        try {
+          const setup = await opening.sandbox.checks.runSetup("true");
+          const call = await opening.sandbox.runImplementer(
+            implementerInput,
+            SETTINGS,
+          );
+          const check = await opening.sandbox.checks.runCheck(tests, "full");
+          named = [setup.log, call.transcript, check.log];
+        } finally {
+          await opening.sandbox.close();
+        }
+
+        expect(named).toEqual([
+          "ledger/setup.log",
+          "ledger/1-implementer.transcript.jsonl",
+          "ledger/2-full-tests.log",
+        ]);
+      },
+      SANDBOX_TIMEOUT,
+    );
+  },
+);
+
+describe("SandcastleAgentRunner, on a limit retry", () => {
   test(
-    "numbers the sandbox's check runs and agent calls in one sequence, for their logs and transcripts",
+    "resumes the session the limit stopped, says the limit has reset, that its commits are kept and what it left uncommitted was discarded, and asks for its result",
     async () => {
-      const [isDone] = scenarios;
-      if (isDone === undefined) throw new Error("No scenario to arrange.");
-      const runner = await arrange(isDone);
-      const opening = await runner.openSandbox({
-        id: "ledger",
-        branch: STORY_BRANCH,
-      });
-      if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
-      const tests = { name: "tests", command: "true" };
-      let named: readonly string[];
-      try {
-        const setup = await opening.sandbox.checks.runSetup("true");
-        const call = await opening.sandbox.runImplementer(
-          implementerInput,
-          SETTINGS,
-        );
-        const check = await opening.sandbox.checks.runCheck(tests, "full");
-        named = [setup.log, call.transcript, check.log];
-      } finally {
-        await opening.sandbox.close();
-      }
-
-      expect(named).toEqual([
-        "ledger/setup.log",
-        "ledger/1-implementer.transcript.jsonl",
-        "ledger/2-full-tests.log",
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: LEDGER_STORY,
+          sessionId: LEDGER_SESSION,
+          commits: [STEP_1],
+          ...LIMIT_HIT,
+        },
+        { promptContains: LIMIT_RETRY_TEXT, stream: [{ text: tagged(done) }] },
       ]);
+
+      await implementAndLimitRetry(runner);
+
+      const retry = (await stub.invocations())[1];
+      expect({
+        resume: flagValue(retry?.args ?? [], "--resume"),
+        prompt: retry?.prompt,
+      }).toEqual({
+        resume: LEDGER_SESSION,
+        prompt: [
+          "The subscription limit has reset, so you can go on.",
+          "",
+          "Your commits are kept, but anything you left uncommitted was discarded. Check `git status` and `git log`, and redo what's missing.",
+          "",
+          "Carry on where you stopped. When you're done, end your reply with your <implementer-result> block, as you were asked.",
+        ].join("\n"),
+      });
     },
     SANDBOX_TIMEOUT,
   );

@@ -33,15 +33,18 @@ if [ -f "$drain_patch" ]; then base64 < "$drain_patch" && rm -f "$drain_patch"; 
  * the call by the runner's clock, which it reads right before and right
  * after the call, and gives back what the call's stream showed.
  *
- * A call that sandcastle says failed ended early when its `result` event's
- * `terminal_reason` says so (ADR 0004). An exit 1 after `completed`, a call
- * with no `result` event and a call that went silent stay failed.
+ * A call that sandcastle says failed hit the subscription limit when its
+ * agent's turn ended with Claude Code's `rate_limit` error, or else ended
+ * early when its `result` event's `terminal_reason` says so (ADR 0004). An
+ * exit 1 after `completed`, a call with no `result` event and a call that
+ * went silent stay failed.
  *
  * 1. The call's stream goes in the story run's logs as its transcript,
  *    `<n>-<step>.transcript.jsonl`, and what the agent left uncommitted as
  *    `<n>-<step>.uncommitted.patch`.
  * 2. sandcastle brings commits back only after a call succeeds, so after a
- *    call that fails or ends early, a run that does nothing brings them back.
+ *    call that fails, ends early or hits the limit, a run that does nothing
+ *    brings them back. A limit hit's commits are those that run brought.
  * 3. The tree of the story branch on the host must match the tree at `HEAD`
  *    in the sandbox. sandcastle's sync can fail without an error.
  * 4. If the host is out of step, the sandbox's commits since it opened go in
@@ -88,13 +91,19 @@ async function afterCall(
   // Right away, before a later run can overwrite the patch.
   const leftovers = await collectLeftovers(open, `${call}.uncommitted.patch`);
   const left = leftovers === undefined ? {} : { leftovers };
-  if (outcome.kind === "failed" || outcome.kind === "ended-early") {
-    const failure = await bringBack(open);
+  if (
+    outcome.kind === "failed" ||
+    outcome.kind === "ended-early" ||
+    outcome.kind === "rate-limited"
+  ) {
+    const brought = await bringBack(open);
     // Files changed after the failed call's own clean-up, such as by a
     // process it left running, are saved apart.
     await collectLeftovers(open, `${call}.bring-back.uncommitted.patch`);
-    if (failure !== undefined) {
-      outcome = { kind: "out-of-step", reason: failure };
+    if (brought.kind === "failed") {
+      outcome = { kind: "out-of-step", reason: brought.reason };
+    } else if (outcome.kind === "rate-limited") {
+      outcome = { ...outcome, commits: brought.commits };
     }
   }
   if (outcome.kind !== "out-of-step") {
@@ -108,21 +117,32 @@ async function afterCall(
 
 /**
  * Brings a failed call's commits back with a run that does nothing, and
- * returns why the host is out of step if that run fails.
+ * returns how many it brought, or why the host is out of step if that run
+ * fails.
  */
-async function bringBack(open: OpenSandbox): Promise<string | undefined> {
+async function bringBack(
+  open: OpenSandbox,
+): Promise<
+  | { readonly kind: "brought"; readonly commits: number }
+  | { readonly kind: "failed"; readonly reason: string }
+> {
   try {
-    await open.sandbox.run({
+    const run = await open.sandbox.run({
       agent: withCleanTree(BRING_BACK_AGENT),
       prompt: "",
       name: "bring-back",
     });
-    return undefined;
+    return { kind: "brought", commits: run.commits.length };
   } catch (error) {
-    if (isTagged(error, SYNC_ERRORS)) return syncFailure(error);
+    if (isTagged(error, SYNC_ERRORS)) {
+      return { kind: "failed", reason: syncFailure(error) };
+    }
     // Its clean-up failed, so sandcastle didn't sync.
     if (isTagged(error, ["AgentError"])) {
-      return `the run that brings commits back failed: ${oneLine(error.message)}`;
+      return {
+        kind: "failed",
+        reason: `the run that brings commits back failed: ${oneLine(error.message)}`,
+      };
     }
     throw error;
   }

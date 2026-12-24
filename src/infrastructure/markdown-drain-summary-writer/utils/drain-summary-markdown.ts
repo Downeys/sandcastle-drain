@@ -347,6 +347,8 @@ function outcomeText(
       return "ended early";
     case "no-result":
       return "no valid result";
+    case "rate-limited":
+      return "hit the subscription limit";
     case "out-of-step":
       return "out of step";
     default:

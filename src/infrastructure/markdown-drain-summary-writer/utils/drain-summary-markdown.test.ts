@@ -574,6 +574,32 @@ test("links a transcript whose path holds a space, or angle brackets, as it is",
   );
 });
 
+test("links the transcript of an agent call that hit the subscription limit, saying so", () => {
+  const markdown = drainSummaryMarkdown(
+    summaryWith({
+      stories: [
+        ran("ledger", "Record every agent call", {
+          steps: [
+            agentCalls(
+              "implementer",
+              [
+                ["ledger/1-implementer.transcript.jsonl", "rate-limited"],
+                ["ledger/2-implementer.transcript.jsonl", "returned"],
+              ],
+              { agentCalls: 2 },
+            ),
+          ],
+          total: totals({ agentCalls: 2 }),
+        }),
+      ],
+    }),
+  );
+
+  expect(markdown).toContain(
+    "Transcripts: [1-implementer (hit the subscription limit)](<ledger/1-implementer.transcript.jsonl>), [2-implementer](<ledger/2-implementer.transcript.jsonl>)\n",
+  );
+});
+
 /**
  * The lines of a section, from the line after its `## <heading>` and the
  * blank one after that, to the one before the next section's blank line.

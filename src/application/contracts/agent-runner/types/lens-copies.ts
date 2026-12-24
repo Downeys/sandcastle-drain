@@ -3,6 +3,7 @@ import type { Lens } from "../../../../domain/agents/lens/lens.ts";
 import type { LensResult } from "../../../../domain/agents/lens-result/lens-result.ts";
 import type { StepSettings } from "../../../../domain/agents/step-settings/step-settings.ts";
 import type { LensInput } from "./lens-input.ts";
+import type { LimitRetry } from "./limit-retry.ts";
 import type { ResultRetry } from "./result-retry.ts";
 
 /**
@@ -32,14 +33,15 @@ export type LensCopies = {
     settings: StepSettings,
   ) => Promise<AgentCall<LensResult>>;
   /**
-   * A result retry (GLOSSARY.md) of a lens's agent call, in the lens's copy,
-   * as the implementer's is. `input` is what the lens was told, against
-   * which its result is read again.
+   * A result retry or a limit retry (GLOSSARY.md) of a lens's agent call, in
+   * the lens's copy, as the implementer's are. `input` is what the lens was
+   * told, against which its result is read again. A lens's limit retry isn't
+   * told of commits, since nothing it does in its copy is kept.
    */
   readonly retryLens: (
     lens: Lens,
     input: LensInput,
-    retry: ResultRetry,
+    retry: ResultRetry | LimitRetry,
     settings: StepSettings,
   ) => Promise<AgentCall<LensResult>>;
   /**

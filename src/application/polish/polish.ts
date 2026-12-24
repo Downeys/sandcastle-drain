@@ -7,6 +7,7 @@ import type { Disposition } from "../../domain/review/disposition/disposition.ts
 import type { Finding } from "../../domain/review/finding/finding.ts";
 import type { StoryOrFeature } from "../contracts/agent-runner/types/story-or-feature.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
+import type { Clock } from "../contracts/clock/clock.ts";
 import type { StoryRunState } from "../story-run-state/story-run-state.ts";
 import { headingOf } from "../utils/heading-of.ts";
 import { withResultRetries } from "../with-result-retries/with-result-retries.ts";
@@ -15,7 +16,8 @@ import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts"
 /**
  * The polisher's step (GLOSSARY.md, ADR 0004, ADR 0005): a fresh session
  * that resolves the findings a review round sent to it, within the story's
- * changes, or the feature's in the feature review, with its result retries.
+ * changes, or the feature's in the feature review, with its result retries
+ * and limit retries.
  * Its step is saved whatever it came to, with the findings it declined, so
  * they outlive a story that needs a human.
  *
@@ -32,6 +34,7 @@ export async function polish(
     changes,
     config,
     state,
+    clock,
     onEvent,
   }: {
     /** The story the polisher works on, or the feature in the feature review. */
@@ -51,6 +54,7 @@ export async function polish(
     readonly config: Config;
     /** Where each step it completes is saved. */
     readonly state: Pick<StoryRunState, "completed">;
+    readonly clock: Clock;
     readonly onEvent: (event: DrainEvent) => void;
   },
 ): Promise<
@@ -70,7 +74,7 @@ export async function polish(
   const { outcome, session } = await withResultRetries(
     () => sandbox.runPolisher(input, settings),
     (retry) => sandbox.retryPolisher(findings, retry, settings),
-    { story: heading, step: "polisher", settings, onEvent },
+    { story: heading, step: "polisher", settings, clock, onEvent },
   );
   onEvent({
     kind: "step-ended",

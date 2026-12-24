@@ -9,6 +9,8 @@ import type { Config } from "../../domain/work/config/config.ts";
 import { DEFAULT_STEPS } from "../../domain/work/config/constants/default-steps.ts";
 import type { FakeAgentRunner } from "../contracts/agent-runner/fakes/fake-agent-runner.ts";
 import { fakeStorySandbox } from "../contracts/agent-runner/fakes/fake-story-sandbox.ts";
+import type { Clock } from "../contracts/clock/clock.ts";
+import { FakeClock } from "../contracts/clock/fakes/fake-clock.ts";
 import { callName } from "../fixtures/call-name.ts";
 import { configWith } from "../fixtures/config-with.ts";
 import { finding } from "../fixtures/finding.ts";
@@ -16,8 +18,10 @@ import { found } from "../fixtures/found.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
 import { LEDGER_CHANGES } from "../fixtures/ledger-changes.ts";
 import { LEDGER_SANDBOX } from "../fixtures/ledger-sandbox.ts";
+import { morningClock } from "../fixtures/morning-clock.ts";
 import { PASSED_RUN } from "../fixtures/passed-run.ts";
 import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
+import { rateLimited } from "../fixtures/rate-limited.ts";
 import { storyRunStateInMemory } from "../fixtures/story-run-state-in-memory.ts";
 import { reviewRound } from "./review-round.ts";
 
@@ -246,6 +250,7 @@ test("retries a lens's missing result in its session, in its lens copy, with the
         // What its first call was told, against which its result is read.
         input: told[0],
         retry: {
+          kind: "result-retry",
           session: "lens-session-ledger-security",
           problem: { kind: "missing" },
           retriesLeft: 1,
@@ -263,6 +268,75 @@ test("retries a lens's missing result in its session, in its lens copy, with the
         problem: { kind: "missing" },
       },
     ],
+    outcome: { kind: "reviewed" },
+  });
+});
+
+test("waits out the subscription limit for a lens that hits it on its own, while the other lenses go on, then settles the round after its limit retry, and removes the lens copies once", async () => {
+  const waitStarted = Promise.withResolvers<void>();
+  const othersEnded = Promise.withResolvers<void>();
+  let others = 0;
+  const clock = new FakeClock({
+    start: "2026-12-14T10:30:00.000Z",
+    whileWaiting: async () => othersEnded.promise,
+  });
+
+  const { review, runner, events } = await reviewing(
+    {
+      lenses: {
+        completeness: [{ call: found(), until: waitStarted.promise }],
+        conventions: [{ call: found(), until: waitStarted.promise }],
+        security: [rateLimited(0, "lens-session-ledger-security"), found()],
+      },
+    },
+    {
+      clock,
+      // The other lenses end only once the security lens waits, and its wait
+      // ends only once they have.
+      onEvent: (event) => {
+        if (event.kind === "limit-wait-started") waitStarted.resolve();
+        if (event.kind === "agent-call-ended" && event.step !== "security") {
+          others += 1;
+          if (others === 2) othersEnded.resolve();
+        }
+      },
+    },
+  );
+  const result = await review;
+
+  expect(clock.waits).toEqual([new Date("2026-12-14T15:00:10.000Z")]);
+  expect(
+    events.flatMap((event) =>
+      event.kind === "agent-call-ended" ||
+      event.kind === "limit-wait-started" ||
+      event.kind === "limit-retry-started"
+        ? [`${event.kind} ${event.step}`]
+        : [],
+    ),
+  ).toEqual([
+    "agent-call-ended security",
+    "limit-wait-started security",
+    "agent-call-ended completeness",
+    "agent-call-ended conventions",
+    "limit-retry-started security",
+    "agent-call-ended security",
+  ]);
+  expect({
+    retried: runner.calls.flatMap((call) =>
+      call.kind === "lens-retried" ? [[call.lens, call.retry]] : [],
+    ),
+    removed: runner.calls.filter(({ kind }) => kind === "lens-copies-removed"),
+    last: runner.calls.map(callName).at(-1),
+    outcome: result,
+  }).toEqual({
+    retried: [
+      [
+        "security",
+        { kind: "limit-retry", session: "lens-session-ledger-security" },
+      ],
+    ],
+    removed: [{ kind: "lens-copies-removed", story: "ledger" }],
+    last: "lens-copies-removed",
     outcome: { kind: "reviewed" },
   });
 });
@@ -397,10 +471,10 @@ function lensNoResult(): AgentCallOutcome<LensResult> {
  * Starts the ledger story's review round 1 in its sandbox, which replays
  * this script: its lenses, every one but UI/UX unless the test names others,
  * review the ledger's changes, under the fake config's defaults unless the
- * test gives its own, with `tests` passed as the latest full check run. Each
- * event goes to `onEvent` too, if the test gives one, with the sandbox's
- * calls so far. Gives back the round as it runs, the sandbox's runner, its
- * events, and its state.
+ * test gives its own, with `tests` passed as the latest full check run, on a
+ * fake clock unless the test gives its own. Each event goes to `onEvent`
+ * too, if the test gives one, with the sandbox's calls so far. Gives back
+ * the round as it runs, the sandbox's runner, its events, and its state.
  */
 async function reviewing(
   script: Parameters<typeof fakeStorySandbox>[0],
@@ -410,6 +484,7 @@ async function reviewing(
       notApplicable: [{ lens: "ui-ux", because: "no-ui-globs" }],
     },
     config = configWith({}),
+    clock = morningClock(),
     onEvent,
   }: {
     readonly lenses?: {
@@ -417,6 +492,7 @@ async function reviewing(
       readonly notApplicable: readonly NotApplicableLens[];
     };
     readonly config?: Config;
+    readonly clock?: Clock;
     readonly onEvent?: (
       event: DrainEvent,
       calls: FakeAgentRunner["calls"],
@@ -437,6 +513,7 @@ async function reviewing(
     latest: [PASSED_RUN],
     config,
     state,
+    clock,
     onEvent: (event) => {
       events.push(event);
       onEvent?.(event, runner.calls);

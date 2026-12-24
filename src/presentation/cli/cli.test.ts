@@ -15,6 +15,11 @@ type StoryRunOutcome = Extract<
   DrainFeatureEvent,
   { kind: "story-run-ended" }
 >["outcome"];
+type StoryHeadingOrNull = Extract<
+  DrainFeatureEvent,
+  { kind: "step-started" }
+>["story"];
+type AgentStepOf = Extract<DrainFeatureEvent, { kind: "step-started" }>["step"];
 
 const LEDGER = { id: "ledger", title: "Record every agent call" };
 /** The implementer's step settings when the config sets none. */
@@ -179,6 +184,77 @@ test("says when a step's agent call ended early, and why", async () => {
   ]);
 
   expect(stdout[0]).toBe("ledger: implementer ended early (max_turns)");
+});
+
+test("says when a step's agent call hit the subscription limit, the window that ran out, until when drain waits, in UTC, and for how long, then when its session resumes", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "limit-wait-started",
+      story: LEDGER,
+      step: "implementer",
+      limit: { window: "five-hour", resetsAt: "2026-12-21T14:30:00.000Z" },
+      until: "2026-12-21T14:30:10.000Z",
+      waitMs: 7_990_000,
+    },
+    { kind: "limit-retry-started", story: LEDGER, step: "implementer" },
+  ]);
+
+  expect(stdout.slice(0, 2)).toEqual([
+    "ledger: implementer hit the subscription limit (five-hour window), waiting until 2026-12-21 14:30 UTC (2 h 13 min)",
+    "ledger: the subscription limit has reset, so the implementer resumes its session",
+  ]);
+});
+
+test.each<[string, StoryHeadingOrNull, AgentStepOf, string, number, string[]]>([
+  [
+    "a lens's agent call hit the subscription limit, for more than a day, until a time it rounds down to the minute",
+    LEDGER,
+    "security",
+    "2026-12-23T09:59:59.999Z",
+    187_800_000,
+    [
+      "ledger: security lens hit the subscription limit (seven-day window), waiting until 2026-12-23 09:59 UTC (52 h 10 min)",
+      "ledger: the subscription limit has reset, so the security lens resumes its session",
+    ],
+  ],
+  [
+    "the feature review's agent call hit the subscription limit, whose reset has already passed",
+    null,
+    "polisher",
+    "2026-12-21T14:30:10.000Z",
+    0,
+    [
+      "feature review: polisher hit the subscription limit (seven-day window), waiting until 2026-12-21 14:30 UTC (0.0 s)",
+      "feature review: the subscription limit has reset, so the polisher resumes its session",
+    ],
+  ],
+])("says when %s", async (_, story, step, until, waitMs, said) => {
+  const stdout = await stdoutOf([
+    {
+      kind: "limit-wait-started",
+      story,
+      step,
+      limit: { window: "seven-day", resetsAt: until },
+      until,
+      waitMs,
+    },
+    { kind: "limit-retry-started", story, step },
+  ]);
+
+  expect(stdout.slice(0, 2)).toEqual(said);
+});
+
+test("says when a step's agent call hit the subscription limit", async () => {
+  const stdout = await stdoutOf([
+    {
+      kind: "step-ended",
+      story: LEDGER,
+      step: "implementer",
+      call: { kind: "rate-limited", commits: 1, session: "session-ledger" },
+    },
+  ]);
+
+  expect(stdout[0]).toBe("ledger: implementer hit the subscription limit");
 });
 
 /** An implementer's agent call that took 4.25 s, as its event gives it. */

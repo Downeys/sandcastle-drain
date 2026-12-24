@@ -15,19 +15,24 @@ import type { Lens } from "../../../src/domain/agents/lens/lens.ts";
 import type { EarlierFinding } from "../../../src/domain/review/earlier-finding/earlier-finding.ts";
 import { AGENT_CALL_MARKER } from "../../../src/infrastructure/sandcastle-agent-runner/constants/agent-call-marker.ts";
 import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
+import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
 import type { ScratchRepo } from "../../types/scratch-repo.ts";
 import { flagValue } from "../../utils/flag-value.ts";
 import { tempFolder } from "../../utils/temp-folder.ts";
 import { anyText } from "./constants/any-text.ts";
 import { COVERING } from "./constants/covering.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { injection } from "./constants/injection.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
 import { lensInput } from "./constants/lens-input.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
+import { LIMIT_RETRY_TEXT } from "./constants/limit-retry-text.ts";
 import { NOTHING_FOUND } from "./constants/nothing-found.ts";
 import { polisherInput } from "./constants/polisher-input.ts";
 import { POLISHER_TEXT } from "./constants/polisher-text.ts";
 import { RETRY_TEXT } from "./constants/retry-text.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
+import { SESSION_LIMIT } from "./constants/session-limit.ts";
 import { SETTINGS } from "./constants/settings.ts";
 import { STORY_BRANCH } from "./constants/story-branch.ts";
 import { TURN_LIMIT } from "./constants/turn-limit.ts";
@@ -49,9 +54,13 @@ type LensScenario = {
   readonly replies: readonly {
     /** The text its reply ends with. */
     readonly reply: string;
+    /** Its stream's events, in place of the reply alone. */
+    readonly stream?: readonly StreamStep[];
     readonly exitCode?: number;
     /** Its `result` event's fields, over the stub's defaults. */
     readonly result?: ResultFields;
+    /** The fields its `result` event leaves out. */
+    readonly resultWithout?: readonly (keyof ResultFields)[];
   }[];
   /** What a runner that runs no lens gives for each call. */
   readonly outcomes: readonly AgentCallOutcome<LensResult>[];
@@ -87,14 +96,17 @@ const implementations: readonly Implementation[] = [
     arrangeLens: async ({ replies }) =>
       (
         await sandcastleRunner(
-          replies.map(({ reply, exitCode, result }, index) => ({
-            ...(index === 0
-              ? { promptContains: SECURITY_TEXT, sessionId: LENS_SESSION }
-              : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
-            stream: [{ text: reply }],
-            ...(exitCode === undefined ? {} : { exitCode }),
-            ...(result === undefined ? {} : { result }),
-          })),
+          replies.map(
+            ({ reply, stream, exitCode, result, resultWithout }, index) => ({
+              ...(index === 0
+                ? { promptContains: SECURITY_TEXT, sessionId: LENS_SESSION }
+                : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
+              stream: stream ?? [{ text: reply }],
+              ...(exitCode === undefined ? {} : { exitCode }),
+              ...(result === undefined ? {} : { result }),
+              ...(resultWithout === undefined ? {} : { resultWithout }),
+            }),
+          ),
         )
       ).runner,
   },
@@ -297,6 +309,18 @@ const lensScenarios: readonly LensScenario[] = [
     name: "reaches its turn limit",
     replies: [{ reply: "Still reviewing.", result: TURN_LIMIT }],
     outcomes: [{ kind: "ended-early", terminalReason: "max_turns" }],
+  },
+  {
+    name: "hits the subscription limit",
+    replies: [{ reply: SESSION_LIMIT, ...LIMIT_HIT }],
+    outcomes: [
+      {
+        kind: "rate-limited",
+        limit: FIVE_HOUR_LIMIT,
+        commits: 0,
+        session: LENS_SESSION,
+      },
+    ],
   },
   {
     name: "numbers its findings on from those it returned in earlier rounds",
@@ -533,6 +557,53 @@ describe.each(implementations)("$name", ({ arrangeLens }) => {
       }
 
       await expect(running).rejects.toThrow(/conventions/u);
+    },
+    SANDBOX_TIMEOUT,
+  );
+});
+
+describe("SandcastleAgentRunner, on a lens's limit retry", () => {
+  test(
+    "resumes the session the limit stopped in the lens's copy, with the editing tools still disallowed, says the limit has reset, and says nothing of commits",
+    async () => {
+      const { runner, stub, sandboxProvider } = await sandcastleRunner([
+        {
+          promptContains: SECURITY_TEXT,
+          sessionId: LENS_SESSION,
+          ...LIMIT_HIT,
+        },
+        {
+          promptContains: LIMIT_RETRY_TEXT,
+          stream: [{ text: taggedLens(NOTHING_FOUND) }],
+        },
+      ]);
+
+      const [, retry] = await review(runner, 2);
+
+      const [, invocation] = await stub.invocations();
+      expect({
+        retry: retry?.outcome.kind,
+        cwd: invocation?.cwd,
+        resume: flagValue(invocation?.args ?? [], "--resume"),
+        disallowed: flagValue(invocation?.args ?? [], "--disallowedTools"),
+        prompt: invocation?.prompt,
+      }).toEqual({
+        retry: "returned",
+        cwd: path.join(
+          sandboxProvider.root,
+          "s",
+          "ledger",
+          "lenses",
+          "security",
+        ),
+        resume: LENS_SESSION,
+        disallowed: "Edit,Write,NotebookEdit",
+        prompt: [
+          "The subscription limit has reset, so you can go on.",
+          "",
+          "Carry on where you stopped. When you're done, end your reply with your <lens-result> block, as you were asked.",
+        ].join("\n"),
+      });
     },
     SANDBOX_TIMEOUT,
   );
@@ -829,6 +900,15 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
       saved: "The sandbox made no commits since it opened",
     },
     {
+      name: "writes into the story's clone, then hits the subscription limit",
+      call: {
+        uncommitted: { "../../repo/sneaky.txt": "sneaky\n" },
+        ...LIMIT_HIT,
+      },
+      reason: textContaining("it changed the sandbox's clone: sneaky.txt"),
+      saved: "The sandbox made no commits since it opened",
+    },
+    {
       name: "moves the story branch",
       call: {
         commits: [PROBE_COMMIT],
@@ -846,8 +926,8 @@ describe("SandcastleAgentRunner, in a lens copy", () => {
       const { runner } = await sandcastleRunner([
         {
           promptContains: SECURITY_TEXT,
-          ...call,
           stream: [{ text: taggedLens(NOTHING_FOUND) }],
+          ...call,
         },
       ]);
 
@@ -1027,9 +1107,10 @@ async function worktreeNames(
 
 /**
  * Opens the ledger story's sandbox, adds a copy for its security lens, runs
- * the lens and each of its result retries, up to `calls` agent calls in all,
- * for as long as each gives no result, each told `told`, then removes the
- * copy and closes the sandbox.
+ * the lens and each of its retries, up to `calls` agent calls in all, each
+ * told `told`, then removes the copy and closes the sandbox. A call that
+ * gives no result gets a result retry, and one that hits the subscription
+ * limit with a session a limit retry.
  */
 async function review(
   runner: AgentRunner,
@@ -1040,19 +1121,19 @@ async function review(
     const made = [await copies.runLens("security", told, SETTINGS)];
     for (let left = calls - 1; left > 0; left -= 1) {
       const last = made.at(-1)?.outcome;
-      if (last?.kind !== "no-result") break;
-      made.push(
-        await copies.retryLens(
-          "security",
-          told,
-          {
-            session: last.session,
-            problem: last.problem,
-            retriesLeft: left - 1,
-          },
-          SETTINGS,
-        ),
-      );
+      const retry =
+        last?.kind === "no-result"
+          ? ({
+              kind: "result-retry",
+              session: last.session,
+              problem: last.problem,
+              retriesLeft: left - 1,
+            } as const)
+          : last?.kind === "rate-limited" && last.session !== undefined
+            ? ({ kind: "limit-retry", session: last.session } as const)
+            : undefined;
+      if (retry === undefined) break;
+      made.push(await copies.retryLens("security", told, retry, SETTINGS));
     }
     return made;
   });

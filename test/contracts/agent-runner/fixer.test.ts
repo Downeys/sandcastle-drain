@@ -9,11 +9,16 @@ import type { AgentCall } from "../../../src/domain/agents/agent-call/agent-call
 import type { StepSettings } from "../../../src/domain/agents/step-settings/step-settings.ts";
 import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
 import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
+import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
 import { flagValue } from "../../utils/flag-value.ts";
 import { anyText } from "./constants/any-text.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { fixerInput } from "./constants/fixer-input.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
+import { LIMIT_RETRY_TEXT } from "./constants/limit-retry-text.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
+import { SESSION_LIMIT } from "./constants/session-limit.ts";
 import { SETTINGS } from "./constants/settings.ts";
 import { STORY_BRANCH } from "./constants/story-branch.ts";
 import { TURN_LIMIT } from "./constants/turn-limit.ts";
@@ -31,11 +36,15 @@ type FixerScenario = {
   readonly fixer: {
     /** The text its reply ends with. */
     readonly reply: string;
+    /** Its stream's events, in place of the reply alone. */
+    readonly stream?: readonly StreamStep[];
     /** How many commits it makes. */
     readonly commits: number;
     readonly exitCode?: number;
     /** Its `result` event's fields, over the stub's defaults. */
     readonly result?: ResultFields;
+    /** The fields its `result` event leaves out. */
+    readonly resultWithout?: readonly (keyof ResultFields)[];
   };
   /** As for an implementer's scenario. */
   readonly hostConflicts?: boolean;
@@ -55,6 +64,11 @@ type Implementation = {
     scenario: FixerScenario,
     resumes?: number,
   ) => Promise<AgentRunner>;
+  /**
+   * An agent runner on which the ledger story's fixer commits, then hits the
+   * subscription limit, and its limit retry fixes the checks with a commit.
+   */
+  readonly arrangeLimitRetry: () => Promise<AgentRunner>;
 };
 
 const implementations: readonly Implementation[] = [
@@ -68,6 +82,22 @@ const implementations: readonly Implementation[] = [
           fixer: [
             outcome,
             ...Array.from({ length: resumes }, () => FIXED_NOTHING),
+          ],
+        },
+      }),
+    arrangeLimitRetry: async () =>
+      new FakeAgentRunner({
+        ledger: {
+          kind: "opens",
+          implementer: new Error("The fixer's tests run no implementer."),
+          fixer: [
+            {
+              kind: "rate-limited",
+              limit: FIVE_HOUR_LIMIT,
+              commits: 1,
+              session: FIXER_SESSION,
+            },
+            { kind: "returned", result: null, commits: 1 },
           ],
         },
       }),
@@ -85,8 +115,11 @@ const implementations: readonly Implementation[] = [
             message: `fix(ledger): fix ${index + 1}`,
             files: { [`ledger-${index + 1}.txt`]: `fix ${index + 1}\n` },
           })),
-          stream: [{ text: fixer.reply }],
+          stream: fixer.stream ?? [{ text: fixer.reply }],
           ...(fixer.result === undefined ? {} : { result: fixer.result }),
+          ...(fixer.resultWithout === undefined
+            ? {}
+            : { resultWithout: fixer.resultWithout }),
           ...(fixer.exitCode === undefined ? {} : { exitCode: fixer.exitCode }),
         },
         ...Array.from({ length: resumes }, (_, index) => ({
@@ -99,6 +132,26 @@ const implementations: readonly Implementation[] = [
         ? withHostChange(runner, repo, "untracked")
         : runner;
     },
+    arrangeLimitRetry: async () =>
+      (
+        await sandcastleRunner([
+          {
+            promptContains: FIXER_TEXT,
+            sessionId: FIXER_SESSION,
+            commits: [
+              { message: "fix(ledger): fix 1", files: { "fix-1.txt": "1\n" } },
+            ],
+            ...LIMIT_HIT,
+          },
+          {
+            promptContains: LIMIT_RETRY_TEXT,
+            commits: [
+              { message: "fix(ledger): fix 2", files: { "fix-2.txt": "2\n" } },
+            ],
+            stream: [{ text: "Fixed the rest." }],
+          },
+        ])
+      ).runner,
   },
 ];
 
@@ -144,6 +197,16 @@ const fixerScenarios: readonly FixerScenario[] = [
     outcome: { kind: "ended-early", terminalReason: "max_turns" },
   },
   {
+    name: "commits, then hits the subscription limit",
+    fixer: { reply: SESSION_LIMIT, ...LIMIT_HIT, commits: 1 },
+    outcome: {
+      kind: "rate-limited",
+      limit: FIVE_HOUR_LIMIT,
+      commits: 1,
+      session: FIXER_SESSION,
+    },
+  },
+  {
     name: "ends out of step with the host",
     fixer: { reply: "Fixed it.", commits: 1 },
     hostConflicts: true,
@@ -156,40 +219,103 @@ const fixerScenarios: readonly FixerScenario[] = [
   },
 ];
 
-describe.each(implementations)("$name", ({ arrangeFixer }) => {
-  test.each(fixerScenarios)(
-    "a fixer that $name",
-    async (scenario) => {
-      const runner = await arrangeFixer(scenario);
+describe.each(implementations)(
+  "$name",
+  ({ arrangeFixer, arrangeLimitRetry }) => {
+    test.each(fixerScenarios)(
+      "a fixer that $name",
+      async (scenario) => {
+        const runner = await arrangeFixer(scenario);
 
-      const call = await fixOnce(runner);
+        const call = await fixOnce(runner);
 
-      expect(call.outcome).toEqual(scenario.expected ?? scenario.outcome);
-    },
-    SANDBOX_TIMEOUT,
-  );
+        expect(call.outcome).toEqual(scenario.expected ?? scenario.outcome);
+      },
+      SANDBOX_TIMEOUT,
+    );
 
+    test(
+      "numbers the fixer's agent calls in the sandbox's sequence, and a call that resumes the fixer reports the session it resumed",
+      async () => {
+        const [fixes] = fixerScenarios;
+        if (fixes === undefined) throw new Error("No scenario to arrange.");
+        const runner = await arrangeFixer(fixes, 1);
+
+        const [first, resumed] = await fixAndResume(runner);
+
+        expect({
+          transcripts: [first.transcript, resumed.transcript],
+          resumed: resumed.outcome,
+          sameSession:
+            first.session !== undefined && resumed.session === first.session,
+        }).toEqual({
+          transcripts: [
+            "ledger/1-fixer.transcript.jsonl",
+            "ledger/2-fixer.transcript.jsonl",
+          ],
+          resumed: FIXED_NOTHING,
+          sameSession: true,
+        });
+      },
+      SANDBOX_TIMEOUT,
+    );
+
+    test(
+      "a fixer's limit retry is numbered in the sandbox's sequence, and reports the session it resumed",
+      async () => {
+        const runner = await arrangeLimitRetry();
+
+        const [first, retried] = await fixAndLimitRetry(runner);
+
+        expect({
+          first: first.outcome,
+          transcripts: [first.transcript, retried.transcript],
+          retried: retried.outcome,
+          session: retried.session,
+        }).toEqual({
+          first: {
+            kind: "rate-limited",
+            limit: FIVE_HOUR_LIMIT,
+            commits: 1,
+            session: FIXER_SESSION,
+          },
+          transcripts: [
+            "ledger/1-fixer.transcript.jsonl",
+            "ledger/2-fixer.transcript.jsonl",
+          ],
+          retried: { kind: "returned", result: null, commits: 1 },
+          session: FIXER_SESSION,
+        });
+      },
+      SANDBOX_TIMEOUT,
+    );
+  },
+);
+
+describe("SandcastleAgentRunner, on a fixer's limit retry", () => {
   test(
-    "numbers the fixer's agent calls in the sandbox's sequence, and a call that resumes the fixer reports the session it resumed",
+    "resumes the session the limit stopped, and says the limit has reset, that its commits are kept and what it left uncommitted was discarded",
     async () => {
-      const [fixes] = fixerScenarios;
-      if (fixes === undefined) throw new Error("No scenario to arrange.");
-      const runner = await arrangeFixer(fixes, 1);
+      const { runner, stub } = await sandcastleRunner([
+        { promptContains: FIXER_TEXT, sessionId: FIXER_SESSION, ...LIMIT_HIT },
+        { promptContains: LIMIT_RETRY_TEXT, stream: [{ text: "Fixed." }] },
+      ]);
 
-      const [first, resumed] = await fixAndResume(runner);
+      await fixAndLimitRetry(runner);
 
+      const [, retried] = await stub.invocations();
       expect({
-        transcripts: [first.transcript, resumed.transcript],
-        resumed: resumed.outcome,
-        sameSession:
-          first.session !== undefined && resumed.session === first.session,
+        resume: flagValue(retried?.args ?? [], "--resume"),
+        prompt: retried?.prompt,
       }).toEqual({
-        transcripts: [
-          "ledger/1-fixer.transcript.jsonl",
-          "ledger/2-fixer.transcript.jsonl",
-        ],
-        resumed: FIXED_NOTHING,
-        sameSession: true,
+        resume: FIXER_SESSION,
+        prompt: [
+          "The subscription limit has reset, so you can go on.",
+          "",
+          "Your commits are kept, but anything you left uncommitted was discarded. Check `git status` and `git log`, and redo what's missing.",
+          "",
+          "Carry on where you stopped.",
+        ].join("\n"),
       });
     },
     SANDBOX_TIMEOUT,
@@ -368,6 +494,35 @@ async function fixOnce(
   if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
   try {
     return await opening.sandbox.runFixer(fixer, settings);
+  } finally {
+    await opening.sandbox.close();
+  }
+}
+
+/**
+ * Opens the ledger story's sandbox, runs its fixer, which must hit the
+ * subscription limit and report its session, makes one limit retry of it,
+ * and closes the sandbox.
+ */
+async function fixAndLimitRetry(
+  runner: AgentRunner,
+): Promise<[AgentCall<null>, AgentCall<null>]> {
+  const opening = await runner.openSandbox({
+    id: "ledger",
+    branch: STORY_BRANCH,
+  });
+  if (opening.kind !== "opened") throw new Error(JSON.stringify(opening));
+  try {
+    const first = await opening.sandbox.runFixer(fixerInput, SETTINGS);
+    const { outcome } = first;
+    if (outcome.kind !== "rate-limited" || outcome.session === undefined) {
+      throw new Error(JSON.stringify(outcome));
+    }
+    const retried = await opening.sandbox.retryFixer(
+      { kind: "limit-retry", session: outcome.session },
+      SETTINGS,
+    );
+    return [first, retried];
   } finally {
     await opening.sandbox.close();
   }

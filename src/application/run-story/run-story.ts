@@ -11,6 +11,7 @@ import type { NeedsHuman } from "../../domain/drains/needs-human/needs-human.ts"
 import type { AgentRunner } from "../contracts/agent-runner/agent-runner.ts";
 import type { ImplementerInput } from "../contracts/agent-runner/types/implementer-input.ts";
 import type { StorySandbox } from "../contracts/agent-runner/types/story-sandbox.ts";
+import type { Clock } from "../contracts/clock/clock.ts";
 import type { Git } from "../contracts/git/git.ts";
 import { fixLoop } from "../fix-loop/fix-loop.ts";
 import { reviewLoop } from "../review-loop/review-loop.ts";
@@ -31,6 +32,8 @@ type Context = {
   readonly agentRunner: AgentRunner;
   /** The story run's state, which saves each step it completes. */
   readonly state: StoryRunState;
+  /** What its agent calls wait on, when they reach the subscription limit. */
+  readonly clock: Clock;
   readonly onEvent: (event: DrainEvent) => void;
 };
 
@@ -102,6 +105,7 @@ async function implementAndReview(
     config,
     git,
     state,
+    clock,
     onEvent,
   }: Context,
 ): Promise<
@@ -137,7 +141,7 @@ async function implementAndReview(
         settings,
       ),
     (retry) => sandbox.retryImplementer(retry, settings),
-    { story: heading, step: "implementer", settings, onEvent },
+    { story: heading, step: "implementer", settings, clock, onEvent },
   );
   onEvent({ kind: "step-ended", story: heading, step: "implementer", call });
   await state.completed({
@@ -152,6 +156,7 @@ async function implementAndReview(
     fullChecks: config.checks.full,
     settings: config.steps.fixer,
     state,
+    clock,
     onEvent,
   });
   if (fixed.kind === "needs-human") return fixed;
@@ -163,6 +168,7 @@ async function implementAndReview(
     config,
     git,
     state,
+    clock,
     onEvent,
   });
   if (reviewed.kind === "needs-human") return reviewed;

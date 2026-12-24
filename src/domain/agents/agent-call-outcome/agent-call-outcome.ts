@@ -1,3 +1,4 @@
+import type { SubscriptionLimit } from "../subscription-limit/subscription-limit.ts";
 import type { ResultProblem } from "./types/result-problem.ts";
 
 /** What one agent call came to, with its structured result `R`. */
@@ -32,6 +33,21 @@ export type AgentCallOutcome<R> =
       readonly commits: number;
       /** The call's session (GLOSSARY.md), which a result retry resumes. */
       readonly session: string;
+    }
+  /**
+   * The call reached the subscription limit (GLOSSARY.md): in place of a
+   * reply, its agent's last event carried Claude Code's `rate_limit` error.
+   * Its commits reach the story branch on the host as a failed call's do. A
+   * limit retry resumes its session once the limit has reset (ADR 0004).
+   */
+  | {
+      readonly kind: "rate-limited";
+      /** Which window ran out, and when it resets, if its stream said. */
+      readonly limit?: SubscriptionLimit;
+      /** As for `returned`. A lens's are always 0. */
+      readonly commits: number;
+      /** The call's session, if its stream gave one. */
+      readonly session?: string;
     }
   /**
    * After the call, the story branch on the host doesn't hold what the

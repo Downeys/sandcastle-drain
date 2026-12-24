@@ -10,17 +10,23 @@ import type { AgentCall } from "../../../src/domain/agents/agent-call/agent-call
 import type { PolisherResult } from "../../../src/domain/agents/polisher-result/polisher-result.ts";
 import type { StepSettings } from "../../../src/domain/agents/step-settings/step-settings.ts";
 import { PRE_COMPACT_HOOK } from "../../../src/infrastructure/sandcastle-agent-runner/constants/pre-compact-hook.ts";
+import type { ResultFields } from "../../stub-claude/types/result-fields.ts";
+import type { StreamStep } from "../../stub-claude/types/stream-step.ts";
 import { flagValue } from "../../utils/flag-value.ts";
 import { anyText } from "./constants/any-text.ts";
 import { COVERING } from "./constants/covering.ts";
 import { DECLINED_NAMING } from "./constants/declined-naming.ts";
+import { FIVE_HOUR_LIMIT } from "./constants/five-hour-limit.ts";
 import { FIXED_INJECTION } from "./constants/fixed-injection.ts";
 import { LEDGER_STORY } from "./constants/ledger-story.ts";
+import { LIMIT_HIT } from "./constants/limit-hit.ts";
+import { LIMIT_RETRY_TEXT } from "./constants/limit-retry-text.ts";
 import { lensInput } from "./constants/lens-input.ts";
 import { polisherInput } from "./constants/polisher-input.ts";
 import { POLISHER_TEXT } from "./constants/polisher-text.ts";
 import { RETRY_TEXT } from "./constants/retry-text.ts";
 import { SANDBOX_TIMEOUT } from "./constants/sandbox-timeout.ts";
+import { SESSION_LIMIT } from "./constants/session-limit.ts";
 import { SETTINGS } from "./constants/settings.ts";
 import { STORY_BRANCH } from "./constants/story-branch.ts";
 import { SUBJECT } from "./constants/subject.ts";
@@ -40,8 +46,14 @@ type PolisherScenario = {
   readonly replies: readonly {
     /** The text its reply ends with. */
     readonly reply: string;
+    /** Its stream's events, in place of the reply alone. */
+    readonly stream?: readonly StreamStep[];
     /** How many commits it makes. Defaults to none. */
     readonly commits?: number;
+    /** Its `result` event's fields, over the stub's defaults. */
+    readonly result?: ResultFields;
+    /** The fields its `result` event leaves out. */
+    readonly resultWithout?: readonly (keyof ResultFields)[];
   }[];
   /** What a runner that runs no polisher gives for each call. */
   readonly outcomes: readonly AgentCallOutcome<PolisherResult>[];
@@ -74,18 +86,25 @@ const implementations: readonly Implementation[] = [
     arrangePolisher: async ({ replies }) =>
       (
         await sandcastleRunner(
-          replies.map(({ reply, commits = 0 }, index) => ({
-            ...(index === 0
-              ? { promptContains: POLISHER_TEXT, sessionId: POLISHER_SESSION }
-              : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
-            commits: Array.from({ length: commits }, (_, commit) => ({
-              message: `fix(ledger): polish ${commit + 1}`,
-              files: {
-                [`polished-${commit + 1}.txt`]: `polish ${commit + 1}\n`,
-              },
-            })),
-            stream: [{ text: reply }],
-          })),
+          replies.map(
+            ({ reply, stream, commits = 0, result, resultWithout }, index) => ({
+              ...(index === 0
+                ? {
+                    promptContains: POLISHER_TEXT,
+                    sessionId: POLISHER_SESSION,
+                  }
+                : { promptContains: RETRY_TEXT, matchesBefore: index - 1 }),
+              commits: Array.from({ length: commits }, (_, commit) => ({
+                message: `fix(ledger): polish ${commit + 1}`,
+                files: {
+                  [`polished-${commit + 1}.txt`]: `polish ${commit + 1}\n`,
+                },
+              })),
+              stream: stream ?? [{ text: reply }],
+              ...(result === undefined ? {} : { result }),
+              ...(resultWithout === undefined ? {} : { resultWithout }),
+            }),
+          ),
         )
       ).runner,
   },
@@ -179,6 +198,18 @@ const polisherScenarios: readonly PolisherScenario[] = [
       expected,
     };
   }),
+  {
+    name: "commits, then hits the subscription limit",
+    replies: [{ reply: SESSION_LIMIT, ...LIMIT_HIT, commits: 1 }],
+    outcomes: [
+      {
+        kind: "rate-limited",
+        limit: FIVE_HOUR_LIMIT,
+        commits: 1,
+        session: POLISHER_SESSION,
+      },
+    ],
+  },
   {
     name: "gives no result, then answers each routed finding on its result retry",
     replies: [{ reply: "Polished." }, { reply: taggedPolisher(COVERING) }],
@@ -374,6 +405,50 @@ describe("SandcastleAgentRunner, the polisher", () => {
   );
 
   test(
+    "a limit retry of the polisher's resumes its session, says what it left uncommitted was discarded, and reads a result that must still answer each routed finding",
+    async () => {
+      const { runner, stub } = await sandcastleRunner([
+        {
+          promptContains: POLISHER_TEXT,
+          sessionId: POLISHER_SESSION,
+          ...LIMIT_HIT,
+        },
+        {
+          promptContains: LIMIT_RETRY_TEXT,
+          stream: [
+            { text: taggedPolisher({ dispositions: [FIXED_INJECTION] }) },
+          ],
+        },
+      ]);
+
+      const [, retry] = await polish(runner, 2);
+
+      const [, invocation] = await stub.invocations();
+      expect(retry?.outcome).toEqual({
+        kind: "no-result",
+        problem: {
+          kind: "fails-schema",
+          detail: textContaining("✖ no disposition for conventions-1"),
+          block: anyText,
+        },
+        commits: 0,
+        session: POLISHER_SESSION,
+      });
+      expect(flagValue(invocation?.args ?? [], "--resume")).toBe(
+        POLISHER_SESSION,
+      );
+      for (const text of [
+        "The subscription limit has reset, so you can go on.",
+        "anything you left uncommitted was discarded",
+        "end your reply with your <polisher-result> block",
+      ]) {
+        expect(invocation?.prompt).toContain(text);
+      }
+    },
+    SANDBOX_TIMEOUT,
+  );
+
+  test(
     "a result retry of the polisher's resumes its session, and says which finding its dispositions miss",
     async () => {
       const { runner, stub } = await sandcastleRunner([
@@ -410,9 +485,10 @@ describe("SandcastleAgentRunner, the polisher", () => {
 });
 
 /**
- * Opens the ledger story's sandbox, runs its polisher and each of its result
- * retries, up to `calls` agent calls in all, for as long as each gives no
- * result, and closes the sandbox.
+ * Opens the ledger story's sandbox, runs its polisher and each of its
+ * retries, up to `calls` agent calls in all, and closes the sandbox. A call
+ * that gives no result gets a result retry, and one that hits the
+ * subscription limit with a session a limit retry.
  */
 async function polish(
   runner: AgentRunner,
@@ -429,17 +505,20 @@ async function polish(
     const made = [await sandbox.runPolisher(polisherInput, settings)];
     for (let left = calls - 1; left > 0; left -= 1) {
       const last = made.at(-1)?.outcome;
-      if (last?.kind !== "no-result") break;
+      const retry =
+        last?.kind === "no-result"
+          ? ({
+              kind: "result-retry",
+              session: last.session,
+              problem: last.problem,
+              retriesLeft: left - 1,
+            } as const)
+          : last?.kind === "rate-limited" && last.session !== undefined
+            ? ({ kind: "limit-retry", session: last.session } as const)
+            : undefined;
+      if (retry === undefined) break;
       made.push(
-        await sandbox.retryPolisher(
-          polisherInput.findings,
-          {
-            session: last.session,
-            problem: last.problem,
-            retriesLeft: left - 1,
-          },
-          settings,
-        ),
+        await sandbox.retryPolisher(polisherInput.findings, retry, settings),
       );
     }
     return made;

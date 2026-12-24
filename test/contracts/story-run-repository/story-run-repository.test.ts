@@ -695,6 +695,28 @@ const roundTrips: readonly {
     ],
   },
   {
+    name: "implementer hit the subscription limit after a commit",
+    steps: [
+      implemented({
+        kind: "rate-limited",
+        limit: { window: "five-hour", resetsAt: "2026-12-13T05:10:00.000Z" },
+        commits: 1,
+        session: SESSION,
+      }),
+    ],
+  },
+  {
+    name: "fixer hit the subscription limit, its stream giving no reset time and no session",
+    steps: [
+      TESTS_FAIL,
+      {
+        step: "fixer",
+        round: 1,
+        outcome: { kind: "rate-limited", commits: 0 },
+      },
+    ],
+  },
+  {
     name: "implementer's agent call reported no session",
     steps: [
       {
@@ -1205,6 +1227,77 @@ describe("JsonStoryRunRepository, at the edge", () => {
         `          "reason": "${DECLINED_BECAUSE}"`,
         "        }",
         "      ]",
+        "    }",
+        "  ],",
+        '  "outcome": null',
+        "}",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test("writes an agent call that hit the subscription limit with every key in a fixed order, nulls included", async () => {
+    const { storyRuns, storyFolder } = await jsonStoryRunRepository();
+    // Two fixer calls that hit the limit, their keys given in another order.
+    const shuffled: StoryRun = {
+      ...(await storyRuns.start(LEDGER)),
+      steps: [
+        {
+          outcome: {
+            session: FIXER_SESSION,
+            commits: 1,
+            limit: {
+              resetsAt: "2026-12-13T05:10:00.000Z",
+              window: "five-hour",
+            },
+            kind: "rate-limited",
+          },
+          round: 1,
+          step: "fixer",
+        },
+        {
+          outcome: { commits: 0, kind: "rate-limited" },
+          round: 2,
+          step: "fixer",
+        },
+      ],
+    };
+
+    await storyRuns.save(shuffled);
+
+    const text = await readFile(path.join(storyFolder, "1.json"), "utf8");
+    expect(text).toBe(
+      [
+        "{",
+        '  "feature": "accounting",',
+        '  "story": "ledger",',
+        '  "number": 1,',
+        '  "storyBranch": "story/accounting/ledger",',
+        '  "steps": [',
+        "    {",
+        '      "step": "fixer",',
+        '      "round": 1,',
+        '      "session": null,',
+        '      "outcome": {',
+        '        "kind": "rate-limited",',
+        '        "limit": {',
+        '          "window": "five-hour",',
+        '          "resetsAt": "2026-12-13T05:10:00.000Z"',
+        "        },",
+        '        "commits": 1,',
+        `        "session": "${FIXER_SESSION}"`,
+        "      }",
+        "    },",
+        "    {",
+        '      "step": "fixer",',
+        '      "round": 2,',
+        '      "session": null,',
+        '      "outcome": {',
+        '        "kind": "rate-limited",',
+        '        "limit": null,',
+        '        "commits": 0,',
+        '        "session": null',
+        "      }",
         "    }",
         "  ],",
         '  "outcome": null',

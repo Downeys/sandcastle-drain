@@ -11,6 +11,7 @@ import type { StoryHeading } from "../../../domain/work/story/types/story-headin
 import type { StoryStatus } from "../../../domain/work/story/types/story-status.ts";
 import { waitingOn } from "../../../domain/work/story/waiting-on.ts";
 import type { AgentRunner } from "../../contracts/agent-runner/agent-runner.ts";
+import type { Clock } from "../../contracts/clock/clock.ts";
 import type { Git } from "../../contracts/git/git.ts";
 import type { StoryRunRepository } from "../../contracts/story-run-repository/story-run-repository.ts";
 import type { Tracker } from "../../contracts/tracker/tracker.ts";
@@ -38,6 +39,7 @@ export async function runStories(
     git,
     agentRunner,
     storyRuns,
+    clock,
     onEvent,
   }: {
     readonly featureBranch: string;
@@ -48,6 +50,8 @@ export async function runStories(
     readonly git: Git;
     readonly agentRunner: AgentRunner;
     readonly storyRuns: StoryRunRepository;
+    /** What agent calls wait on, when they reach the subscription limit. */
+    readonly clock: Clock;
     readonly onEvent: (event: DrainFeatureEvent) => void;
   },
 ): Promise<{
@@ -146,6 +150,7 @@ export async function runStories(
       git,
       agentRunner,
       state,
+      clock,
       onEvent,
     });
     await state.ended(outcome);
@@ -190,6 +195,7 @@ export async function runStories(
           config,
           git,
           agentRunner,
+          clock,
           onEvent,
         });
   return {

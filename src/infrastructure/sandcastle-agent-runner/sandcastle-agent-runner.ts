@@ -4,6 +4,7 @@ import type { AgentRunner } from "../../application/contracts/agent-runner/agent
 import type { SandboxOpening } from "../../application/contracts/agent-runner/types/sandbox-opening.ts";
 import { RUNS_FOLDER } from "../constants/runs-folder.ts";
 import { fixerCall } from "../fixer-call/fixer-call.ts";
+import { fixerRetry } from "../fixer-call/fixer-retry.ts";
 import { resumedFixerCall } from "../fixer-call/resumed-fixer-call.ts";
 import { implementerCall } from "../implementer-call/implementer-call.ts";
 import { implementerRetry } from "../implementer-call/implementer-retry.ts";
@@ -117,6 +118,8 @@ export class SandcastleAgentRunner implements AgentRunner {
           runPlainCall(open, settings, await fixerCall(input)),
         resumeFixer: async (resume, settings) =>
           runPlainCall(open, settings, await resumedFixerCall(resume)),
+        retryFixer: async (retry, settings) =>
+          runPlainCall(open, settings, fixerRetry(retry)),
         runPolisher: async (input, settings) =>
           runStructuredCall(open, settings, await polisherCall(input)),
         retryPolisher: async (findings, retry, settings) =>

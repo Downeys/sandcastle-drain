@@ -367,6 +367,59 @@ test("every key of a rate-limit event, a compaction and a limit hit is one Claud
   }).toEqual({ rateLimit: [], compaction: [], limitHit: [] });
 });
 
+test("a rate-limit event's reset given in seconds from now is that long after the stub prints it, at the top level and in each window", async () => {
+  const before = Math.floor(Date.now() / 1000);
+  const { events } = await runStub({
+    script: {
+      calls: [
+        {
+          promptContains: "Implement the story",
+          stream: [
+            {
+              rateLimit: {
+                status: "rejected",
+                resetsAt: { secondsFromNow: 60 },
+                rateLimitType: "five_hour",
+                unifiedWindows: {
+                  five_hour: {
+                    utilization: 1,
+                    resetsAt: { secondsFromNow: 60 },
+                    status: "rejected",
+                  },
+                  seven_day: {
+                    utilization: 0.3,
+                    resetsAt: { secondsFromNow: 3_600 },
+                    status: "allowed",
+                  },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    },
+    prompt: "Implement the story.",
+  });
+  const after = Math.ceil(Date.now() / 1000);
+
+  const inAMinute = secondsBetween(before + 60, after + 60);
+  expect(events[1]).toMatchObject({
+    rate_limit_info: {
+      status: "rejected",
+      resetsAt: inAMinute,
+      rateLimitType: "five_hour",
+      unifiedWindows: {
+        five_hour: { utilization: 1, resetsAt: inAMinute, status: "rejected" },
+        seven_day: {
+          utilization: 0.3,
+          resetsAt: secondsBetween(before + 3_600, after + 3_600),
+          status: "allowed",
+        },
+      },
+    },
+  });
+});
+
 test("a scripted result's fields replace the defaults, and a result that is an error exits 1", async () => {
   const usage = {
     "claude-stub-5": {
@@ -672,6 +725,15 @@ test(
   // Windows starts 24 Node processes slowly, past vitest's 5 s default.
   60_000,
 );
+
+/** Unix seconds from `from` to `to`, both included. */
+function secondsBetween(from: number, to: number): unknown {
+  return expect.toSatisfy(
+    (seconds: unknown) =>
+      typeof seconds === "number" && seconds >= from && seconds <= to,
+    `between ${from} and ${to}`,
+  );
+}
 
 type StubRun = {
   readonly stub: StubClaude;

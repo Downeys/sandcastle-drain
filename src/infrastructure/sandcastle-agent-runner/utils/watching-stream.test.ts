@@ -16,6 +16,147 @@ const COMPACT_BOUNDARY = JSON.stringify({
   compact_metadata: { trigger: "auto", pre_tokens: 160_000 },
 });
 
+// Claude Code 2.1.346's `rate_limit_event`, as spike 5 recorded it
+// (test/stub-claude/fixtures/recorded-events.json).
+const RATE_LIMIT_EVENT = JSON.stringify({
+  type: "rate_limit_event",
+  rate_limit_info: {
+    status: "allowed",
+    resetsAt: 1797138600,
+    rateLimitType: "five_hour",
+    overageStatus: "rejected",
+    overageDisabledReason: "out_of_credits",
+    isUsingOverage: false,
+    unifiedWindows: {
+      five_hour: { utilization: 0.6, resetsAt: 1797138600, status: "allowed" },
+      seven_day: { utilization: 0.49, resetsAt: 1797382800, status: "allowed" },
+    },
+  },
+  uuid: "5f93ba78-3db7-43e2-9588-59ff97e3845c",
+  session_id: SESSION,
+});
+
+/**
+ * What Claude Code prints in place of a reply at the subscription limit: an
+ * assistant event from a synthetic model, with `"error": "rate_limit"` (ADR
+ * 0004), from the agent's own turn or, with a `parent_tool_use_id`, a
+ * subagent's.
+ */
+function limitError(parentToolUseId: string | null): string {
+  return JSON.stringify({
+    type: "assistant",
+    message: {
+      model: "<synthetic>",
+      role: "assistant",
+      content: [
+        {
+          type: "text",
+          text: "You've hit your session limit · resets 4:30am (UTC)",
+        },
+      ],
+    },
+    parent_tool_use_id: parentToolUseId,
+    session_id: SESSION,
+    error: "rate_limit",
+  });
+}
+
+test("tells a limit hit: an assistant event of the agent's own, with Claude Code's rate_limit error", () => {
+  const stream = watchingStream(inner());
+
+  for (const line of [INIT, RATE_LIMIT_EVENT, limitError(null)]) {
+    stream.agent.parseStreamLine(line);
+  }
+
+  expect(stream.watched().limitHit).toBe(true);
+});
+
+test.each([
+  ["a subagent's rate_limit error", [INIT, limitError("toolu_01AbC")]],
+  [
+    "a rate_limit_event, with no rate_limit error",
+    [INIT, RATE_LIMIT_EVENT, resultLine({ terminal_reason: "completed" })],
+  ],
+  [
+    "a reply that quotes the error",
+    [
+      INIT,
+      JSON.stringify({
+        type: "assistant",
+        message: { content: [{ type: "text", text: '"error": "rate_limit"' }] },
+        parent_tool_use_id: null,
+      }),
+    ],
+  ],
+])("tells no limit hit from %s", (_, lines) => {
+  const stream = watchingStream(inner());
+
+  for (const line of lines) stream.agent.parseStreamLine(line);
+
+  expect(stream.watched().limitHit).toBe(false);
+});
+
+test("reads the stream's latest rate_limit_event, in drain's names", () => {
+  const stream = watchingStream(inner());
+  const rejected = JSON.stringify({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      status: "rejected",
+      resetsAt: 1797138600,
+      rateLimitType: "five_hour",
+      unifiedWindows: {
+        five_hour: { utilization: 1, resetsAt: 1797138600, status: "rejected" },
+        seven_day_opus: { utilization: 0.49, resetsAt: 1797382800 },
+      },
+    },
+  });
+
+  for (const line of [INIT, RATE_LIMIT_EVENT, rejected, limitError(null)]) {
+    stream.agent.parseStreamLine(line);
+  }
+
+  expect(stream.watched().limitReport).toEqual({
+    status: "rejected",
+    window: "five_hour",
+    resetsAt: 1797138600,
+    windows: [
+      { name: "five_hour", status: "rejected", resetsAt: 1797138600 },
+      { name: "seven_day_opus", resetsAt: 1797382800 },
+    ],
+  });
+});
+
+test("drops the fields of a rate_limit_event that have the wrong shape, and keeps the rest", () => {
+  const stream = watchingStream(inner());
+
+  stream.agent.parseStreamLine(
+    JSON.stringify({
+      type: "rate_limit_event",
+      rate_limit_info: {
+        status: "rejected",
+        resetsAt: "in an hour",
+        rateLimitType: 5,
+        unifiedWindows: "five_hour",
+      },
+    }),
+  );
+
+  expect(stream.watched().limitReport).toEqual({
+    status: "rejected",
+    windows: [],
+  });
+});
+
+test("gives no limit report when the stream has shown no rate_limit_event", () => {
+  const stream = watchingStream(inner());
+
+  for (const line of [INIT, limitError(null), resultLine({ is_error: true })]) {
+    stream.agent.parseStreamLine(line);
+  }
+
+  expect(stream.watched()).not.toHaveProperty("limitReport");
+});
+
 test("gives undefined before the agent call's stream has a result event", () => {
   const stream = watchingStream(inner());
 

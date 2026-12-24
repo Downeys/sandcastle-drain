@@ -21,6 +21,7 @@ import { fixedIt } from "../fixtures/fixed-it.ts";
 import { found } from "../fixtures/found.ts";
 import { LEDGER } from "../fixtures/ledger.ts";
 import { LEDGER_SANDBOX } from "../fixtures/ledger-sandbox.ts";
+import { morningClock } from "../fixtures/morning-clock.ts";
 import { PASSED_RUN } from "../fixtures/passed-run.ts";
 import { polished } from "../fixtures/polished.ts";
 import { QUIET_LENSES } from "../fixtures/quiet-lenses.ts";
@@ -595,6 +596,7 @@ async function looped(
     config,
     git,
     state,
+    clock: morningClock(),
     onEvent: (event) => events.push(event),
   });
   return { result, runner, events, state };
