@@ -1,6 +1,7 @@
 /**
- * Whether an error is one of these of sandcastle's. sandcastle doesn't export
- * its error classes, and each of its errors names its class in `_tag`.
+ * Whether an error is one of these of sandcastle's. sandcastle exports only
+ * some of its error classes, such as `AgentError` and `SyncOutPathError`, and
+ * each of its errors names its class in `_tag`.
  */
 export function isTagged(
   error: unknown,
