@@ -102,6 +102,8 @@ After the last story, when the drain drained at least one story, the **feature r
   - sandcastle 0.20 brings a failed call's commits back itself, and lists them on its error. But it says nothing when that sync fails, and brings nothing back after a call goes silent.
   - So right after a failed agent call, drain brings back the rest with one more run, of a command that does nothing.
   - Then it runs the tree check, as after every agent call ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)). The check is never skipped.
+  - **A call that goes silent** fails at sandcastle's idle timeout, but sandcastle never stops the agent's process. So before the run that brings its commits back, drain stops the call's agent and what it started, and the agent can't commit after the tree check.
+    - Every call's idle timeout is 900 s. sandcastle's default of 600 s equals the longest that Claude Code's Bash tool lets a command run, and a Bash command prints nothing to the stream while it runs.
 - **When the subscription limit is reached,** drain waits for the reset and retries the interrupted agent call.
   - In place of a reply, Claude Code writes an assistant message with `"error": "rate_limit"` and text such as "You've hit your session limit · resets 4:30am (UTC)". The agent call then exits 1. Its `result` event has `is_error`, `api_error_status` 429 and no `terminal_reason`.
   - A call that sandcastle says failed hit the limit when its stream held that error in the agent's own assistant event, whose `parent_tool_use_id` is `null`. A subagent's error, or a reply that quotes one, isn't a limit hit. drain checks for a limit hit before an early end, since the hit has no `terminal_reason`.
@@ -115,6 +117,12 @@ After the last story, when the drain drained at least one story, the **feature r
     - A limit retry uses up no result retry. In a review round, each lens waits on its own, while the others go on.
   - The story needs a human when the stopped call's stream gave no reset time or no session, or when the call hits the limit again after 5 limit retries in a row. The ledger still records each call that hit the limit, as `rate-limited`.
   - Spike 4 took this shape from the session files of a real limit hit in drain 0.5.0, and replayed it through sandcastle. It didn't see a live limit hit in print mode's stream, so no recording shows a `rejected` status yet.
+- **An unusable Claude token stops the drain.** A token expires a year after `claude setup-token` makes it, and a person can revoke it sooner.
+  - Every later agent call would fail the same way, and no story is to blame. Marking each remaining story as needing a human would only make a person set them all back.
+  - In place of a reply, Claude Code writes its authentication error on the agent's own assistant event, as it does a limit hit's. drain recognizes it the same way, and checks for it before an early end. The error's exact shape comes from a recording made with an invalid token, which costs nothing.
+  - drain stops at once. In a review round, it first waits for every lens to settle. The story stays in progress, with its state at its last completed step, so a resume can pick it up. No later story starts, the feature review doesn't run, and no drain summary is written.
+  - The ledger records the call with an outcome of its own. drain exits non-zero, and says how to renew the token: `claude setup-token`, then the new token in `CLAUDE_CODE_OAUTH_TOKEN` ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
+  - drain doesn't check the token before the first story. That would spend a model call on every drain, and the first agent call finds a bad token within seconds.
 - **An agent call that ends early** exits 1. Only its `result` event says why, in `is_error` and `terminal_reason`:
   - `max_turns` or `budget_exhausted` when the step's limits stop it. The budget works on a subscription and is counted at list prices.
     - sandcastle 0.20 lets such a call succeed. It reads the limit from the event's `subtype`, `error_max_turns` or `error_max_budget_usd`.
