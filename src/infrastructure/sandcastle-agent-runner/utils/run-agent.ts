@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { AgentProvider } from "@ai-hero/sandcastle";
+import { AgentError, type AgentProvider } from "@ai-hero/sandcastle";
 import { subscriptionLimitOf } from "../../../domain/agents/subscription-limit/subscription-limit-of.ts";
 import { SYNC_ERRORS } from "../constants/sync-errors.ts";
 import type { CallEnd } from "../types/call-end.ts";
@@ -22,7 +22,11 @@ import { watchingStream } from "./watching-stream.ts";
  * A call that sandcastle says failed hit the subscription limit when its
  * agent's own turn ended with Claude Code's `rate_limit` error (ADR 0004).
  * That comes first, since a real limit hit's `result` event has no
- * `terminal_reason`. A call that sandcastle says succeeded is trusted.
+ * `terminal_reason`. Any other call ended early when its `result` event names
+ * a `terminal_reason` other than `completed`, whether sandcastle says it
+ * failed or not: sandcastle lets a call that stopped at its maxTurns or
+ * maxBudgetUsd succeed. Any other call that sandcastle says succeeded is
+ * trusted.
  */
 export async function runAgent(
   open: OpenSandbox,
@@ -51,14 +55,19 @@ export async function runAgent(
   let end: CallEnd;
   const started = open.now();
   try {
-    end = {
-      kind: "ran",
-      run: await open.sandbox.run({ agent: wrapped, prompt, name }),
-    };
+    // One iteration only: sandcastle starts another, in a fresh context,
+    // after a call that stopped at its maxTurns or maxBudgetUsd.
+    const run = await open.sandbox.run({
+      agent: wrapped,
+      prompt,
+      name,
+      maxIterations: 1,
+    });
+    end = earlyEnd(stream.watched().result) ?? { kind: "ran", run };
   } catch (error) {
-    if (isTagged(error, ["AgentError"])) {
+    if (error instanceof AgentError) {
       const watched = stream.watched();
-      end = limitHit(watched) ??
+      end = limitHit(watched, error.commits?.length ?? 0) ??
         earlyEnd(watched.result) ?? {
           kind: "failed",
           reason: oneLine(error.message),
@@ -97,28 +106,32 @@ export async function runAgent(
 /**
  * A limit hit, if a failed call's stream showed one, with the limit its
  * latest `rate_limit_event` says ran out, and the call's session. Its
- * commits are counted once they're brought back.
+ * commits so far are those sandcastle brought back with its error. The run
+ * that brings commits back adds any that sandcastle couldn't.
  */
-function limitHit({
-  limitHit: hit,
-  limitReport,
-  session,
-}: ReturnType<ReturnType<typeof watchingStream>["watched"]>):
-  CallEnd | undefined {
+function limitHit(
+  {
+    limitHit: hit,
+    limitReport,
+    session,
+  }: ReturnType<ReturnType<typeof watchingStream>["watched"]>,
+  commits: number,
+): CallEnd | undefined {
   if (!hit) return undefined;
   const limit = subscriptionLimitOf(limitReport);
   return {
     kind: "rate-limited",
     ...(limit === undefined ? {} : { limit }),
-    commits: 0,
+    commits,
     ...(session === undefined ? {} : { session }),
   };
 }
 
 /**
- * An early end (GLOSSARY.md), if a failed call's `result` event names a
- * `terminal_reason` other than `completed`. sandcastle's own error then holds
- * only stream lines (ADR 0004), so the event's text is the detail.
+ * An early end (GLOSSARY.md), if a call's `result` event names a
+ * `terminal_reason` other than `completed`. The event's text is the detail,
+ * since sandcastle's own error, when there is one, holds only stream lines
+ * (ADR 0004).
  */
 function earlyEnd(event: ResultEvent | undefined): CallEnd | undefined {
   const terminalReason = event?.terminalReason;
