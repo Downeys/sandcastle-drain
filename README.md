@@ -52,7 +52,7 @@ drain keeps what it needs in `.sandcastle-drain/`:
 | `config.yaml`       | Your [checks and setup command](#checks), the delivery mode, [the lenses](#lenses) and [each step's settings](#step-settings). A published JSON Schema validates it.                                                        |
 | `config.local.yaml` | Your personal overrides. Gitignored.                                                                                                                                                                                        |
 | `prompts/<role>.md` | Your own prompt for a step, in place of drain's.                                                                                                                                                                            |
-| `Dockerfile`        | Your sandbox image, which extends drain's `node` or `jvm` base image.                                                                                                                                                       |
+| `Dockerfile`        | [Your sandbox image](#your-sandbox-image), which extends drain's `node` or `jvm` base image.                                                                                                                                |
 | `runs/<drain>/`     | One folder per drain: its [ledger](#the-ledger), its [drain summary](#the-drain-summary), each agent call's transcript, each setup's and check run's output, and a patch of anything an agent left uncommitted. Gitignored. |
 | `runs/story-runs/`  | Each story run's state, saved after every step so that the next drain can resume it, in `<feature>/<story>/<n>.json`. Gitignored.                                                                                           |
 
@@ -157,6 +157,37 @@ checks:
 - The `full` checks decide whether a story is green. drain runs every one of them, in order, after the implementer and after each of the fixer's runs. You need at least one.
 - A check's `name` is letters, digits, `.`, `_` and `-`, starting with a letter or digit, and unique in its tier. Its `run` is a shell command, which passes when it exits 0.
 - Checks that need Docker or outside services belong in your pull-request CI, since the sandbox has neither.
+
+### Your sandbox image
+
+Setup, checks and agents run in your repo's sandbox image, which holds what your repo builds with. drain ships two base images, and builds them on your machine the first time a drain needs them:
+
+| Image  | What it holds                                                                                                                                                                                               |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node` | Debian trixie, with Node 26, npm, Corepack (for pnpm and yarn), git, curl and Claude Code, for the user `agent`. It has no gh and no credentials: pushes, pull requests and tracker calls stay on the host. |
+| `jvm`  | Everything in `node`, plus Temurin JDKs 17, 21 and 25 in `/opt/java/<version>`. JDK 17 is `JAVA_HOME` and comes first on `PATH`, and `LANG` is `C.UTF-8`.                                                   |
+
+Without a `.sandcastle-drain/Dockerfile`, your repo's sandbox image is `node`. To add to one, write a Dockerfile whose last stage starts `FROM sandcastle-drain-node` or `FROM sandcastle-drain-jvm`. Install system packages as `root`, then go back to `agent`. Copy a JDK into `/opt/java/<version>`, where Gradle looks for the toolchain your build asks for:
+
+```dockerfile
+FROM eclipse-temurin:11-jdk AS jdk11
+
+FROM sandcastle-drain-jvm
+COPY --from=jdk11 /opt/java/openjdk /opt/java/11
+
+USER root
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends jq \
+  && rm -rf /var/lib/apt/lists/*
+USER agent
+```
+
+- drain refuses a Dockerfile whose last stage starts from anything else, a stage of your own built on the base included.
+- Before it builds your image, drain points `sandcastle-drain-node:latest` or `sandcastle-drain-jvm:latest` at the base this version of drain ships, so your `FROM` line gets it.
+- Each image is tagged for a hash of what it's built from, such as `sandcastle-drain-node:1a2b3c4d5e6f`, and drain builds it only when that tag is missing. Your repo's image is `sandcastle-drain-repo-<folder>-<hash>`, and drain rebuilds it when your Dockerfile changes or the base does, as with a new version of drain.
+- drain doesn't look at the files your Dockerfile copies. After you change one, change the Dockerfile too, say in a comment.
+- drain builds your image with `.sandcastle-drain/` as its context. That folder also holds `runs/`, which grows with every drain, so copy the files you name, never the whole folder.
+- npm's cache, Corepack's downloads, pnpm's store and Gradle's user home are on your repo's own cache volume, so they stay warm from story to story and from drain to drain. pnpm's store is there from pnpm 11. pnpm 10 and older keep theirs in drain's container, which lasts one drain.
 
 ### Lenses
 

@@ -23,6 +23,7 @@ const KINDS: ReadonlySet<string> = new Set([
   "fakes",
   "fixtures",
   "prompts",
+  "dockerfiles",
 ]);
 
 /** The layer folders, the grouping folders and test/: they hold only folders. */

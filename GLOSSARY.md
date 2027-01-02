@@ -162,6 +162,10 @@ _Avoid_: sandbox (each story run has its own, inside it), box, VM
 The Docker image a drain container runs: drain's `node` or `jvm` image, or the target repo's extension of one in `.sandcastle-drain/Dockerfile`.
 _Avoid_: container image, environment
 
+**Base image**:
+One of the two sandbox images that drain ships, `node` and `jvm`, which a target repo's own sandbox image extends.
+_Avoid_: parent image, stock image
+
 **Cache volume**:
 A target repo's Docker volume, which keeps its package caches and Gradle's build cache warm across stories and drains.
 _Avoid_: cache mount, shared cache

@@ -28,6 +28,10 @@ const sample: Record<string, string> = {
   "src/infrastructure/agent-runner/agent-runner.ts":
     "export class AgentRunner {}\n",
   "src/infrastructure/agent-runner/prompts/implementer.md": "# Implement\n",
+  "src/infrastructure/sandbox-image/sandbox-image.ts":
+    "export async function sandboxImage() {}\n",
+  "src/infrastructure/sandbox-image/dockerfiles/node.Dockerfile":
+    "FROM node:26-trixie-slim\n",
   // A function folded into the concept it decides about.
   "src/domain/work/story/waiting-on.ts":
     "export function waitingOn() { return []; }\n",
