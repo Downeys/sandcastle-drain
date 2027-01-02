@@ -15,8 +15,6 @@ export default defineConfig({
           name: "default",
           include: ["src/**/*.test.ts", "test/**/*.test.ts"],
           exclude: [...configDefaults.exclude, dockerTests],
-          // Not in the docker project: the Docker CLI finds its contexts
-          // through the real home folder.
           setupFiles: ["test/config/isolate-host.ts"],
         },
       },
@@ -24,6 +22,9 @@ export default defineConfig({
         test: {
           name: "docker",
           include: [`src/${dockerTests}`, `test/${dockerTests}`],
+          // The Docker command keeps the host's Docker config, so it finds the
+          // host's Docker.
+          setupFiles: ["test/config/isolate-host.ts"],
         },
       },
     ],

@@ -24,10 +24,20 @@ test("git in a test sees none of the host's global or system config", async () =
   expect(git.stdout).toBe("");
 });
 
-test("no Claude or Anthropic variable of the host's reaches a test", () => {
-  const names = Object.keys(process.env).filter((name) =>
+test("no Claude or Anthropic variable of the host's reaches a test, and the Claude token is a fake", () => {
+  const variables = Object.entries(process.env).filter(([name]) =>
     /^(CLAUDE|ANTHROPIC_)/i.test(name),
   );
 
-  expect(names).toEqual([]);
+  expect(variables).toEqual([
+    ["CLAUDE_CODE_OAUTH_TOKEN", "drain-test-fake-claude-token"],
+  ]);
+});
+
+test("the Docker command in a test reads the host's Docker config, not one in the test's home folder", async () => {
+  const home = await realpath(homedir());
+  const config = process.env["DOCKER_CONFIG"];
+
+  expect(config).toBeDefined();
+  expect(path.relative(home, config ?? home)).toMatch(/^\.\./);
 });
