@@ -148,11 +148,31 @@ _Avoid_: output, response, report
 
 **Sandbox**:
 The isolated place where a story run's agents and checks work on their own copy of the story branch, out of reach of the host's credentials. Each story run has one of its own, and only commits come back out of it.
-_Avoid_: container (the one container can hold several sandboxes), worktree, VM
+_Avoid_: container (the drain container holds every sandbox of a drain), worktree, VM
 
 **Out of step**:
 The state of a story's sandbox when, after an agent call, the story branch on the host doesn't hold what the sandbox holds. The story then needs a human.
 _Avoid_: out of sync, diverged, mismatch
+
+**Drain container**:
+The one Docker container that holds every sandbox of a drain. It starts before the drain's first story and is removed when the drain ends.
+_Avoid_: sandbox (each story run has its own, inside it), box, VM
+
+**Sandbox image**:
+The Docker image a drain container runs: drain's `node` or `jvm` image, or the target repo's extension of one in `.sandcastle-drain/Dockerfile`.
+_Avoid_: container image, environment
+
+**Cache volume**:
+A target repo's Docker volume, which keeps its package caches and Gradle's build cache warm across stories and drains.
+_Avoid_: cache mount, shared cache
+
+**Claude token**:
+The token from `claude setup-token` that agent calls reach Claude with. It's the only credential inside a sandbox, and only agent calls get it.
+_Avoid_: API key, credentials, auth token
+
+**Self-test**:
+The checks drain runs in the drain container before the drain's first story, which prove that an agent call can reach no credential but the Claude token.
+_Avoid_: preflight, probe, doctor (the command that runs it on its own)
 
 ### Checks
 

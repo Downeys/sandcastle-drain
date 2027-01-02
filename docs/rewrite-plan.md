@@ -25,7 +25,7 @@ Stages 1 to 3 are built by hand, in ordinary Claude Code sessions. From stage 4 
      - See what a subscription-limit error looks like. One can't be triggered on demand, so this check may wait until one happens.
      - Lead, from spike 2 (sandcastle 0.19, with one folder per story):
        - Only the top-level `run()` takes `output`, and it makes and closes a sandbox for each call. `Sandbox.run()` has no `output`.
-       - `resume()` failed until the session file was copied from the story's Claude folder to the host's session store. That store defaults to `~/.claude/projects`, so drain should give `claudeCode()` a `sessionStorage.hostProjectsDir` of its own.
+       - `resume()` failed until the session file was copied from the story's Claude folder to the host's session store. drain resumes with `--resume` in `claudeCode()`'s `extraArgs` instead, which finds the session in the story's Claude folder, so it needs no host session store ([ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)).
        - sandcastle's per-call `usage` stays empty on an isolated provider. Claude's `result` event carries the token totals.
      - Lead, from spike 3: give `claudeCode()` no `env`. sandcastle writes it in front of drain's agent-call marker, and the provider then misses the agent call. drain's wrapper sets an agent call's variables after the marker.
   5. [x] **Four lenses in parallel** on one sandbox. If that isn't safe, run them one after another, or give each lens its own copy of the story folder. → [ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)
@@ -65,18 +65,38 @@ The stage's stories are in [`docs/features/walking-skeleton/`](features/walking-
 
 ## Stage 3: first real drain
 
-Swap in real Claude, the Docker provider and the credential self-test. Then drain a tiny feature in a throwaway TypeScript repo.
+Swap in real Claude, drain's Docker provider with its images, and the credential self-test. Then drain small features in two real repos.
 
-Things the walking skeleton's stories leave to this stage:
+The stage's stories are in [`docs/features/first-real-drain/`](features/first-real-drain/), built by hand one pull request per story, in number order.
 
-- Story 05: sandcastle doesn't stop the agent's process after an idle timeout. drain's Docker provider must stop it before the clean-up of the run that brings the commits back.
-- Story 05: when its `git am` fails, sandcastle prints a recovery message to stderr with its own instructions, which don't fit drain. Decide what a real drain shows instead.
-- Story 12: the lens copies go in the folder that holds the story's clone, beside it. drain's Docker provider must keep that folder writable.
-- Story 15: the feature review's sandbox id is `_feature-review`. A Docker provider that builds a container or other name from it must accept a leading `_`.
-- Story 17: no recording shows a `rate_limit_event` at a real limit hit. Check that it says `rejected`, from the transcript of the first real hit.
-- Story 17: drain's Docker provider must keep the container up through a wait for the subscription limit, which can last days.
+- [ ] The first real drain's stories, 01 to 08
+- [ ] **The first real drains.** Get a Claude token with `claude setup-token` first.
+  - [ ] A throwaway TypeScript repo with a private GitHub remote, so the self-test's push check has a real remote. It shakes out the plumbing: first with cheap step settings, then with the defaults.
+  - [ ] A private TypeScript and Kotlin monorepo:
+    - Its `.sandcastle-drain/Dockerfile` extends the `jvm` image, which holds Node 26 and JDK 25. It adds Terraform 1.17 and Playwright's Chromium. pnpm 12.25.1 comes through Corepack, and Gradle 9.9.3 through its wrapper.
+    - Its full checks leave out the API test that runs `docker build`, since checks get no Docker ([ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)).
+    - A TypeScript-only feature first, then a Kotlin feature in its API, which proves the `jvm` image.
+  - [ ] If a real limit hit happens, check from its transcript that its `rate_limit_event` says `rejected` (walking skeleton story 17).
+  - [ ] Measure a warm `pnpm install` with the store on the cache volume, which pnpm copies from rather than hard-linking (story 01).
 
-Decide how signing works with sandcastle's sync. `git am` honours `commit.gpgSign`, so for a user who signs, every commit sandcastle brings back is signed on the host, and a key with a passphrase could ask for it in the middle of a drain.
+Decided before the stories were written:
+
+- **Both images in this stage.** From stage 4, drain's own sandbox has no Docker, so only CI on Linux could test work on the images.
+- **The `jvm` image is built on the `node` image,** since the monorepo needs Node and a JDK in one image. Both are on Debian trixie, Node 26 brings no Corepack of its own, and Claude Code is pinned to one exact version ([ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)).
+- **One drain per repo at a time.** A leftover drain container is removed once the drain that started it has ended ([ADR 0003](adr/0003-isolated-docker-sandbox-and-host-credentials.md)).
+- **Signing:** sandcastle's `git am` signs nothing. drain's own squash and merge commits follow the user's git config, read at startup before drain adds its own `GIT_CONFIG_*` entries ([ADR 0006](adr/0006-feature-branches-and-delivery-modes.md)).
+- **An unusable Claude token stops the drain,** and drain says how to renew it ([ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)).
+- **Every agent call's idle timeout is 900 s,** longer than Claude Code's longest Bash command ([ADR 0004](adr/0004-story-pipeline-and-loop-limits.md)).
+- **The self-test needs an `origin` remote** until stage 4 decides otherwise.
+- **The Docker tests** are a suite of the Docker provider's own and one Docker end-to-end test, with the stub `claude` in a test image. The `AgentRunner` contract's suite stays on the test provider.
+- **0.6.0's Kotlin proof stays the Kotlin/Gradle repo** whose remote drain doesn't support (see [0.6.0](#060)).
+
+Where the walking skeleton's leftovers for this stage went:
+
+- Story 05: sandcastle doesn't stop the agent's process after an idle timeout → story 05. Its recovery text when `git am` fails → story 08, which keeps all of sandcastle's output off the terminal.
+- Story 12: the lens copies' folder must stay writable → story 03.
+- Story 15: the `_feature-review` sandbox id → story 03.
+- Story 17: the container stays up through a wait for the subscription limit → story 02. The `rejected` status of a real limit hit → the first real drains, above.
 
 ## Stage 4: dogfood
 
@@ -89,7 +109,7 @@ At first, drain delivers in `branch` mode and the pull request is opened by hand
 - `status`
 - `report`
 - `init`, with the published JSON Schema for `config.yaml`
-- `doctor`
+- `doctor`, which runs the self-test too
 - `merge` mode
 - config overrides: `config.local.yaml` and `--set`
 - prompt overrides
@@ -99,6 +119,11 @@ At first, drain delivers in `branch` mode and the pull request is opened by hand
 Story 16 leaves this to resume: a drain that stops before its end writes no drain summary, so resume decides how an interrupted drain hands over.
 
 Story 17 leaves this to resume: a drain stopped during a wait for the subscription limit. Its story stays in progress.
+
+Stage 3 leaves these to stage 4:
+
+- Resume: a drain stopped by an unusable Claude token. Its story stays in progress, at its last completed step.
+- The self-test's rule for a repo with no remote, or with a remote that drain doesn't support, such as the Kotlin/Gradle repo's for 0.6.0. Until then, `run` refuses a repo with no `origin`.
 
 ## 0.6.0
 

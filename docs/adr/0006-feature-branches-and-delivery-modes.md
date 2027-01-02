@@ -24,6 +24,10 @@ One pull request per feature reviews well.
     - Its subject is the one the polisher's result proposes, or `Polish the feature review's findings` if it proposes none ([ADR 0005](0005-finding-categories-and-triage.md)).
     - Its body lists each finding the polisher fixed, `- <summary>` on one line each, and is left out when it fixed none.
     - Its message ends with a `Drain-Feature-Review: <slug>` trailer, which names no story, so a later drain doesn't count it among the drained stories.
+- **Signing.** drain's own squash and merge commits are signed when the user's git config signs commits, with the user's own signing settings. The commits that sandcastle brings back to the host are never signed.
+  - `git am` honours `commit.gpgSign`. Signing every commit that sandcastle applies would ask for a passphrase in the middle of a drain, once for each commit. So drain adds `commit.gpgSign=false` to the `GIT_CONFIG_*` entries that every git command sandcastle starts on the host inherits ([ADR 0003](0003-isolated-docker-sandbox-and-host-credentials.md)).
+  - drain reads the user's `commit.gpgSign` once, at startup, before it adds its own entries.
+  - The unsigned commits stay on local story branches, and a drained story lands as its squash commit. So nothing unsigned reaches the feature branch.
 - **Needs human.** A story that needs a human keeps its branch. When a person sets the story back to ready, the next drain starts it fresh and keeps the old branch as `<branch>-attempt-<n>`. A later drain's feature review keeps an earlier one's branch the same way.
 - **Delivery modes.** The delivery mode decides how the feature reaches people:
   - `branch`: drain leaves the feature branch in the local repo and pushes nothing.
